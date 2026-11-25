@@ -125,7 +125,7 @@ def test_drive_api_bridge_sends_base64_frame(monkeypatch):
 
     outputs = bridge.run_threaded(img_arr="rgb-image", num_records=7, mode="user", recording=False)
 
-    assert outputs == (0.0, 0.0, "user", False, {}, False, None, False)
+    assert outputs == (0.0, 0.0, "user", False, {}, False, None, False, 0.0)
     assert encoded_images == ["converted-rgb-image-4"]
     assert encoded_params == [[cv2.IMWRITE_JPEG_QUALITY, 95]]
     assert [p for p in sent_payloads if p.get("type") == "frame"] == [{
@@ -932,13 +932,38 @@ def test_drive_api_bridge_handles_reconnect_simulator():
     assert bridge.reset_car is True
 
     outputs = bridge.run_threaded(img_arr=None, num_records=0, mode="user", recording=False)
-    # outputs order: angle, throttle, mode, recording, buttons, reconnect_simulator, car_mode_cmd, reset_car
-    assert len(outputs) == 8, f"expected 8 outputs, got {len(outputs)}: {outputs}"
+    # outputs order: angle, throttle, mode, recording, buttons, reconnect_simulator, car_mode_cmd, reset_car, brake
+    assert len(outputs) == 9, f"expected 9 outputs, got {len(outputs)}: {outputs}"
     assert outputs[5] is True
     assert outputs[6] is None
     assert outputs[7] is True
+    assert outputs[8] == 0.0
     assert bridge.reconnect_simulator is False
     assert bridge.reset_car is False
+
+
+def test_drive_api_bridge_parses_brake_pedal():
+    """brake 踏板 0..1：正常解析 + 钳制；缺失/畸形归 0，不残留旧值。"""
+    bridge = DriveApiBridge(server_url="ws://localhost:8000/api/drive/ws", auto_start=False)
+
+    bridge._handle_message({"angle": 0.1, "throttle": 0.5, "brake": 0.8})
+    outputs = bridge.run_threaded(img_arr=None, num_records=0, mode="user", recording=False)
+    assert outputs[8] == 0.8
+
+    # 超界钳制到 0..1
+    bridge._handle_message({"angle": 0.1, "throttle": 0.5, "brake": 1.7})
+    assert bridge.brake == 1.0
+    bridge._handle_message({"angle": 0.1, "throttle": 0.5, "brake": -0.4})
+    assert bridge.brake == 0.0
+
+    # 缺失字段即释放踏板（漂移 AUTO/按钮帧不带 brake）
+    bridge._handle_message({"angle": 0.1, "throttle": 0.5})
+    outputs = bridge.run_threaded(img_arr=None, num_records=0, mode="user", recording=False)
+    assert outputs[8] == 0.0
+
+    # 畸形值按 0 处理，不抛异常
+    bridge._handle_message({"angle": 0.1, "throttle": 0.5, "brake": "not-a-number"})
+    assert bridge.brake == 0.0
 
 
 def test_drive_api_bridge_caches_last_num_records():

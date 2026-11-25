@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Gamepad2, Smartphone, Joystick, Keyboard, Cpu, ChevronDown, ChevronUp } from 'lucide-react';
+import { Gamepad2, Smartphone, Joystick, Keyboard, Cpu, Gauge, ChevronDown, ChevronUp } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Menu } from '../Menu';
 
-export type InputSource = 'joystick' | 'keyboard' | 'gamepad' | 'gyro' | 'esp32';
+export type InputSource = 'joystick' | 'keyboard' | 'gamepad' | 'wheel-sim' | 'gyro' | 'esp32';
 
 interface InputSourceSelectorProps {
   value: InputSource;
@@ -17,6 +17,7 @@ const SOURCES: { value: InputSource; labelKey: string; icon: React.ReactNode }[]
   { value: 'joystick', labelKey: 'drive.sourceJoystick', icon: <Joystick className="w-3.5 h-3.5" /> },
   { value: 'keyboard', labelKey: 'drive.sourceKeyboard', icon: <Keyboard className="w-3.5 h-3.5" /> },
   { value: 'gamepad', labelKey: 'drive.sourceGamepad', icon: <Gamepad2 className="w-3.5 h-3.5" /> },
+  { value: 'wheel-sim', labelKey: 'drive.sourceWheelSim', icon: <Gauge className="w-3.5 h-3.5" /> },
   { value: 'gyro', labelKey: 'drive.sourceGyro', icon: <Smartphone className="w-3.5 h-3.5" /> },
   { value: 'esp32', labelKey: 'drive.sourceEsp32', icon: <Cpu className="w-3.5 h-3.5" /> },
 ];
@@ -35,8 +36,12 @@ export const InputSourceSelector: React.FC<InputSourceSelectorProps> = ({
   const others = SOURCES.filter((s) => s.value !== value);
 
   const isDisabled = (source: InputSource) =>
-    (source === 'gamepad' && !gamepadConnected) ||
+    ((source === 'gamepad' || source === 'wheel-sim') && !gamepadConnected) ||
     (source === 'gyro' && !gyroAvailable);
+
+  /** 手柄/方向盘模拟器共用连接态指示 */
+  const hasDeviceDot = (source: InputSource) =>
+    (source === 'gamepad' || source === 'wheel-sim') && gamepadConnected;
 
   const handleSelect = (source: InputSource) => {
     if (isDisabled(source)) return;
@@ -60,7 +65,7 @@ export const InputSourceSelector: React.FC<InputSourceSelectorProps> = ({
           <span className="flex items-center gap-1.5">
             {selected.icon}
             <span>{t(selected.labelKey)}</span>
-            {selected.value === 'gamepad' && gamepadConnected && (
+            {hasDeviceDot(selected.value) && (
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             )}
           </span>
@@ -85,14 +90,16 @@ export const InputSourceSelector: React.FC<InputSourceSelectorProps> = ({
               title={
                 src.value === 'gamepad'
                   ? gamepadConnected ? t('drive.gamepadConnected') : t('drive.gamepadNotDetected')
-                  : src.value === 'gyro'
-                    ? gyroAvailable ? t('drive.gyroSupported') : t('drive.gyroNotSupported')
-                    : t(src.labelKey)
+                  : src.value === 'wheel-sim'
+                    ? gamepadConnected ? t('drive.wheelSimConnected') : t('drive.wheelSimNotDetected')
+                    : src.value === 'gyro'
+                      ? gyroAvailable ? t('drive.gyroSupported') : t('drive.gyroNotSupported')
+                      : t(src.labelKey)
               }
             >
               {src.icon}
               <span>{t(src.labelKey)}</span>
-              {src.value === 'gamepad' && gamepadConnected && (
+              {hasDeviceDot(src.value) && (
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               )}
             </button>

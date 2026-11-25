@@ -13,6 +13,7 @@ import { ProgrammableButtons } from '../components/drive/ProgrammableButtons';
 import { ParameterPanel } from '../components/drive/ParameterPanel';
 import { InputSourceSelector, InputSource } from '../components/drive/InputSourceSelector';
 import { GamepadConfigPanel } from '../components/drive/GamepadConfigPanel';
+import { WheelSimPanel } from '../components/drive/WheelSimPanel';
 import { ModelSelector } from '../components/drive/ModelSelector';
 import { SimCollectCard } from '../components/drive/SimCollectCard';
 import { DriftCard } from '../components/drive/DriftCard';
@@ -20,16 +21,19 @@ import { DriveTargetCard, type DriveTarget } from '../components/drive/DriveTarg
 import { GamepadBridgeCard } from '../components/drive/GamepadBridgeCard';
 import { useDriveStore } from '../store/useDriveStore';
 import { useGamepadStore } from '../store/useGamepadStore';
+import { useWheelSimStore } from '../store/useWheelSimStore';
 import { useStore } from '../store/useStore';
 import { useTelemetryStore } from '../store/useTelemetryStore';
 import { createDriveClientId, listModels, loadModelToCar, getApiErrorMessage } from '../services/api';
 import { sendResetCar } from '../services/apiDrive';
 import { useGamepadDrive } from '../hooks/useGamepadDrive';
+import { useWheelSimDrive } from '../hooks/useWheelSimDrive';
 import { useGyroDrive } from '../hooks/useGyroDrive';
 import { useElementWidth, useElementHeight } from '../hooks/useElementWidth';
 import { useTranslation } from '@/i18n';
 import { cn } from '../lib/utils';
 import { freshControl } from '../lib/inputFreshness';
+import { slotOfButton } from '../lib/wheelSimMapping';
 import { AlertTriangle, Circle, ChevronLeft, ChevronRight, Info, Joystick, Loader2, Lock, Maximize2, Minimize2, RotateCcw, WifiOff } from 'lucide-react';
 import { SectionCardTitle } from '../components/ui/SectionCardTitle';
 
@@ -139,7 +143,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   // 输入合并：摇杆 + 键盘，后发生效；updatedAt 供 mux 新鲜度检查（#508）
   const joystickRef = useRef({ angle: 0, throttle: 0, updatedAt: 0 });
   const keyboardRef = useRef({ angle: 0, throttle: 0, updatedAt: 0 });
-  const lastInputType = useRef<'joystick' | 'keyboard' | 'gamepad' | 'gyro'>('joystick');
+  const lastInputType = useRef<'joystick' | 'keyboard' | 'gamepad' | 'gyro' | 'wheel-sim'>('joystick');
 
   const [angle, setAngle] = useState(0);
   const [throttle, setThrottle] = useState(0);
@@ -162,6 +166,16 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   const [inputSource, setInputSource] = useState<InputSource>('joystick');
   useEffect(() => {
     inputSourceRef.current = inputSource;
+  }, [inputSource]);
+  // 急停锁存（方向盘模拟器 B4）：锁存期间油门强制归零 + 刹车踩满。
+  // ref 为控制回路真值、state 供 UI 徽标；切走 wheel-sim 输入源即解除。
+  const [estop, setEstop] = useState(false);
+  const estopRef = useRef(false);
+  useEffect(() => {
+    if (inputSource !== 'wheel-sim' && estopRef.current) {
+      estopRef.current = false;
+      setEstop(false);
+    }
   }, [inputSource]);
   const [dockPanel, setDockPanel] = useState<'joystick' | 'sim' | null>(null);
   const joystickOpen = dockPanel === 'joystick';
@@ -191,6 +205,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   );
   const gamepadRef = useRef({ angle: 0, throttle: 0, updatedAt: 0 });
   const gyroRef = useRef({ angle: 0, throttle: 0, updatedAt: 0 });
+  const wheelRef = useRef({ angle: 0, throttle: 0, brake: 0, updatedAt: 0 });
 
   const toggleCurve = useCallback((key: string) => {
     setCurveVisibleKeys((prev) => {
@@ -296,25 +311,31 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   }, [inputSource, permissionState, requestPermission]);
 
   const getCurrentControl = useCallback(() => {
-    let a = 0, t = 0;
     const now = Date.now();
+    let c: { angle: number; throttle: number; brake: number };
     // ESP32 手柄：选中即由车端 rc 通道唯一驱动（不与其它输入合并），
     // 透传回控制/录制链路；遥测断流超 ESP32_RC_STALE_MS 时输出 0，不沿用旧油门。
     if (inputSourceRef.current === 'esp32') {
-      const c = freshControl(esp32Ref.current, now, ESP32_RC_STALE_MS);
-      return { angle: c.angle, throttle: c.throttle, drive_mode: mode };
+      c = freshControl(esp32Ref.current, now, ESP32_RC_STALE_MS);
+    } else {
+      // 本地输入源与 esp32 源同款新鲜度检查（#508）：输入 hook 停摆（section
+      // 滚出视口后停表 #178）、手柄断连、键盘 blur 后 ref 冻结，超过
+      // LOCAL_INPUT_STALE_MS 未更新即输出 0，不沿用冻结的旧油门/转向。
+      const ref =
+        lastInputType.current === 'keyboard' ? keyboardRef :
+        lastInputType.current === 'gamepad' ? gamepadRef :
+        lastInputType.current === 'wheel-sim' ? wheelRef :
+        lastInputType.current === 'gyro' ? gyroRef : joystickRef;
+      c = freshControl(ref.current, now);
     }
-    // 本地输入源与 esp32 源同款新鲜度检查（#508）：输入 hook 停摆（section
-    // 滚出视口后停表 #178）、手柄断连、键盘 blur 后 ref 冻结，超过
-    // LOCAL_INPUT_STALE_MS 未更新即输出 0，不沿用冻结的旧油门/转向。
-    const ref =
-      lastInputType.current === 'keyboard' ? keyboardRef :
-      lastInputType.current === 'gamepad' ? gamepadRef :
-      lastInputType.current === 'gyro' ? gyroRef : joystickRef;
-    const c = freshControl(ref.current, now);
-    a = c.angle;
-    t = c.throttle;
-    return { angle: a, throttle: t, drive_mode: mode };
+    // 急停锁存（B4）：覆盖在任何输入之上——油门强制归零 + 刹车踩满
+    const stopped = estopRef.current;
+    return {
+      angle: c.angle,
+      throttle: stopped ? 0 : c.throttle,
+      brake: stopped ? 1 : c.brake,
+      drive_mode: mode,
+    };
   }, [mode]);
 
   // 摇杆输入回调：稳定引用（读 ref、无闭包依赖），避免 20Hz 重渲染时把
@@ -453,6 +474,39 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
       });
   }, [t]);
 
+  // 方向盘模拟器：HID 游戏手柄轮询（转向/油门/刹车踏板 + B1-B4 按钮边沿）。
+  // 置于录制/复位/模式等动作定义之后，按钮边沿直接派发驾驶台固定动作。
+  const wheelConfig = useWheelSimStore((s) => s.config);
+  const handleWheelButtonPress = useCallback((rawIndex: number) => {
+    // 按钮索引捕获中：消费这次按下完成绑定，不触发动作
+    const store = useWheelSimStore.getState();
+    if (store.captureSlot !== null) {
+      store.captureButton(rawIndex);
+      return;
+    }
+    const slot = slotOfButton(store.config.buttons, rawIndex);
+    if (slot === 0) toggleRecording();
+    else if (slot === 1) handleResetCar();
+    else if (slot === 2) cycleMode();
+    else if (slot === 3) {
+      // 急停锁存开关（B4）：油门归零 + 刹车踩满，再按解除
+      const next = !estopRef.current;
+      estopRef.current = next;
+      setEstop(next);
+    }
+  }, [toggleRecording, handleResetCar, cycleMode]);
+
+  const wheelSnapshot = useWheelSimDrive({
+    enabled: active && inputSource === 'wheel-sim',
+    monitor: active && joystickOpen,
+    config: wheelConfig,
+    onChange: (v) => {
+      wheelRef.current = { ...v, updatedAt: Date.now() };
+      lastInputType.current = 'wheel-sim';
+    },
+    onButtonPress: handleWheelButtonPress,
+  });
+
   // 快捷键（仅在 drive section 可见时启用，避免流程页其它区域误触 #178）
   useDriveHotkeys({
     enabled: active,
@@ -528,6 +582,16 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
                 >
                   <AlertTriangle className="w-3.5 h-3.5" aria-hidden />
                   {t('drive.driverConflict')}
+                </span>
+              )}
+              {estop && (
+                <span
+                  className="inline-flex items-center gap-1 text-red-400 text-xs font-medium whitespace-nowrap"
+                  data-estop="true"
+                  role="status"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" aria-hidden />
+                  {t('drive.wheelSimEstopActive')}
                 </span>
               )}
               <DriveModeSelector value={mode} onChange={handleModeChange} disabled={!carState.online} />
@@ -693,18 +757,24 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
                       />
                     </div>
                     <div className="flex flex-col items-center gap-4">
-                      <div className="grid grid-cols-[auto_220px] gap-6">
-                        <VerticalThrottleBar throttle={throttle} className="h-[220px]" />
-                        <div className="flex flex-col items-center gap-2 w-[220px]">
-                          <VirtualJoystick
-                            scale={dockScale}
-                            onChange={handleJoystickChange}
-                            size={220}
-                          />
-                          <ControlBars angle={angle} className="w-full" />
-                        </div>
-                      </div>
-                      <ProgrammableButtons className="w-full max-w-[240px]" />
+                      {inputSource === 'wheel-sim' ? (
+                        <WheelSimPanel snapshot={wheelSnapshot} estop={estop} className="max-w-[360px]" />
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-[auto_220px] gap-6">
+                            <VerticalThrottleBar throttle={throttle} className="h-[220px]" />
+                            <div className="flex flex-col items-center gap-2 w-[220px]">
+                              <VirtualJoystick
+                                scale={dockScale}
+                                onChange={handleJoystickChange}
+                                size={220}
+                              />
+                              <ControlBars angle={angle} className="w-full" />
+                            </div>
+                          </div>
+                          <ProgrammableButtons className="w-full max-w-[240px]" />
+                        </>
+                      )}
                       {driveTarget === 'sim' && (
                         <div className="w-full max-w-[240px] flex flex-col items-center gap-1">
                           <button
@@ -721,14 +791,16 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
                           )}
                         </div>
                       )}
-                      <GamepadConfigPanel
-                        axes={gamepadAxes}
-                        padId={gamepadPadId}
-                        mapping={gamepadMapping}
-                        connected={gamepadConnected}
-                        defaultOpen={inputSource === 'gamepad'}
-                        className="max-w-[360px]"
-                      />
+                      {inputSource !== 'wheel-sim' && (
+                        <GamepadConfigPanel
+                          axes={gamepadAxes}
+                          padId={gamepadPadId}
+                          mapping={gamepadMapping}
+                          connected={gamepadConnected}
+                          defaultOpen={inputSource === 'gamepad'}
+                          className="max-w-[360px]"
+                        />
+                      )}
                       <ParameterPanel className="w-full max-w-[360px]" />
                       <div className="text-xs text-zinc-500 text-center">
                         {t('drive.hotkeysLine1')}<br />

@@ -7,6 +7,8 @@ export const LOCAL_INPUT_STALE_MS = 300;
 export interface InputControlValue {
   angle: number;
   throttle: number;
+  /** 刹车踏板 0..1（方向盘模拟器之外的输入源无刹车，缺省 0） */
+  brake?: number;
   updatedAt: number;
 }
 
@@ -18,9 +20,9 @@ export const freshControl = (
   value: InputControlValue,
   now: number = Date.now(),
   staleMs: number = LOCAL_INPUT_STALE_MS,
-): { angle: number; throttle: number } => {
+): { angle: number; throttle: number; brake: number } => {
   if (now - value.updatedAt <= staleMs) {
-    return { angle: value.angle, throttle: value.throttle };
+    return { angle: value.angle, throttle: value.throttle, brake: value.brake ?? 0 };
   }
-  return { angle: 0, throttle: 0 };
+  return { angle: 0, throttle: 0, brake: 0 };
 };

@@ -531,8 +531,8 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None,
     #
     V.add(DriveMode(cfg.AI_THROTTLE_MULT),
           inputs=['user/mode', 'user/angle', 'user/throttle',
-                  'pilot/angle', 'pilot/throttle'],
-          outputs=['steering', 'throttle'])
+                  'pilot/angle', 'pilot/throttle', 'user/brake', 'pilot/brake'],
+          outputs=['steering', 'throttle', 'brake'])
 
     # 转向平滑：滤掉上游瞬时跳变（虚拟摇杆微释放拍零、控制链路抖动），
     # 避免转向阶跃直达模拟器/执行器引发车身弹跳。
@@ -768,7 +768,8 @@ class DriveMode:
 
     def run(self, mode,
             user_steering, user_throttle,
-            pilot_steering, pilot_throttle):
+            pilot_steering, pilot_throttle,
+            user_brake=None, pilot_brake=None):
         """
         Main final steering and throttle values based on user mode
         :param mode: 'user'|'local_angle'|'local_pilot'
@@ -776,15 +777,19 @@ class DriveMode:
         :param user_throttle: throttle value in user (manual) mode
         :param pilot_steering: steering value in autopilot mode
         :param pilot_throttle: throttle value in autopilot mode
-        :return: tuple of (steering, throttle) where throttle is
+        :param user_brake: brake pedal 0..1 in user (manual) mode
+        :param pilot_brake: brake value in autopilot mode
+        :return: tuple of (steering, throttle, brake) where throttle is
                  scaled by ai_throttle_mult in autopilot mode
         """
         if mode == 'user':
-            return user_steering, user_throttle
+            return user_steering, user_throttle, user_brake if user_brake else 0.0
         elif mode == 'local_angle':
-            return pilot_steering if pilot_steering else 0.0, user_throttle
+            return (pilot_steering if pilot_steering else 0.0, user_throttle,
+                    user_brake if user_brake else 0.0)
         return (pilot_steering if pilot_steering else 0.0,
-               pilot_throttle * self.ai_throttle_mult if pilot_throttle else 0.0)
+               pilot_throttle * self.ai_throttle_mult if pilot_throttle else 0.0,
+               pilot_brake if pilot_brake else 0.0)
 
 
 class ScaleToArdPwm:
@@ -868,9 +873,12 @@ def add_user_controller(V, cfg, use_joystick, input_image='ui/image_array',
                   'rc/steering', 'rc/throttle', 'rc/mode', 'rc/park',
                   'drift/yaw_error', 'drift/steering_correction', 'drift/throttle_mode',
                   'sim/connected']
+    # outputs 顺序与 DriveApiBridge.run_threaded 的 9 元组返回值严格一致
+    # (Vehicle/Memory 按位置配对)：brake 在末位，user/brake 经 DriveMode 落到
+    # 'brake'，供模拟器 hand brake 通道消费。
     V.add(ctr,
           inputs=ctr_inputs,
-          outputs=['user/steering', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car'],
+          outputs=['user/steering', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car', 'user/brake'],
           threaded=True)
 
     #

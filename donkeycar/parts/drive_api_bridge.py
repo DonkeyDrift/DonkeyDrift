@@ -662,6 +662,7 @@ class DriveApiBridge:
 
         self.angle = 0.0
         self.throttle = 0.0
+        self.brake = 0.0
         self.mode = "user"
         self.mode_latch = None
         self.recording = False
@@ -892,6 +893,14 @@ class DriveApiBridge:
         except (TypeError, ValueError):
             logger.warning("忽略畸形控制数值: angle=%r throttle=%r",
                            msg.get("angle"), msg.get("throttle"))
+        # 刹车踏板 0..1：独立解析，缺失/畸形一律归 0。与 angle/throttle 的锁存
+        # 语义不同——漂移 AUTO 引擎与按钮/录制帧不带 brake，必须释放踏板，
+        # 防止刹车卡在旧值
+        try:
+            self.brake = min(1.0, max(0.0, float(msg.get("brake") or 0.0)))
+        except (TypeError, ValueError):
+            logger.warning("忽略畸形 brake 数值: %r，按 0 处理", msg.get("brake"))
+            self.brake = 0.0
         if "drive_mode" in msg:
             self.mode_latch = msg["drive_mode"]
         if "recording" in msg:
@@ -1417,7 +1426,10 @@ class DriveApiBridge:
         self.reconnect_simulator = False
         reset_car = self.reset_car
         self.reset_car = False
-        return self.angle, self.throttle, self.mode, self.recording, buttons, reconnect, car_mode_cmd, reset_car
+        # 返回元组（9 元组，位置与模板 outputs 严格一致）：
+        # (angle, throttle, mode, recording, buttons, reconnect_simulator,
+        #  car_mode_cmd, reset_car, brake)。brake 追加在末位，前 8 位语义不变。
+        return self.angle, self.throttle, self.mode, self.recording, buttons, reconnect, car_mode_cmd, reset_car, self.brake
 
     def run(self, img_arr=None, num_records=0, mode=None, recording=None,
             imu_gz=None, imu_gx=None, imu_gy=None,
