@@ -804,6 +804,20 @@ class ScaleToArdPwm:
         return steering * 100.0, throttle * 100.0
 
 
+class ThrottleBrakeMerge:
+    """真车执行器的刹车踏板合成：把 brake 从 throttle 中扣除（RC 扳机语义——
+    负油门=刹车/倒车，与键盘 K「刹车/倒车」一致）。
+
+    仅在真车分支（add_drivetrain）注册，原地覆盖 'throttle'：模拟器分支不加
+    本件，gym 直接消费独立 brake 通道做 hand brake，避免双重刹车。
+    """
+
+    def run(self, throttle, brake):
+        t = throttle if throttle else 0.0
+        b = brake if brake else 0.0
+        return (max(-1.0, min(1.0, t - b)),)
+
+
 class UserPilotCondition:
     def __init__(self, show_pilot_image:bool = False) -> None:
         """
@@ -1136,6 +1150,10 @@ def add_imu(V, cfg):
 def add_drivetrain(V, cfg):
 
     if (not cfg.DONKEY_GYM) and cfg.DRIVE_TRAIN_TYPE != "MOCK":
+        # 刹车踏板合成：brake 从 throttle 扣除后覆盖 'throttle'，后续所有
+        # 执行器接线（差速/PWM/I2C/VESC/RoboHAT/ArdPWM）读到的都是合成值
+        V.add(ThrottleBrakeMerge(), inputs=['throttle', 'brake'], outputs=['throttle'])
+
         from donkeydrifter.parts import actuator, pins
         from donkeydrifter.parts.actuator import TwoWheelSteeringThrottle
 

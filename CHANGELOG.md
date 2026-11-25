@@ -1,4 +1,25 @@
-## 2026-11-16 (286)
+## 2026-11-25 (287)
+
+- feat(drive): 方向盘模拟器输入源——方向盘转向/油门/刹车踏板 + 4 功能按钮 + 交互式校准向导
+  - 虚拟摇杆窗口输入源新增「方向盘模拟器」（浏览器按 HID 游戏手柄识别，Gamepad API 读取）；
+    WheelSimPanel 完整可视化（盘面旋转/双踏板条/按钮点亮/轴与按钮校准）；B1 录制 / B2 复位 /
+    B3 切换模式 / B4 急停锁存（油门归零+刹车踩满，再按解除）。
+  - 交互式校准向导（仿手柄向导）：识别转向轴 → 确认方向 → 识别油门/刹车踏板（自动记录
+    松开中位与踩下方向）→ 顺序绑定 B1-B4（按下即捕获，可跳过）→ 静置采样死区；首次连接
+    未校准设备自动弹出。
+  - **协议新增 `brake` 字段**（WS 白名单/驾驶仲裁 → `drive_api_bridge` 9 元组 `user/brake` →
+    `DriveMode` 输出 `brake`）：模拟器分支直连 DonkeyGymEnv 的 hand brake 通道；真车分支经
+    新增 `ThrottleBrakeMerge` 从 throttle 扣除（RC 扳机语义，负油门=刹车/倒车，与键盘 K 一致）。
+    `gym_donkeycar` 配套修复 `take_action` 转发 action[2]（此前 brake 被静默丢弃）。
+  - ⚠️ **已有车端项目升级必读**：`createcar` 复制的 manage.py 不随包升级更新，需手动同步
+    4 处（对照 `donkeycar/templates/complete.py`）：① `DriveApiBridge` 的 `outputs` 末位补
+    `'user/brake'`（9 元组）；② `DriveMode.run` 增 `user_brake/pilot_brake` 参数并输出三元组
+    `('steering','throttle','brake')`，`V.add` inputs 补 `'user/brake','pilot/brake'`；③ 新增
+    `ThrottleBrakeMerge` 类；④ `add_drivetrain` 真车分支开头 `V.add(ThrottleBrakeMerge(),
+    inputs=['throttle','brake'], outputs=['throttle'])`。不同步则踩刹车无反应（brake 在
+    位置配对处被静默截断）。
+  - **验证**：前端 582 测试全绿（新增 wheel-sim/向导/面板约 40 项）；车端模板契约测试
+    27 项全绿（含新增 ThrottleBrakeMerge 守护断言）；gym wiring 位置对齐测试通过。
 
 - fix(deploy): Windows 优先 pwsh 解释器——runner 三跑确认 powershell 5.1 模块加载问题非 PSModulePath 单因（Issue #531 续二）
   - **现象**：三跑（含 PSModulePath 剥离修复）仍在 prepare-tools 失败 `Set-ExecutionPolicy … CouldNotAutoloadMatchingModule`，环境变量假设不成立。

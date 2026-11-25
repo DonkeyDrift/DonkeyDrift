@@ -43,6 +43,27 @@ def test_complete_template_drive_api_bridge_outputs_include_car_mode_cmd():
     assert expected in source
 
 
+def test_complete_template_merges_brake_into_throttle_for_real_actuators():
+    """真车分支必须注册 ThrottleBrakeMerge，且只能注册在真车分支内。
+
+    brake 踏板对真车的作用 = 从 throttle 扣除（RC 扳机语义，负油门=刹车/倒车）；
+    合成件原地覆盖 'throttle'，后续执行器接线读到的都是合成值。模拟器分支
+    不能有本件——gym 直接消费独立 brake 通道做 hand brake，避免双重刹车。
+    """
+    source = (_TEMPLATES_DIR / "complete.py").read_text(encoding="utf-8")
+
+    assert "class ThrottleBrakeMerge" in source
+    assert "outputs=['steering', 'throttle', 'brake']" in source, "DriveMode 需输出 brake"
+
+    merge = "V.add(ThrottleBrakeMerge(), inputs=['throttle', 'brake'], outputs=['throttle'])"
+    assert merge in source
+    guard = 'if (not cfg.DONKEY_GYM) and cfg.DRIVE_TRAIN_TYPE != "MOCK":'
+    assert guard in source
+    assert source.index(guard) < source.index(merge), (
+        "ThrottleBrakeMerge 必须注册在真车分支守卫之后（模拟器分支不能有，避免双重刹车）"
+    )
+
+
 def test_complete_template_wires_rc_telemetry_into_bridge():
     """complete 模板必须把 rc/*、drift/*、sim/connected 按签名序接进 DriveApiBridge 遥测输入。
 
