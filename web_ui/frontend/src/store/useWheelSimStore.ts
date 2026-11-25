@@ -15,6 +15,8 @@ interface WheelSimStore {
   captureSlot: number | null;
   /** 修改单个轴的映射 */
   patchAxis: (role: WheelAxisRole, patch: Partial<AxisMapping>) => void;
+  /** 同时设置三轴死区（死区采样用） */
+  setDeadzone: (deadzone: number) => void;
   /** 绑定/解绑功能按钮（-1 = 解绑） */
   setButton: (slot: number, rawIndex: number) => void;
   /** 记录已完成校准的设备 id */
@@ -36,6 +38,17 @@ export const useWheelSimStore = create<WheelSimStore>()(
       patchAxis: (role, patch) => {
         set((state) => ({
           config: { ...state.config, [role]: { ...state.config[role], ...patch } },
+        }));
+      },
+
+      setDeadzone: (deadzone) => {
+        set((state) => ({
+          config: {
+            ...state.config,
+            steering: { ...state.config.steering, deadzone },
+            throttle: { ...state.config.throttle, deadzone },
+            brake: { ...state.config.brake, deadzone },
+          },
         }));
       },
 

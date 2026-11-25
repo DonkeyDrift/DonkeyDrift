@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, Gauge, RotateCcw, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Gauge, RotateCcw, Wand2, X } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useWheelSimStore } from '../../store/useWheelSimStore';
 import { WheelAxisRole, mapPedal, mapSteering } from '../../lib/wheelSimMapping';
 import type { WheelSimSnapshot } from '../../hooks/useWheelSimDrive';
+import { WheelSimCalibrationWizard } from './WheelSimCalibrationWizard';
 
 interface WheelSimPanelProps {
   snapshot: WheelSimSnapshot;
@@ -104,6 +105,18 @@ export const WheelSimPanel: React.FC<WheelSimPanelProps> = ({
   const { config, captureSlot, patchAxis, beginCapture, cancelCapture, reset } =
     useWheelSimStore();
   const [calibOpen, setCalibOpen] = useState(true);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const dismissedPadsRef = useRef<Set<string>>(new Set());
+
+  // 首次连接未校准设备（本地无 padId 记录）自动弹出校准向导，每台设备每会话一次
+  // （与 GamepadConfigPanel 同款行为）
+  useEffect(() => {
+    if (!snapshot.connected || !snapshot.padId) return;
+    if (config.padId === snapshot.padId) return;
+    if (dismissedPadsRef.current.has(snapshot.padId)) return;
+    dismissedPadsRef.current.add(snapshot.padId);
+    setWizardOpen(true);
+  }, [snapshot.connected, snapshot.padId, config.padId]);
 
   const axisCount = Math.max(
     snapshot.axes.length,
@@ -305,6 +318,15 @@ export const WheelSimPanel: React.FC<WheelSimPanelProps> = ({
             <div className="flex gap-2 border-t border-zinc-800 pt-2">
               <button
                 type="button"
+                onClick={() => setWizardOpen(true)}
+                data-testid="wheel-sim-calibrate"
+                className="flex flex-1 items-center justify-center gap-1 rounded bg-cyan-500/15 px-2 py-1.5 text-xs text-cyan-300 hover:bg-cyan-500/25"
+              >
+                <Wand2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-nowrap">{t('drive.gamepadCalibrate')}</span>
+              </button>
+              <button
+                type="button"
                 onClick={reset}
                 className="flex items-center justify-center gap-1 rounded bg-zinc-800 px-2 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
               >
@@ -331,6 +353,14 @@ export const WheelSimPanel: React.FC<WheelSimPanelProps> = ({
           <span className="font-mono text-zinc-400">{brakeOut.toFixed(2)}</span>
         </div>
       </div>
+
+      <WheelSimCalibrationWizard
+        open={wizardOpen}
+        connected={snapshot.connected}
+        axes={snapshot.axes}
+        padId={snapshot.padId}
+        onClose={() => setWizardOpen(false)}
+      />
     </div>
   );
 };

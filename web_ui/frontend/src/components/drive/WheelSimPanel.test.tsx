@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { WheelSimPanel } from './WheelSimPanel';
 import { useWheelSimStore } from '../../store/useWheelSimStore';
@@ -21,7 +21,15 @@ const makeSnapshot = (over: Partial<WheelSimSnapshot> = {}): WheelSimSnapshot =>
 
 describe('WheelSimPanel', () => {
   beforeEach(() => {
-    useWheelSimStore.setState({ config: DEFAULT_WHEEL_SIM_CONFIG, captureSlot: null });
+    // padId 与快照设备一致，抑制「新设备自动弹出向导」，避免污染普通面板用例
+    useWheelSimStore.setState({
+      config: { ...DEFAULT_WHEEL_SIM_CONFIG, padId: 'test-wheel' },
+      captureSlot: null,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('渲染方向盘盘面、双踏板条与 B1-B4 功能按钮', () => {
@@ -114,5 +122,28 @@ describe('WheelSimPanel', () => {
 
     expect(screen.getByTestId('wheel-sim-button-1')).toHaveClass('text-cyan-200');
     expect(screen.getByTestId('wheel-sim-button-0')).not.toHaveClass('text-cyan-200');
+  });
+
+  it('一键校准向导按钮打开向导对话框', () => {
+    vi.useFakeTimers();
+    render(<WheelSimPanel snapshot={makeSnapshot()} />);
+
+    fireEvent.click(screen.getByTestId('wheel-sim-calibrate'));
+
+    expect(screen.getByTestId('wheel-calibration-wizard')).toBeInTheDocument();
+  });
+
+  it('已校准设备不自动弹出向导', () => {
+    render(<WheelSimPanel snapshot={makeSnapshot()} />);
+
+    expect(screen.queryByTestId('wheel-calibration-wizard')).not.toBeInTheDocument();
+  });
+
+  it('首次连接未校准设备自动弹出校准向导', () => {
+    vi.useFakeTimers();
+    useWheelSimStore.setState({ config: { ...DEFAULT_WHEEL_SIM_CONFIG, padId: undefined }, captureSlot: null });
+    render(<WheelSimPanel snapshot={makeSnapshot({ padId: 'brand-new-wheel' })} />);
+
+    expect(screen.getByTestId('wheel-calibration-wizard')).toBeInTheDocument();
   });
 });
