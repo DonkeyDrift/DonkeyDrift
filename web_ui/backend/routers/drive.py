@@ -972,7 +972,7 @@ async def drive_ws(
                     continue
 
                 # 客户端发来的控制指令，转发给车端
-                control_fields = ["angle", "throttle", "brake", "drive_mode", "recording", "buttons", "car_mode"]
+                control_fields = ["angle", "throttle", "brake", "estop", "drive_mode", "recording", "buttons", "car_mode"]
                 if any(k in msg for k in control_fields):
                     # 漂移 AUTO（观察/接管）期间服务端仲裁：浏览器控制一律丢弃，
                     # 避免与 drift_engine 经 send_sink 下发的控制打架
@@ -1014,6 +1014,9 @@ async def drive_ws(
                             abs(angle_v) > 1e-6
                             or abs(throttle_v) > 1e-6
                             or abs(brake_v) > 1e-6
+                            # 急停是安全动作：estop=true 即视为主动驾驶意图，
+                            # 后台页签也能靠急停抢占驾驶权把车刹住
+                            or bool(msg.get("estop"))
                             or ("drive_mode" in msg and msg["drive_mode"] != drive_state.drive_mode)
                             or ("recording" in msg and bool(msg["recording"]) != drive_state.recording)
                             or "buttons" in msg

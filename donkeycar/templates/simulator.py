@@ -160,7 +160,7 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None, camera_type
                       'rc/steering', 'rc/throttle', 'rc/mode', 'rc/park',
                       'drift/yaw_error', 'drift/steering_correction', 'drift/throttle_mode',
                       'sim/connected'],
-              outputs=['user/angle', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car', 'user/brake'],
+              outputs=['user/angle', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car', 'user/brake', 'user/estop'],
               threaded=True)
         # 预览帧事件驱动直推 WebRTC 帧缓冲:车辆循环轮询喂帧会被循环负载欠采样
         # (实测 58Hz 源经轮询只剩 ~50Hz 进编码器),直推后编码器吃满源帧率,
@@ -408,6 +408,22 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None, camera_type
     V.add(aiLauncher,
         inputs=['user/mode', 'throttle'],
         outputs=['throttle'])
+
+    # 刹车踏板合成 + 急停覆盖（模拟器/真车统一）：brake 从 throttle 扣除后
+    # 覆盖 'throttle'（RC 扳机语义，负油门=刹车/倒车），并把 'brake' 归零——
+    # gym hand brake 只保留给急停用，否则踏板刹车会与负油门倒车力互相拉扯
+    # （hand brake 把车按在原地，倒不了车）。estop（B4 锁存）覆盖在最前：
+    # 油门归零 + brake=1（模拟器 hand brake 刹停保持）。
+    class ThrottleBrakeMerge:
+        def run(self, throttle, brake, estop=None):
+            if estop:
+                return 0.0, 1.0
+            t = throttle if throttle else 0.0
+            b = brake if brake else 0.0
+            return max(-1.0, min(1.0, t - b)), 0.0
+
+    V.add(ThrottleBrakeMerge(), inputs=['throttle', 'brake', 'user/estop'],
+          outputs=['throttle', 'brake'])
 
     if isinstance(ctr, JoystickController):
         ctr.set_button_down_trigger(cfg.AI_LAUNCH_ENABLE_BUTTON, aiLauncher.enable_ai_launch)

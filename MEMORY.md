@@ -176,11 +176,11 @@ Memory.put 按 outputs 键数遍历——**返回值多于键时多余值静默�
 
 ### 3. 进程体检三件套：启动时间、解释器、CPU
 
-同名 `manage.py drive` 会双开且解释器混杂（uv python 与 .venv python 并存）；drive.pid 只登记一个，`_kill_previous_drive_processes` 只杀登记 pid，幸存者与新进程互抢车端连接。CPU≈0 + 1 线程 = 僵滞进程，不代表车在跑（本次真正在跑的是 171s CPU 的那个）。重启前用 `Get-CimInstance Win32_Process` 清光所有 manage.py drive。
+~~同名 `manage.py drive` 会双开且解释器混杂（uv python 与 .venv python 并存）~~ **（2026-11-26 修正）**：uv 建的 venv `python.exe` 只是 shim，真正跑 `manage.py` 的是它 re-exec 出的子进程（`webui_instance.py` 注释早已写明）——**shim（.venv python）+ child（uv 托管 python）成对出现是正常形态，只算一个实例**，不是双开。真双开 = 两对 shim+child。进程体检先按父子关系配对（`ParentProcessId`），再看启动时间/CPU；`taskkill /PID <shim> /T` 连树杀。CPU≈0 + 1 线程 = 僵滞进程，不代表车在跑。单实例守卫 `donkeycar/webui_instance.py` 按此模型登记/查杀。
 
-### 4. 双通道刹车设计成立的前提是「模拟器/真车分支互斥」
+### 4. 双通道刹车设计已被「RC 语义统一」取代（2026-11-26）
 
-真车 brake = ThrottleBrakeMerge 原地覆盖 'throttle'（t-b，RC 扳机语义，负油门=刹车/倒车，与键盘 K 一致）；模拟器 brake = 独立 hand brake。合成件只注册在 `if not cfg.DONKEY_GYM` 真车分支——gym 与执行器分支互斥，所以不存在「gym 读到被覆盖 throttle + brake 双重刹车」。若未来两分支共存，此放置即失效（gym 在 add 顺序靠前，读到的会是上一轮迭代的合并值）。
+原设计：真车 brake = ThrottleBrakeMerge（t-b，负油门=刹车/倒车）；模拟器 brake = 独立 hand brake——前提是两分支互斥。**实测推翻**：方向盘没有负油门输入，模拟器 hand brake 只刹停不倒车 → 踩刹车永远倒不了车。现已改为**模拟器/真车统一 t-b 合成**（'brake' 归零，gym hand brake 只保留给急停）。新教训：**① 语义统一优于通道分立**——同一块踏板在不同后端必须行为一致；**② 覆盖型安全状态必须有独立协议字段**——急停原本编码成 (throttle=0, brake=1) 与「踩满踏板」同形，t-b 合成语义下必然歧义（=锁存满油门倒车），加 `estop` 字段才可分辨。estop 解析语义与 brake 相反：显式字段才更新（不带字段的帧不解除锁存，fail-safe）。
 
 ### 5. 静默失败必须靠守护断言兜底
 
@@ -192,9 +192,9 @@ Memory.put 按 outputs 键数遍历——**返回值多于键时多余值静默�
 
 ## 未完成与待验证
 
-- 用户侧：真车刹车/倒车手感（RC 扳机语义）、模拟器 hand brake 刹停实测。
-- d2 为何拿到旧模板未完全复盘（生成时刻恰在模板落盘前 1 分钟；创建环境未知）——因此有教训 1 的 grep 验证习惯。
-- 按「长期协作约定」，`feature/wheel-simulator` 尚未走 PR → Tony 合并。
+- 用户侧：真车刹车/倒车手感（RC 扳机语义）、模拟器刹车→倒车/急停保持实测（2026-11-26 晚已活体验证合成油门链路：踩满刹车 → 车端 throttle=-1.0，急停覆盖 → 0.0，释放 → 0）。
+- ~~d2 为何拿到旧模板~~ **已破案（2026-11-26）**：`Temp\d2` 是 `donkeycar/tests/test_template.py` 的**测试夹具目录**（测试会 createcar 进去并短暂 launch manage.py drive）——不是用户车！"模板落盘前 1 分钟生成"只是测试运行撞上文件时间线。用户实测车是 `projects\mycar`。教训：追"跑的是哪份拷贝"前先排除测试夹具（特征：Temp 目录 + backups/ 里全是时间戳 config 备份）。
+- 按「长期协作约定」，`feature/wheel-simulator` 尚未走 PR → Tony 合并（等用户确认）。
 
 ## 安全记录
 

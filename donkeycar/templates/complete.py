@@ -549,6 +549,15 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None,
                       getattr(cfg, 'THROTTLE_SMOOTHER_SLEW_PER_SEC', 6.0)),
           inputs=['throttle'], outputs=['throttle'])
 
+    # 刹车踏板合成 + 急停覆盖（模拟器/真车统一注册）：brake 从 throttle 扣除
+    # 后覆盖 'throttle'（RC 扳机语义，负油门=刹车/倒车，与键盘 K 一致），并把
+    # 'brake' 归零——gym hand brake 只保留给急停用，否则踏板刹车会与负油门
+    # 倒车力互相拉扯（hand brake 把车按在原地，倒不了车）。estop（B4 锁存）
+    # 覆盖在最前：油门归零 + brake=1（模拟器 hand brake 刹停保持；真车无独立
+    # 刹车通道，仅切断动力）。
+    V.add(ThrottleBrakeMerge(), inputs=['throttle', 'brake', 'user/estop'],
+          outputs=['throttle', 'brake'])
+
 
     if (cfg.CONTROLLER_TYPE != "pigpio_rc") and (cfg.CONTROLLER_TYPE != "MM1"):
         if isinstance(ctr, JoystickController):
@@ -805,17 +814,23 @@ class ScaleToArdPwm:
 
 
 class ThrottleBrakeMerge:
-    """真车执行器的刹车踏板合成：把 brake 从 throttle 中扣除（RC 扳机语义——
-    负油门=刹车/倒车，与键盘 K「刹车/倒车」一致）。
+    """刹车踏板合成 + 急停覆盖（模拟器/真车统一注册）。
 
-    仅在真车分支（add_drivetrain）注册，原地覆盖 'throttle'：模拟器分支不加
-    本件，gym 直接消费独立 brake 通道做 hand brake，避免双重刹车。
+    RC 扳机语义：brake 从 throttle 中扣除后覆盖 'throttle'（负油门=刹车/倒车，
+    与键盘 K「刹车/倒车」一致），同时把 'brake' 归零——模拟器 hand brake 只
+    保留给急停用，否则踏板刹车会与负油门倒车力互相拉扯（hand brake 把车按在
+    原地，倒不了车）。
+
+    estop（B4 急停锁存）覆盖在最前：油门归零 + brake=1（模拟器 hand brake
+    刹停保持；真车无独立刹车通道，仅切断动力）。
     """
 
-    def run(self, throttle, brake):
+    def run(self, throttle, brake, estop=None):
+        if estop:
+            return 0.0, 1.0
         t = throttle if throttle else 0.0
         b = brake if brake else 0.0
-        return (max(-1.0, min(1.0, t - b)),)
+        return max(-1.0, min(1.0, t - b)), 0.0
 
 
 class UserPilotCondition:
@@ -887,12 +902,12 @@ def add_user_controller(V, cfg, use_joystick, input_image='ui/image_array',
                   'rc/steering', 'rc/throttle', 'rc/mode', 'rc/park',
                   'drift/yaw_error', 'drift/steering_correction', 'drift/throttle_mode',
                   'sim/connected']
-    # outputs 顺序与 DriveApiBridge.run_threaded 的 9 元组返回值严格一致
-    # (Vehicle/Memory 按位置配对)：brake 在末位，user/brake 经 DriveMode 落到
-    # 'brake'，供模拟器 hand brake 通道消费。
+    # outputs 顺序与 DriveApiBridge.run_threaded 的 10 元组返回值严格一致
+    # (Vehicle/Memory 按位置配对)：brake/estop 在末位，user/brake 经 DriveMode
+    # 落到 'brake' 后由 ThrottleBrakeMerge 合成，user/estop 供急停覆盖。
     V.add(ctr,
           inputs=ctr_inputs,
-          outputs=['user/steering', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car', 'user/brake'],
+          outputs=['user/steering', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car', 'user/brake', 'user/estop'],
           threaded=True)
 
     #
@@ -1150,10 +1165,6 @@ def add_imu(V, cfg):
 def add_drivetrain(V, cfg):
 
     if (not cfg.DONKEY_GYM) and cfg.DRIVE_TRAIN_TYPE != "MOCK":
-        # 刹车踏板合成：brake 从 throttle 扣除后覆盖 'throttle'，后续所有
-        # 执行器接线（差速/PWM/I2C/VESC/RoboHAT/ArdPWM）读到的都是合成值
-        V.add(ThrottleBrakeMerge(), inputs=['throttle', 'brake'], outputs=['throttle'])
-
         from donkeydrifter.parts import actuator, pins
         from donkeydrifter.parts.actuator import TwoWheelSteeringThrottle
 

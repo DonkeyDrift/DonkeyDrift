@@ -328,12 +328,15 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
         lastInputType.current === 'gyro' ? gyroRef : joystickRef;
       c = freshControl(ref.current, now);
     }
-    // 急停锁存（B4）：覆盖在任何输入之上——油门强制归零 + 刹车踩满
+    // 急停锁存（B4）：覆盖在任何输入之上——油门强制归零、踏板刹车抑制，
+    // estop 标志随帧下发（车端置 brake=1 用模拟器 hand brake 刹停保持，
+    // 真车无独立刹车通道则仅切断动力，见 ThrottleBrakeMerge）。
     const stopped = estopRef.current;
     return {
       angle: c.angle,
       throttle: stopped ? 0 : c.throttle,
-      brake: stopped ? 1 : c.brake,
+      brake: stopped ? 0 : c.brake,
+      estop: stopped,
       drive_mode: mode,
     };
   }, [mode]);

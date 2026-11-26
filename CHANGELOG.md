@@ -1,3 +1,30 @@
+## 2026-11-26 (289)
+
+- fix(drive): 刹车踏板在模拟器上倒不了车——RC 扳机语义统一到模拟器分支 + B4 急停独立 `estop` 字段
+  - **现象**：方向盘模拟器踩刹车仍不能倒车。**根因**：模拟器分支把 brake 接到 gym hand brake
+    通道（hand brake 只把车按在原地，永不倒车），而方向盘没有负油门输入——模拟器上没有任何
+    倒车手段。真车分支的 t-b 合成（负油门=刹车/倒车）此前只在真车注册。
+  - **修复**：`ThrottleBrakeMerge`（brake 从 throttle 扣除后覆盖 'throttle'，RC 扳机语义，
+    与键盘 K 一致）改为**模拟器/真车统一注册**：同时把 'brake' 归零，gym hand brake 只保留给
+    急停用——否则踏板刹车与负油门倒车力互相拉扯（hand brake 把车按在原地，倒不了车）。
+    现在踩刹车（无油门）→ 合成 -b → 模拟器/真车都倒车。
+  - **协议新增 `estop` 字段**（B4 急停锁存与踏板刹车分离）：合并件 estop 覆盖在最前——油门
+    归零 + brake=1（模拟器 hand brake 刹停保持；真车无独立刹车通道，仅切断动力）。没有这个
+    字段，急停帧 (throttle=0, brake=1) 会被 t-b 合成成**锁存满油门倒车**（安全隐患，正是本
+    修复若不带 estop 就会引入的回归）。桥 9→10 元组（estop 追加末位，前 8 位语义不变）；
+    estop 与 brake「缺失即释放」相反——**显式字段才更新**（漂移 AUTO/按钮帧不解除锁存，
+    fail-safe），estop=true 即使全零值也算主动驾驶意图（后台页签可抢占驾驶权急停）。
+  - ⚠️ **已有车端项目升级必读**（对照 `donkeycar/templates/complete.py` 手动同步 3 处 + 重启；
+    **本条取代 (287) 升级清单第 ④ 步**——ThrottleBrakeMerge 位置已变）：
+    ① `DriveApiBridge` outputs 末位补 `'user/estop'`（10 元组）；② `ThrottleBrakeMerge.run`
+    改签名 `(self, throttle, brake, estop=None)` 返回二元组（estop 时 `(0.0, 1.0)`，否则
+    `(clamp(t-b), 0.0)`）；③ `V.add(ThrottleBrakeMerge(), inputs=['throttle','brake','user/estop'],
+    outputs=['throttle','brake'])` 从 `add_drivetrain` 真车分支**移到 `drive()` 油门平滑之后
+    无条件注册**。`simulator.py` 模板同款接线（basic.py/square.py 无刹车管线，暂不在范围内）。
+  - **验证**：模板守护断言重写（merge 无条件注册先于真车分支守卫 + estop 输入/输出对齐 +
+    10 元组 outputs 字符串）；桥新增 estop 锁存用例（sticky / 显式解除 / fail-safe 真值）；
+    后端新增 estop 转发用例；mycar 车端同步打补丁并实测链路数学。
+
 ## 2026-11-25 (287)
 
 - feat(drive): 方向盘模拟器输入源——方向盘转向/油门/刹车踏板 + 4 功能按钮 + 交互式校准向导

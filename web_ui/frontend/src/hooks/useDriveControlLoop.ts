@@ -5,6 +5,8 @@ export interface DriveControlPayload extends Record<string, unknown> {
   throttle: number;
   /** 刹车踏板 0..1（方向盘模拟器）；缺省视为 0 */
   brake?: number;
+  /** B4 急停锁存标志：车端油门归零 + hand brake 刹停保持；缺省视为 false */
+  estop?: boolean;
   drive_mode: string;
   recording?: boolean;
 }
