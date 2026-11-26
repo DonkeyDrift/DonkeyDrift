@@ -145,6 +145,57 @@
 7. 用小幅摇杆输入验证车端实际 telemetry，最后归零。
 8. 旧页面黑屏时先刷新重建 WebRTC，仍异常再分层排查，不直接修改摇杆或编码器。
 
+---
+
+# 长期记忆：方向盘模拟器输入源全链路开发 + 「踩刹车无反应」两轮排障复盘
+
+日期：2026-11-25 ~ 2026-11-26
+范围：web_ui 前端（输入源/面板/校准向导）、WS 协议 brake 字段、DriveApiBridge 9 元组、complete.py 模板、GymDonkeyCar、用户车端 manage.py（mycar 与 Temp\d2）。
+
+## 一句话结论
+
+方向盘模拟器（HID 手柄识别）输入源已全链路落地并可正常配置；「踩刹车无反应」两轮排障的根因都是 **createcar 一次性模板拷贝**——包升级不会回写已有 manage.py，新增 brake 通道在旧拷贝处被 Memory.put 位置配对**静默截断**（不崩不响、只丢新通道）。
+
+## 最终已验证成果
+
+- 前端 582 项测试全绿（wheel-sim 输入/向导/面板约 40 项新增）、生产构建 + eslint 干净；用户实测方向盘配置与刹车条显示正常。
+- 车端/模板契约测试 92 项全绿（含新增 ThrottleBrakeMerge 真车分支守护断言）；gym inputs 与 run_threaded 签名逐位置对齐测试通过。
+- GymDonkeyCar `take_action` 刹车转发修复，运行时确认加载本地检出。
+- 用户两台车（mycar、Temp\d2）manage.py 五处 brake 补丁完成（备份 `*.bak-wheel-brake`）；d2 链路数学实测：踩满刹车 → 合成油门 -0.5，松开 → 透传 0.5。
+- 代码已提交：DonkeyDrift `feature/wheel-simulator`（0c4c093b / a7158603 / f025ad0c）、GymDonkeyCar `fix/forward-brake-in-take-action`（e117675）。
+
+## 经验和教训
+
+### 1. Part 返回元组是车端契约：加位置必须同步所有存量 manage.py
+
+Memory.put 按 outputs 键数遍历——**返回值多于键时多余值静默丢弃**，少于键才报 IndexError。8→9 元组后，旧模板拷贝不崩不响，新通道整个消失。createcar 是「无版本跟踪的一次性覆盖」（base.py 自注释），包升级永不回写已有车。对策已固化：CHANGELOG (287) 手动同步四步清单 + 模板守护断言 + 新建车端项目后 `grep user/brake manage.py` 验证。
+
+### 2. 修 bug 先证明「跑的是哪份代码、哪份拷贝」
+
+两轮都打错过对象：第一轮补 mycar，实际测试车是 Temp\d2（其 manage.py 生成时间恰在模板落盘前 1 分钟）。判定顺序：运行进程启动时间 vs 文件 mtime（是否已重启）→ 进程命令行/CWD/解释器（哪个车、哪个 python）→ 包解析验证必须从**非仓库根 + 剥离 PYTHONPATH**（在仓库根 import 永远解析到工作树，是 CWD 遮蔽假象）。
+
+### 3. 进程体检三件套：启动时间、解释器、CPU
+
+同名 `manage.py drive` 会双开且解释器混杂（uv python 与 .venv python 并存）；drive.pid 只登记一个，`_kill_previous_drive_processes` 只杀登记 pid，幸存者与新进程互抢车端连接。CPU≈0 + 1 线程 = 僵滞进程，不代表车在跑（本次真正在跑的是 171s CPU 的那个）。重启前用 `Get-CimInstance Win32_Process` 清光所有 manage.py drive。
+
+### 4. 双通道刹车设计成立的前提是「模拟器/真车分支互斥」
+
+真车 brake = ThrottleBrakeMerge 原地覆盖 'throttle'（t-b，RC 扳机语义，负油门=刹车/倒车，与键盘 K 一致）；模拟器 brake = 独立 hand brake。合成件只注册在 `if not cfg.DONKEY_GYM` 真车分支——gym 与执行器分支互斥，所以不存在「gym 读到被覆盖 throttle + brake 双重刹车」。若未来两分支共存，此放置即失效（gym 在 add 顺序靠前，读到的会是上一轮迭代的合并值）。
+
+### 5. 静默失败必须靠守护断言兜底
+
+位置错位/截断类失败无任何报错。已加：9 元组 outputs 字符串断言、ThrottleBrakeMerge 真车分支位置断言、gym inputs 逐位置对齐断言。新增通道类改动一律配同款断言。
+
+### 6. 前端本地显示 ≠ 链路已通
+
+刹车条正常只证明 mapPedal 本地映射对；与 WS 帧内容、车端消费是三件事。验证走「UI 表现 → WS 帧 → 车端内存键 → 执行器输入」逐层取证，不以单层现象推全链路。
+
+## 未完成与待验证
+
+- 用户侧：真车刹车/倒车手感（RC 扳机语义）、模拟器 hand brake 刹停实测。
+- d2 为何拿到旧模板未完全复盘（生成时刻恰在模板落盘前 1 分钟；创建环境未知）——因此有教训 1 的 grep 验证习惯。
+- 按「长期协作约定」，`feature/wheel-simulator` 尚未走 PR → Tony 合并。
+
 ## 安全记录
 
 本文不保存 Drive token、API Key、凭据或包含这些信息的 URL。排障截图和日志若进入其他文档，也应先脱敏。
