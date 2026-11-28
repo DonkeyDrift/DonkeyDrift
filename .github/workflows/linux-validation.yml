@@ -26,7 +26,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ".[dev]"
+          # rl extra（torch 研究链政策见 docs/arch/rl-m3-torch-policy.md）：
+          # 先用 PyTorch CPU 索引预装 torch，避免默认轮子拉入 CUDA 全家桶；
+          # CPU 推理与下面显式对齐的 TF 2.15.1 栈互不影响。
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install ".[dev,rl]"
           python -m pip install -r web_ui/backend/requirements.txt
           # TONY007 的全量验证环境是 TF/Keras 2.15；pc extra 当前解析到
           # TF 2.19 + Keras 3，模型接口不兼容。这里显式对齐已验证组合。
