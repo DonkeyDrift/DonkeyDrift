@@ -396,7 +396,8 @@ def test_drive_run_reuses_live_instance(instance_file, capsys, tmp_path):
     with mock.patch("donkeycar.management.base.find_live_instance",
                     return_value=inst), \
          mock.patch.object(Drive, "_launch_web_ui") as launch_mock, \
-         mock.patch("donkeycar.management.base.kill_previous_car_processes"), \
+         mock.patch("donkeycar.management.base.sweep_orphan_processes",
+                    return_value={"car_pids": [], "backend_pids": []}), \
          mock.patch("subprocess.Popen", side_effect=fake_popen), \
          mock.patch.object(Drive, "_supervise_processes"), \
          mock.patch.object(Drive, "_terminate_process"):
@@ -441,7 +442,8 @@ def test_drive_run_env_points_to_reused_backend(instance_file, tmp_path):
     with mock.patch("donkeycar.management.base.find_live_instance",
                     return_value=inst), \
          mock.patch.object(Drive, "_launch_web_ui"), \
-         mock.patch("donkeycar.management.base.kill_previous_car_processes"), \
+         mock.patch("donkeycar.management.base.sweep_orphan_processes",
+                    return_value={"car_pids": [], "backend_pids": []}), \
          mock.patch("subprocess.Popen", side_effect=fake_popen), \
          mock.patch("donkeycar.management.base.write_drive_pids",
                     side_effect=spy_write_pids), \

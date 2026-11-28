@@ -166,8 +166,9 @@ class TestLaunchDrive:
         read_drive_model 默认 None（隔离真实 ~/.donkeycar/drive_model.json），
         需要带模型启动的用例在 TestLaunchDriveWithModel 里自行覆写。"""
         return {
-            "kill": mock.patch.object(launcher_server,
-                                      "kill_previous_car_processes"),
+            "kill": mock.patch.object(
+                launcher_server, "sweep_orphan_processes",
+                return_value={"car_pids": [], "backend_pids": []}),
             "project": mock.patch.object(
                 launcher_server, "_find_mycar_project",
                 return_value="/fake/mycar",
