@@ -52,3 +52,27 @@ def test_archive_member_stats_counts_files():
 def test_is_safe_member_blocks_traversal():
     member = tarfile.TarInfo(name="../evil.txt")
     assert _is_safe_member(member) is False
+
+
+def test_is_safe_member_rejects_links_and_special_files():
+    for member_type in (
+        tarfile.SYMTYPE,
+        tarfile.LNKTYPE,
+        tarfile.CHRTYPE,
+        tarfile.BLKTYPE,
+        tarfile.FIFOTYPE,
+    ):
+        member = tarfile.TarInfo(name="pivot")
+        member.type = member_type
+        assert _is_safe_member(member) is False
+
+
+def test_is_safe_member_rejects_existing_symlink_escape(tmp_path):
+    extract_path = tmp_path / "data"
+    outside_path = tmp_path / "outside"
+    extract_path.mkdir()
+    outside_path.mkdir()
+    (extract_path / "pivot").symlink_to(outside_path, target_is_directory=True)
+
+    member = tarfile.TarInfo(name="pivot/escaped.txt")
+    assert _is_safe_member(member, extract_path) is False
