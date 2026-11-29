@@ -1,3 +1,10 @@
+## 2026-11-29 (306)
+
+- fix(donkeycar): 工具层遗留审计 2 处——run_shell_command 管道死锁与 stderr 类型不一致；legacy Tub 重开索引跳号（Issue #564）
+  - **`utils.run_shell_command`**：先 `proc.wait()` 后读双管道——子进程写满 64KB 后写阻塞、父进程 wait 超时；`kill` 后直接 readlines 可能卡死。改两路 pipe 各自后台 drain、主线程 wait(timeout)，超时 kill 后 wait；stderr 与 stdout 统一 decode str。行为验证：子进程双路各写 200KB，函数正常返回 200001 字符/行。
+  - **`parts/datastore.py legacy Tub.put_record`**：`__init__` 将 `current_ix` 设为「下一条记录索引」，`put_record` 每次先 `+=1` 且返回推进后的索引，而 `make_file_name()` 默认使用 `current_ix`——重开后 JSON 写 N、图片写 N+1，下一记录跳 N+2。改 `record_ix = current_ix`，写完推进并返回本次索引。行为验证：新 tub 返回 0、重开返回 1，record_0/1 与图片 0/1 对应连续。
+  - **验证**：双管道 200KB + legacy Tub 重开行为实测通过；`py_compile`；相关测试随 PR 跑全量。
+
 ## 2026-11-29 (304)
 
 - fix(launcher,platform): Issue #578 平台与进程审计一批——Kimi pid 探活与启动锁、就绪进程优先、损坏模型隔离、PTY 短写、跨平台发现与浏览器失败反馈
