@@ -65,3 +65,57 @@ jobs:
 
       - name: Publish package to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout tag and release branches
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release channel
+        id: channel
+        shell: bash
+        run: |
+          if git merge-base --is-ancestor HEAD origin/Tony && ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "name=prerelease" >> "$GITHUB_OUTPUT"
+            echo "target=Tony" >> "$GITHUB_OUTPUT"
+          elif git merge-base --is-ancestor HEAD origin/main; then
+            echo "name=stable" >> "$GITHUB_OUTPUT"
+            echo "target=main" >> "$GITHUB_OUTPUT"
+          else
+            echo "Tag commit is not on Tony or main; refusing to publish an update source." >&2
+            exit 1
+          fi
+
+      - name: Download distribution artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: python-distribution
+          path: dist
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(
+            gh release create "$GITHUB_REF_NAME" dist/*
+            --repo "$GITHUB_REPOSITORY"
+            --target "${{ steps.channel.outputs.target }}"
+            --title "DonkeyDrift $GITHUB_REF_NAME"
+            --generate-notes
+          )
+          if [ "${{ steps.channel.outputs.name }}" = "prerelease" ]; then
+            args+=(--prerelease)
+          else
+            args+=(--latest)
+          fi
+          "${args[@]}"
