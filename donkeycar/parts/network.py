@@ -173,7 +173,7 @@ class TCPServeValue(object):
             for client in ready_to_write:
                 try:
                     self.send(client, z)
-                except BrokenPipeError or ConnectionResetError:
+                except (BrokenPipeError, ConnectionResetError):
                     print("client dropped connection")
                     self.clients.remove(client)
         

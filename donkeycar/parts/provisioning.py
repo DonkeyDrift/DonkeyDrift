@@ -300,17 +300,18 @@ class WifiManager:
         self._logger.info("正在连接 WiFi: %s", ssid)
 
         # 1. 删除可能存在的旧配置（忽略返回值）
+        # SSID/密码来自串口输入，可能含引号/$() 等 shell 元字符——
+        # 一律走 argv 列表（shell=False），不做字符串插值
         subprocess.run(
-            f"nmcli connection delete '{ssid}'",
-            shell=True, capture_output=True, text=True,
+            ["nmcli", "connection", "delete", ssid],
+            shell=False, capture_output=True, text=True,
         )
 
         # 2. 连接新网络
-        cmd = (
-            f"nmcli device wifi connect '{ssid}' "
-            f"password '{password}' ifname {self.interface}"
-        )
-        res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+        res = subprocess.run(
+            ["nmcli", "device", "wifi", "connect", ssid,
+             "password", password, "ifname", self.interface],
+            shell=False, capture_output=True, text=True)
 
         if res.returncode != 0:
             err = res.stderr.strip() if res.stderr else "连接失败或超时"

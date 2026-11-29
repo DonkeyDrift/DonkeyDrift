@@ -266,17 +266,19 @@ class Quat(object):
         return r
 
     def conjugate(self):
-        return Quat(-self.x, -self.y, -self.y, self.w)
+        # 三个虚部全部取负（原实现 -y 出现两次、z 未取负）
+        return Quat(-self.x, -self.y, -self.z, self.w)
 
     def inverse(self):
-        q0 = self.normalized()
-        return q0.scale(-1.0)
+        # 单位四元数的逆 = 共轭；整体取负是同一旋转而非逆
+        return self.normalized().conjugate()
         
     def multiply(self, q1, q2):
-        self.x = q2.w * q1.x + q2.x * q1.w + q2.y * q1.z - q2.z * q1.y
-        self.y = q2.w * q1.y + q2.y * q1.w + q2.z * q1.x - q2.x * q1.z
-        self.z = q2.w * q1.z + q2.z * q1.w + q2.x * q1.y - q2.y * q1.x
-        self.w = q2.w * q1.w - q2.x * q1.x - q2.y * q1.y - q2.z * q1.z
+        # Hamilton 积 q1⊗q2（原实现算的是 q2⊗q1，乘序颠倒）
+        self.x = q1.w * q2.x + q1.x * q2.w + q1.y * q2.z - q1.z * q2.y
+        self.y = q1.w * q2.y + q1.y * q2.w + q1.z * q2.x - q1.x * q2.z
+        self.z = q1.w * q2.z + q1.z * q2.w + q1.x * q2.y - q1.y * q2.x
+        self.w = q1.w * q2.w - q1.x * q2.x - q1.y * q2.y - q1.z * q2.z
         
     def vector_transform(self, v):
         qxyz = Vec3(self.x, self.y, self.z)

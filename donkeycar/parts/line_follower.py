@@ -67,7 +67,8 @@ class LineFollower:
         is just passed-through untouched. 
         '''
         if cam_img is None:
-            return 0, 0, False, None
+            # 与正常路径同 arity：(steering, throttle, cam_img)
+            return 0, 0, None
 
         max_yellow, confidence, mask = self.get_i_color(cam_img)
         conf_thresh = 0.001
