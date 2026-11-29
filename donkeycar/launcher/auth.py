@@ -149,11 +149,18 @@ def is_local_client(client_address) -> bool:
 
 
 def _origin_clean(headers) -> bool:
-    """Origin/Referer 缺失或与 Host 同源视为干净（同源导航/本机 curl）。"""
+    """Origin/Referer 缺失或与 Host 同源视为干净（同源导航/本机 curl）。
+
+    ``Origin: null`` 不是「缺失」：sandboxed iframe / file: 页面会带该值，
+    可跨源调用本机有状态接口。只有显式有效 token 才能放行（is_authorized
+    的 token 分支在 origin 判定之前），免 token 路径一律拒绝。
+    """
     raw = headers.get("Origin") or headers.get("Referer") or ""
     raw = raw.strip()
-    if not raw or raw == "null":
+    if not raw:
         return True
+    if raw.lower() == "null":
+        return False
     origin_netloc = urlsplit(raw).netloc
     host = (headers.get("Host") or "").strip()
     if not origin_netloc or not host:
