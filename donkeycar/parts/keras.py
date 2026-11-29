@@ -76,15 +76,20 @@ class KerasPilot(ABC):
 
     def set_optimizer(self, optimizer_type: str,
                       rate: float, decay: float) -> None:
-        if optimizer_type == "adam":
-            optimizer = keras.optimizers.Adam(lr=rate, decay=decay)
-        elif optimizer_type == "sgd":
-            optimizer = keras.optimizers.SGD(lr=rate, decay=decay)
-        elif optimizer_type == "rmsprop":
-            optimizer = keras.optimizers.RMSprop(lr=rate, decay=decay)
-        else:
+        # Keras 2.11+/3 的新优化器已移除 decay 参数（传入即 ValueError）、
+        # lr= 弃用；签名保持向后兼容，decay != 0 时显式告警并忽略
+        if decay:
+            logger.warning(
+                f"optimizer decay={decay} is no longer supported by the "
+                "new Keras optimizers and will be ignored.")
+        optimizers = {
+            "adam": keras.optimizers.Adam,
+            "sgd": keras.optimizers.SGD,
+            "rmsprop": keras.optimizers.RMSprop,
+        }
+        if optimizer_type not in optimizers:
             raise Exception(f"Unknown optimizer type: {optimizer_type}")
-        self.interpreter.set_optimizer(optimizer)
+        self.interpreter.set_optimizer(optimizers[optimizer_type](learning_rate=rate))
 
     def get_input_shape(self, input_name) -> tf.TensorShape:
         return self.interpreter.get_input_shape(input_name)
