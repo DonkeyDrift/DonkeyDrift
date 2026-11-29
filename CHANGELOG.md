@@ -1,3 +1,10 @@
+## 2026-11-29 (290)
+
+- security(tui): tar 备份恢复拒绝链接与特殊成员，并在解包前校验最终路径 confinement（Issue #546）
+  - `donkeycar/management/tui.py`：`_is_safe_member` 仅允许普通文件/目录，拒绝符号链接、硬链接、字符/块设备与 FIFO；传入恢复根目录时解析最终目标，阻止已有符号链接把文件写出根目录。恢复流程使用带根目录的校验后再解包。
+  - `donkeycar/tests/test_tui_backup_restore.py`：新增链接/特殊成员拒绝、已有 symlink 逃逸拒绝回归；修复前 2 failed，修复后相关备份/恢复/清理 **13 passed**。
+  - 全量 TUI 回归 **57 passed**；另 2 项 Drive 启动测试因本轮新建 8000 正式实例返回带 token 的 URL 而失败，属运行环境前置差异，与本次 tar 安全 diff 无关。
+
 ## 2026-11-29 (289)
 
 - fix(drive): 驾驶快捷键过滤系统长按重复事件，避免模式连续切换与录制反复启停（Issue #545）
