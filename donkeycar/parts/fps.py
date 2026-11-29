@@ -1,4 +1,5 @@
 import time
+from collections import deque
 import logging
 
 logger = logging.getLogger(__name__)
@@ -13,12 +14,17 @@ class FrequencyLogger(object):
         self.last_timestamp = None
         self.counter = 0
         self.fps = 0
-        self.fps_list = []
+        # 每秒一个样本，保留最近 1 小时
+        self.fps_list = deque(maxlen=3600)
 
         self.last_debug_timestamp = None
         self.debug_interval = debug_interval
 
     def run(self):
+        # 当前调用本身就是一帧：先计数再滚动窗口，避免每窗口丢一次计数；
+        # fps_list 用有界 deque，长期运行不再无界增长
+        self.counter += 1
+
         if self.last_timestamp is None:
             self.last_timestamp = time.time()
 
@@ -27,8 +33,6 @@ class FrequencyLogger(object):
             self.fps_list.append(self.counter)
             self.counter = 0
             self.last_timestamp = time.time()
-        else:
-            self.counter += 1
 
         # Printing frequency info into shell
         if self.last_debug_timestamp is None:

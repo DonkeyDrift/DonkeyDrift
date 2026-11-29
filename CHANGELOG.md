@@ -1,3 +1,12 @@
+## 2026-11-29 (296)
+
+- fix(donkeycar): 遗留审计项 4 处——keras 优化器 Keras 新 API 崩溃、ZMQ/CSI 关闭路径失效、FrequencyLogger 计数丢失与无界增长（Issue #560）
+  - **`parts/keras.py set_optimizer`**：`decay=` 在本仓锁定 TF 2.15/Keras 2.15 的新优化器上直接 `ValueError`（训练前设置优化器即崩，本地实测复现）、`lr=` 弃用告警——改 `learning_rate=rate`；`decay != 0` 显式告警并忽略，签名保持向后兼容。
+  - **`parts/network.py ZMQValuePub.shutdown`**：原实现新建无关 context 并 destroy，自身 PUB socket 从未关闭（fd 泄漏）；`__init__` 保存 context，shutdown 改 `close(linger=0)` + `term()` 自己的 context。本地无 pyzmq，仅编译级验证。
+  - **`parts/camera.py CSICamera.shutdown`**：`del self.camera` 只解除引用不释放设备（GStreamer 管道滞留）；改 `release()` 后置 None。
+  - **`parts/fps.py FrequencyLogger`**：窗口滚动时当前调用未计数（每窗口丢 1 帧），改先计数再滚动；`fps_list` 无界增长改 `deque(maxlen=3600)`（保留最近 1 小时）。行为实测：25 帧 @20Hz → fps=20、列表有界。
+  - **验证**：根 `tests/` + `donkeycar/tests` 全量跑，失败集与既有环境基线一致（console-script ×4 / tui_drive ×2 / launcher_terminal ×2），无新增回归。
+
 ## 2026-11-29 (295)
 
 - fix(donkeycar): 核心包审计修复 ~40 处——控制/外围部件失效路径、数据处理、四元数数学、nmcli 注入等
