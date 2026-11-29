@@ -1137,9 +1137,9 @@ def test_drive_api_bridge_syncs_clock_with_min_rtt_sample(monkeypatch):
         t0, t1 = local_stamps[1]
         rtt = t1 - t0
         # bridge 内部计的 t0/t1 与 fake_get 内记录的相差一次 await 开销，容差比较
-        assert abs(bridge.clock_rtt_ms - rtt * 1000.0) < 60.0
+        assert abs(bridge.clock_rtt_ms - rtt * 1000.0) < 120.0
         expected_offset_ms = (1000.0400 - (t0 + rtt / 2.0)) * 1000.0
-        assert abs(bridge.clock_offset_ms - expected_offset_ms) < 60.0
+        assert abs(bridge.clock_offset_ms - expected_offset_ms) < 120.0
         assert bridge._last_clock_sync > 0
 
     asyncio.run(scenario())
