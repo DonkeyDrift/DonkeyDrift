@@ -97,6 +97,10 @@ async def lifespan(app: FastAPI):
     # 携带的 ?token= 从该文件读取（只读不生成），必须先于首次跳转存在
     if web_auth.auth_enabled():
         web_auth.load_or_create_token()
+    # 项目本体一键更新（issue #562）：上次只完成 fetch、用户直接重启设备时，
+    # 本次启动自动 checkout + 构建并 exec 一次；失败则保留旧进程继续可用。
+    if harness_updater.apply_pending_project_update_on_start():
+        harness_updater.restart_backend_process()
     harness_updater.start_background_check()
     try:
         drift.install_drive_hooks()

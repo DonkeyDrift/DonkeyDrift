@@ -1,3 +1,12 @@
+## 2026-11-29 (297) — v0.1.3
+
+- feat(web): 上位机一键自动更新（Issue #562）——后台查 GitHub Releases 新版本并自动 `git fetch` 暂存，顶栏版本徽章升级为更新胶囊，用户点一下「重启安装」才 `git checkout` + 重建前端 + 重启后端；直接重启设备时下次启动自动应用 pending 更新；设置面板可选 Stable / Beta 来源
+  - **后端（`web_ui/backend/routers/harness_updater.py` + `main.py`）**：Stable 取 `releases/latest`，Beta 取 semver 最新 prerelease（规避 GitHub created_at 乱序）；项目状态持久化于 `~/.donkeycar/harness_updater.json` 的 `project_update`（idle/checking/available/fetching/staged/installing/restarting/error）。发现新版本自动 `git fetch --tags origin`，只暂存 tag、不改工作树；安装前强制工作树干净，拒绝覆盖未提交改动；checkout 后 `npm run build`，通过 `os.execv` 重启当前 uvicorn 进程并保留实际 host/port。启动 lifespan 检查 pending 状态，自动完成断电重启后的安装。
+  - **API**：`GET /api/harness/status` 增加 `project_update`；新增 `POST /api/harness/project/channel`（stable/beta，持久化并立即触发后台查新）；既有 `POST /api/harness/install-update` 的 `kind=project` 从 manual 提示替换为真实安装。
+  - **前端**：`VersionBadge` 增加 1s/5s 自适应状态轮询；fetching 显示不确定进度（git fetch 无精确字节百分比），staged 显示「重启安装 vX.Y.Z」并弹确认框；`HarnessPanel` 增加 Stable/Beta 分段切换与状态提示；zh/en 文案齐全。
+  - **发布约定**：tag 与 `donkeycar/_version.py` 一致；`publish-pypi.yml` 构建 wheel/sdist 后自动创建 GitHub Release——tag 提交仅在 Tony 时为 prerelease，已进入 main 时为 stable/latest；PyPI 发布保持原逻辑。
+  - **验证**：后端 `test_harness_updater.py` 34 项；前端 `VersionBadge` 6 项 + `HarnessPanel` 渠道切换；TypeScript check 通过；三棵测试树与 Linux 隔离验证按仓库流程执行。
+
 ## 2026-11-29 (296)
 
 - fix(donkeycar): 遗留审计项 4 处——keras 优化器 Keras 新 API 崩溃、ZMQ/CSI 关闭路径失效、FrequencyLogger 计数丢失与无界增长（Issue #560）

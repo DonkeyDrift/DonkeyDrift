@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Cloud,
   Download,
+  Loader2,
   MonitorSmartphone,
   RefreshCw,
   Rocket,
@@ -24,6 +25,7 @@ import {
   getHarnessStatus,
   installHarness,
   installHarnessUpdate,
+  setProjectUpdateChannel,
   type HarnessCatalog,
   type HarnessComponent,
   type HarnessInfo,
@@ -108,6 +110,23 @@ export const HarnessPanel: React.FC = () => {
       stopTask('check');
     }
   }, [refresh, startTask, stopTask, setTaskNotice, t]);
+
+  const changeProjectChannel = useCallback(
+    async (channel: 'stable' | 'beta') => {
+      const key = 'project-channel';
+      startTask(key);
+      try {
+        await setProjectUpdateChannel(channel);
+        await refresh();
+        setTaskNotice(key, t('harness.projectChannelSaved'));
+      } catch {
+        setTaskNotice(key, t('harness.projectChannelSaveFailed'));
+      } finally {
+        stopTask(key);
+      }
+    },
+    [refresh, startTask, stopTask, setTaskNotice, t],
+  );
 
   const download = useCallback(
     async (harnessId: string, componentId: string) => {
@@ -215,6 +234,45 @@ export const HarnessPanel: React.FC = () => {
             </Button>
           </div>
           <p className="mt-1 text-xs text-zinc-500">{lastCheckText}</p>
+
+          {/* 项目本体更新来源：Stable=main 正式 Release，Beta=Tony prerelease */}
+          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/30 p-3">
+            <div className="min-w-[180px] flex-1">
+              <h5 className="text-sm font-medium text-zinc-200">{t('harness.projectChannel')}</h5>
+              <p className="mt-0.5 text-xs text-zinc-500">{t('harness.projectChannelHint')}</p>
+            </div>
+            <div
+              role="group"
+              aria-label={t('harness.projectChannel')}
+              className="inline-flex items-center rounded-full border border-zinc-700 bg-zinc-900 p-0.5"
+            >
+              {(['stable', 'beta'] as const).map((channel) => {
+                const active = (status?.project_update?.channel ?? 'stable') === channel;
+                return (
+                  <button
+                    key={channel}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={busy.has('project-channel')}
+                    onClick={() => void changeProjectChannel(channel)}
+                    className={`min-h-8 rounded-full px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      active
+                        ? 'bg-cyan-600 text-white'
+                        : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                    }`}
+                  >
+                    {channel === 'stable' ? 'Stable' : 'Beta'}
+                  </button>
+                );
+              })}
+            </div>
+            {busy.has('project-channel') && <Loader2 className="h-4 w-4 animate-spin text-cyan-400" aria-hidden="true" />}
+            {notices['project-channel'] && (
+              <span className="w-full text-xs text-zinc-400" role="status">
+                {notices['project-channel']}
+              </span>
+            )}
+          </div>
 
           {(status?.updates ?? []).length === 0 ? (
             <p className="mt-3 text-xs text-zinc-500" data-testid="harness-no-update">
