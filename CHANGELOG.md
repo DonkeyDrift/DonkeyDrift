@@ -1,3 +1,10 @@
+## 2026-11-29 (289)
+
+- fix(drive): 驾驶快捷键过滤系统长按重复事件，避免模式连续切换与录制反复启停（Issue #545）
+  - `web_ui/frontend/src/hooks/useDriveHotkeys.ts`：`keydown` 处理前忽略 `KeyboardEvent.repeat`，首次短按行为、输入框守卫与 `enabled=false` 停用语义不变。
+  - `web_ui/frontend/src/hooks/useDriveHotkeys.test.ts`：新增 R/M/U/S/A 首次按下各触发一次、重复事件不再触发的回归测试。
+  - 验证：修复前新增测试 1 failed；修复后前端全量 **507 passed / 64 files**，TypeScript 检查与生产构建通过；8023 隔离预览浏览器实测 M 短按只切换一次，连续 repeat 事件保持模式不变。
+
 ## 2026-11-29 (288)
 
 - fix(scripts,ci): 批量修复工具脚本与 CI 配置缺陷——缺 import 即崩、退出码失真、HSV 红色采样遗漏、GBK 控制台 stderr 崩溃
