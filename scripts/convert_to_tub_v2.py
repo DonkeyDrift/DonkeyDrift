@@ -39,7 +39,7 @@ def convert_to_tub_v2(paths, output_path):
         inputs = legacy_tub.inputs + ['__empty__']
         types = legacy_tub.types + ['boolean']
         output_tub = Tub(output_path, inputs, types,
-                         list(legacy_tub.meta.items()))
+                         [f"{key}:{value}" for key, value in legacy_tub.meta.items()])
         record_paths = legacy_tub.gather_records()
         bar = IncrementalBar('Converting', max=len(record_paths))
         previous_index = None
