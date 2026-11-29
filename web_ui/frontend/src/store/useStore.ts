@@ -450,8 +450,10 @@ export const useStore = create<AppState>()(
         configPath: state.configPath,
         tubPath: state.tubPath,
         isLooping: state.isLooping,
-        trainerOnlineConfig: state.trainerOnlineConfig,
-        trainerMyPcConfig: state.trainerMyPcConfig,
+        // SSH 密码只在会话内传递、不落盘（与后端 trainer/mypc 约定一致）：
+        // 持久化时剥掉 password，刷新后需重新输入
+        trainerOnlineConfig: { ...state.trainerOnlineConfig, password: '' },
+        trainerMyPcConfig: { ...state.trainerMyPcConfig, password: '' },
         trainerLocalConfig: state.trainerLocalConfig,
         trainerMode: state.trainerMode,
         activeTraining: state.activeTraining,

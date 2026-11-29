@@ -115,14 +115,20 @@ async def stream_events(job_id: str):
         yield f'data: {json.dumps({"type": "status", "status": job.status}, ensure_ascii=False)}\n\n'
         if job.status in ("done", "error", "stopped"):
             return
-        while True:
-            try:
-                message = await asyncio.wait_for(job.log_queue.get(), timeout=15.0)
-            except asyncio.TimeoutError:
-                yield ": keep-alive\n\n"
-                continue
-            yield f"data: {json.dumps(message, ensure_ascii=False)}\n\n"
-            if message.get("type") == "status" and message.get("status") in {"done", "error", "stopped"}:
-                break
+        queue: asyncio.Queue = asyncio.Queue()
+        job.subscribers.add(queue)
+        try:
+            while True:
+                try:
+                    message = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+                    continue
+                yield f"data: {json.dumps(message, ensure_ascii=False)}\n\n"
+                if message.get("type") == "status" and message.get("status") in {"done", "error", "stopped"}:
+                    break
+        finally:
+            # 断开时必须退订，否则队列无人消费、引擎侧引用常驻
+            job.subscribers.discard(queue)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

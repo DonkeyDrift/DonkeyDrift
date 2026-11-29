@@ -80,6 +80,16 @@ class TestJudgementMatrix:
         assert not web_auth.is_authorized(
             headers, {}, ("127.0.0.1", 50000))
 
+    def test_null_origin_requires_explicit_token(self, isolated_token, monkeypatch):
+        monkeypatch.setenv(web_auth.TOKEN_ENV, "tok-xyz")
+        local = ("127.0.0.1", 50000)
+        headers = {"Host": "testserver", "Origin": "null"}
+        assert not web_auth.is_authorized(headers, {}, local)
+        cookie = dict(headers, Cookie=f"{web_auth.COOKIE_NAME}=tok-xyz")
+        assert not web_auth.is_authorized(cookie, {}, local)
+        explicit = dict(headers, Authorization="Bearer tok-xyz")
+        assert web_auth.is_authorized(explicit, {}, local)
+
     def test_dns_rebinding_denied_even_on_loopback(self, isolated_token):
         # 恶意域名解析到车机：Origin/Host 同为攻击者域名也过不了 Host 钳制
         headers = {"Host": "car.evil:8090", "Origin": "http://car.evil:8090"}
@@ -115,6 +125,11 @@ class TestHttpGate:
             self, client, isolated_token):
         client.get("/api/config/version")
         assert not isolated_token.exists()
+
+    def test_local_post_with_null_origin_gets_401(self, client, isolated_token):
+        resp = client.post("/api/drift/session/stop", headers={"Origin": "null"})
+        assert resp.status_code == 401
+        assert resp.json()["error"] == "unauthorized"
 
     def test_remote_api_without_token_gets_json_401(
             self, client, isolated_token, monkeypatch):

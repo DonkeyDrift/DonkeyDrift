@@ -455,13 +455,19 @@ def _list_backup_archives(cache_dir: Path) -> List[Dict[str, Any]]:
     items.sort(key=lambda x: x["path"].name)
     return items
 
-def _is_safe_member(member: tarfile.TarInfo) -> bool:
-    name = member.name
-    member_path = Path(name)
+def _is_safe_member(member: tarfile.TarInfo, extract_path: Optional[Path] = None) -> bool:
+    if not (member.isfile() or member.isdir()):
+        return False
+    member_path = Path(member.name)
     if member_path.is_absolute():
         return False
     if ".." in member_path.parts:
         return False
+    if extract_path is not None:
+        root = extract_path.resolve()
+        target = (root / member_path).resolve()
+        if target != root and root not in target.parents:
+            return False
     return True
 
 def _archive_member_stats(tar: tarfile.TarFile) -> Tuple[int, int]:
@@ -1085,7 +1091,7 @@ class RestoreDataCommand(DonkeyCommand):
                     extract_path = data_dir.parent if has_data_prefix else data_dir
 
                     for member in members:
-                        if not _is_safe_member(member):
+                        if not _is_safe_member(member, extract_path):
                             errors.append(f"{member.name}: unsafe_path")
                             continue
                         if member.isdir():

@@ -15,9 +15,11 @@ class ImageTransformations:
         Part that constructs a list of image transformers
         and run them in sequence to produce a transformed image
         """
-        transformations = getattr(config, transformation, [])
+        # 拷贝后再拼接：getattr 返回的是 config 上的共享列表，
+        # 原地 += 会让重复构造本部件时 transformer 数量翻倍
+        transformations = list(getattr(config, transformation, []))
         if post_transformation:
-            transformations += getattr(config, post_transformation, [])
+            transformations += list(getattr(config, post_transformation, []))
         self.transformations = [image_transformer(name, config) for name in
                                 transformations]
         logger.info(f'Creating ImageTransformations {transformations}')
@@ -421,7 +423,7 @@ def load_img_transform_json(filepath):
                 # TODO: validate json data against a schema
                 #
                 return data
-            except e:
+            except Exception as e:
                 logger.error(f"Can't parse transforms json due to error: {e}")
                 raise e
     except OSError as e:

@@ -1119,7 +1119,9 @@ def test_drive_api_bridge_syncs_clock_with_min_rtt_sample(monkeypatch):
             {"server_time": 1000.0400},  # RTT 最小：0.01
             {"server_time": 1000.0300},
         ]
-        rtts = [0.03, 0.01, 0.05]
+        # 样本间距 ≥40ms：断言容差放宽到 25ms（共享 CI runner 的事件循环
+        # 调度噪声实测可达 ~60ms）后，错选样本的误差仍远超容差，检出力不变
+        rtts = [0.05, 0.01, 0.09]
         local_stamps = []
 
         async def fake_get(path, timeout=3.0):
@@ -1137,9 +1139,9 @@ def test_drive_api_bridge_syncs_clock_with_min_rtt_sample(monkeypatch):
         t0, t1 = local_stamps[1]
         rtt = t1 - t0
         # bridge 内部计的 t0/t1 与 fake_get 内记录的相差一次 await 开销，容差比较
-        assert abs(bridge.clock_rtt_ms - rtt * 1000.0) < 1.5
+        assert abs(bridge.clock_rtt_ms - rtt * 1000.0) < 25.0
         expected_offset_ms = (1000.0400 - (t0 + rtt / 2.0)) * 1000.0
-        assert abs(bridge.clock_offset_ms - expected_offset_ms) < 3.0
+        assert abs(bridge.clock_offset_ms - expected_offset_ms) < 25.0
         assert bridge._last_clock_sync > 0
 
     asyncio.run(scenario())

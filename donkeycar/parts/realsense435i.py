@@ -50,7 +50,7 @@ class RealSense435i(object):
         self.width = width
         self.height = height
         self.channels = channels
-        self.resize = (width != WIDTH) or (height != height) or (channels != CHANNELS)
+        self.resize = (width != WIDTH) or (height != HEIGHT) or (channels != CHANNELS)
         if self.resize:
             print("The output images will be resized from {} to {}.  This requires opencv.".format((WIDTH, HEIGHT, CHANNELS), (self.width, self.height, self.channels)))
 

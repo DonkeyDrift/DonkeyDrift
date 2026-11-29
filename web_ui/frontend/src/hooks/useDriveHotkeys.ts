@@ -29,6 +29,7 @@ export const useDriveHotkeys = ({
     if (!enabled) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       // 忽略输入框中的按键
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {

@@ -479,7 +479,8 @@ async def load_model(request: LoadModelRequest):
                 },
                 ensure_ascii=False,
                 indent=2,
-            )
+            ),
+            encoding="utf-8",
         )
     except Exception as e:
         logger.error(f"持久化所选模型失败: {e}")
@@ -811,6 +812,10 @@ async def drive_ws(
                     msg = json.loads(raw)
                 except json.JSONDecodeError:
                     continue
+                # 合法 JSON 但非对象（数组/字符串/null）同样忽略，
+                # 否则 msg.get 抛 AttributeError 越过清理逻辑，残留死 socket
+                if not isinstance(msg, dict):
+                    continue
 
                 # 处理车端心跳
                 if msg.get("type") == "heartbeat":
@@ -957,6 +962,10 @@ async def drive_ws(
                 try:
                     msg = json.loads(raw)
                 except json.JSONDecodeError:
+                    continue
+                # 合法 JSON 但非对象（数组/字符串/null）同样忽略，
+                # 否则 msg.get 抛 AttributeError 越过清理逻辑，残留死 socket
+                if not isinstance(msg, dict):
                     continue
 
                 # 模拟器自动恢复控制

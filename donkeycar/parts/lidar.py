@@ -96,7 +96,7 @@ class RPLidar2(object):
         self.min_distance = min_distance
         self.max_distance = max_distance
         self.forward_angle = forward_angle
-        self.spin_reverse = (args.angle_direction != CLOCKWISE)
+        self.spin_reverse = (angle_direction != CLOCKWISE)
         self.measurements = [] # list of (distance, angle, time, scan, index) 
 
         from adafruit_rplidar import RPLidar
@@ -320,8 +320,9 @@ class RPLidar(object):
             filter_dist = dists[(angs > self.lower_limit) & (angs < self.upper_limit)] #sorts distances based on angle values
 
             angles_ind = np.argsort(filter_angs)         # returns the indexes that sorts filter_angs
-            if angles_ind != []:
-                sorted_distances = np.argsort(filter_dist) # sorts distances based on angle indexes
+            if angles_ind.size > 0:
+                # 按角度排序后的「距离值」本身；原 np.argsort(filter_dist) 返回的是索引排列
+                sorted_distances = filter_dist[angles_ind]
         return sorted_distances
 
     def shutdown(self):

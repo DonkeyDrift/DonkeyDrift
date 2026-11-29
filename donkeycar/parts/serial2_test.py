@@ -249,6 +249,7 @@ class Serial2Test:
                                 & 0xFFFF) + attempt
                     ser.write(f"PING,{ping_seq}\n".encode("ascii"))
                     ser.flush()
+                    ping_t0 = time.monotonic()
 
                     deadline = time.monotonic() + timeout
                     while time.monotonic() < deadline:
@@ -257,8 +258,8 @@ class Serial2Test:
                             line = raw.decode("utf-8", errors="ignore").strip()
                             if line and line.startswith("PONG,"):
                                 _, seq_str, ms_str = line.split(",", 2)
-                                rtt = (time.monotonic() - (
-                                    time.monotonic() - timeout)) * 1000
+                                # 实测往返耗时；原式恒等于 timeout*1000
+                                rtt = (time.monotonic() - ping_t0) * 1000
                                 ser.close()
                                 logger.info("Serial2 扫描：找到设备 %s", device)
                                 return device, rtt

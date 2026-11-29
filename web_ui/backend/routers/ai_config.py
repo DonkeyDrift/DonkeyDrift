@@ -12,6 +12,7 @@
 resolve_active_credentials() 供后端内部 AI 调用方读取，绝不进响应体。
 """
 import base64
+import asyncio
 import json
 import logging
 import os
@@ -602,7 +603,9 @@ async def start_oauth_device_code(request: OAuthDeviceCodeRequest):
         raise HTTPException(status_code=400, detail="该供应商不支持账号登录（仅 Codex 支持）")
 
     client_id = _codex_client_id(state)
-    status, payload = _http_json_post(
+    # OAuth 端点超时 30s，阻塞 POST 放工作线程，不卡事件循环
+    status, payload = await asyncio.to_thread(
+        _http_json_post,
         CODEX_DEVICE_CODE_URL,
         {"client_id": client_id},
         {"User-Agent": CODEX_USER_AGENT},
@@ -643,7 +646,8 @@ async def poll_oauth_device_code(request: OAuthPollRequest):
     if not user_code:
         raise HTTPException(status_code=404, detail="设备码已过期或不存在，请重新发起登录")
 
-    status, payload = _http_json_post(
+    status, payload = await asyncio.to_thread(
+        _http_json_post,
         CODEX_DEVICE_TOKEN_URL,
         {"device_auth_id": device_code, "user_code": user_code},
         {"User-Agent": CODEX_USER_AGENT},
@@ -763,13 +767,13 @@ async def test_connection(request: TestRequest):
             payload = {"model": model, "max_tokens": 1,
                        "messages": [{"role": "user", "content": "ping"}]}
             headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
-            status, resp = _http_json_post(url, payload, headers, 8)
+            status, resp = await asyncio.to_thread(_http_json_post, url, payload, headers, 8)
         else:
             url = base_url + "/chat/completions"
             payload = {"model": model, "max_tokens": 1,
                        "messages": [{"role": "user", "content": "ping"}]}
             headers = {"Authorization": "Bearer " + (api_key or access_token or "")}
-            status, resp = _http_json_post(url, payload, headers, 8)
+            status, resp = await asyncio.to_thread(_http_json_post, url, payload, headers, 8)
     except Exception as exc:  # noqa: BLE001 - 网络错误统一转友好提示
         return {"ok": False, "message": "连接失败: " + str(exc)}
 
