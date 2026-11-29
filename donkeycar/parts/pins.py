@@ -633,6 +633,7 @@ def pca9685(busnum: int, address: int, frequency: int = 60):
     pca = _pca9685.get(key)
     if pca is None:
         pca = PCA9685(busnum, address, frequency)
+        _pca9685[key] = pca
     if pca.get_frequency() != frequency:
         raise ValueError(
             f"Frequency {frequency} conflicts with pca9685 at {key} "

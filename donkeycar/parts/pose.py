@@ -40,7 +40,7 @@ class BicyclePose:
         self.odometer = None
         self.steerer = None
         self.bicycle = None
-        self.Running = False
+        self.running = False
 
         self.inputs = (0, 0)  # (throttle, steering)
         self.reading = (0, 0, 0, 0, 0, 0, 0, 0, None)

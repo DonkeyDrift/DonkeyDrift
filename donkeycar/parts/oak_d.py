@@ -299,7 +299,7 @@ if __name__ == "__main__":
 
     camera = None
     try:
-        camera = OakDLite(
+        camera = OakD(
             width=width,
             height=height,
             enable_rgb=enable_rgb,

@@ -604,7 +604,8 @@ class ShowPredictionPlots(BaseCommand):
             bar.next()
 
         bar.finish()
-        
+        dataset.close()
+
         if model:
             angles_df = pd.DataFrame({'user_angle': user_angles,
                                       'pilot_angle': pilot_angles})

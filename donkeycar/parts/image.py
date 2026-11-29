@@ -66,8 +66,8 @@ class ImgCrop:
     def run(self, img_arr):
         if img_arr is None:
             return None
-        width, height, _ = img_arr.shape
-        img_arr = img_arr[self.top:height-self.bottom, 
+        height, width, _ = img_arr.shape
+        img_arr = img_arr[self.top:height-self.bottom,
                           self.left: width-self.right]
         return img_arr
 

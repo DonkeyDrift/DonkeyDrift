@@ -53,7 +53,7 @@ def scale(im, size=128):
     returns: PIL image scaled so sides length == size
     """
     size = (size,size)
-    im.thumbnail(size, Image.ANTIALIAS)
+    im.thumbnail(size, Image.Resampling.LANCZOS)
     return im
 
 
@@ -114,7 +114,7 @@ def binary_to_img(binary):
 
 
 def norm_img(img):
-    return (img - img.mean() / np.std(img)) * ONE_BYTE_SCALE
+    return (img - img.mean()) / np.std(img) * ONE_BYTE_SCALE
 
 
 def rgb2gray(rgb):
@@ -179,7 +179,7 @@ def load_pil_image(filename, cfg):
         return img
 
     except Exception as e:
-        logger.error(f'failed to load image from {filename}: {e.message}')
+        logger.error(f'failed to load image from {filename}: {e}')
         return None
 
 
@@ -225,7 +225,7 @@ def load_image_sized(filename, image_width, image_height, image_depth):
         return img_arr
 
     except Exception as e:
-        logger.error(f'failed to load image from {filename}: {e.message}')
+        logger.error(f'failed to load image from {filename}: {e}')
         return None
 
 
@@ -239,7 +239,7 @@ def most_recent_file(dir_path, ext=''):
     return the most recent file given a directory path and extension
     '''
     query = dir_path + '/*' + ext
-    newest = min(glob.iglob(query), key=os.path.getctime)
+    newest = max(glob.iglob(query), key=os.path.getctime)
     return newest
 
 
@@ -389,8 +389,11 @@ NETWORKING
 
 def my_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.connect(('192.0.0.8', 1027))
-    return s.getsockname()[0]
+    try:
+        s.connect(('192.0.0.8', 1027))
+        return s.getsockname()[0]
+    finally:
+        s.close()
 
 '''
 THROTTLE
@@ -688,6 +691,9 @@ def train_test_split(data_list: List[Any],
     use the test_size to choose the split percent.
     shuffle is always True, left there to be backwards compatible
     '''
+    # 复制后再 pop/别名：旧实现直接 pop 调用方列表，
+    # dataset.get_records() 的缓存会被清空只剩验证集
+    data_list = list(data_list)
     target_train_size = int(len(data_list) * (1. - test_size))
 
     if shuffle:
