@@ -1,3 +1,9 @@
+## 2026-11-29 (297)
+
+- safety(drift): 自动接管中停止相机先交还人工，退出 AUTO 并下发零油门（Issue #553）
+  - `web_ui/backend/drift_engine.py`：`stop_camera_loop()` 在停线程/释放相机前，若 AUTO 活跃则触发看门狗，复用既有 IDLE 迁移与 `car_mode=0/throttle=0` 安全下发；非 AUTO 预览停止不碰车。
+  - `web_ui/backend/tests/test_drift_engine_watchdog.py`：新增 AUTO_ENGAGED 停止循环后状态必须为 IDLE、安全消息必须送达的回归；修复前停留 AUTO_ENGAGED 且无消息，修复后通过。
+  - 验证：漂移引擎/看门狗/路由/控制仲裁相关 **65 passed**。
 ## 2026-11-29 (296)
 
 - fix(donkeycar): 遗留审计项 4 处——keras 优化器 Keras 新 API 崩溃、ZMQ/CSI 关闭路径失效、FrequencyLogger 计数丢失与无界增长（Issue #560）
