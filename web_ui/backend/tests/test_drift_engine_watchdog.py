@@ -202,6 +202,19 @@ class TestWatchdogAuthority:
         assert any("非 AUTO" in r for r in _watchdog_reasons(engine)), \
             "非 AUTO 触发也应记录事件供事后排查"
 
+    def test_stop_camera_loop_hands_auto_control_back(self, tmp_path):
+        engine = _engine(tmp_path)
+        engine.start("auto")
+        captured = []
+        engine.send_sink = captured.append
+        _force_engaged(engine)
+
+        engine.stop_camera_loop()
+
+        assert engine.session.state == DriftSessionState.IDLE
+        assert {"car_mode": 0, "throttle": 0.0} in captured
+        assert any("相机循环停止" in r for r in _watchdog_reasons(engine))
+
 
 class TestCameraLoopReentry:
     """E3：start_camera_loop 重入守卫。"""
