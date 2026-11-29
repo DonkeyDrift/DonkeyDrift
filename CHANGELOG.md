@@ -1,3 +1,17 @@
+## 2026-11-29 (288)
+
+- fix(scripts,ci): 批量修复工具脚本与 CI 配置缺陷——缺 import 即崩、退出码失真、HSV 红色采样遗漏、GBK 控制台 stderr 崩溃
+  - **`hsv_picker.py`**：① 顶层补 `import sys`，原参数校验失败路径 `sys.exit(1)` 直接 `NameError`；② `help` 变量遮蔽内建，改名 `problems`；③ 区域采样改按「饱和度 > 0」排除消色差像素——原 `hue > 0` 会把全部红色像素（OpenCV H=0）当噪声排除，框选红色目标采不出范围；④ 界面/注释 BGR 误标 RGB 纠正。
+  - **`remote_cam_view_tcp.py`**：补 `os`/`cv2` 导入——原 `--record` 模式首帧即 `NameError`（姊妹脚本 `remote_cam_view.py` 有导入，TCP 变体丢失）。
+  - **`convert_to_tub_v2.py`**：`not previous_index` 把索引 0 当 falsy——索引 0 之后的记录间隙被静默当连续追加、后续索引整体错位；改 `is None` 判断。
+  - **`migrate_model_names.py`**：目录不存在、重命名失败原本都以退出码 0 结束，自动化无法感知失败；增加失败计数、成功才计入 Processed，`sys.exit()` 返回真实退出码。
+  - **GBK 控制台 stderr**：`safety_acceptance` / `measure_loop_latency` / `simulate_drift_controller` / `analyze_throttle_pulses` 原只重配置 stdout，中文 Windows 控制台下 `parser.error`/traceback 写 stderr 仍会 `UnicodeEncodeError`；改为 stdout/stderr 双流重配置（与 `one_click_deploy.py` 一致）。
+  - **`deploy_tony.py`**：模块 docstring 与实现矛盾（写「移除 PYTHONPATH」，实现与部署计划输出均为「重置为目标仓库」），按实现修正文档。
+  - **`profile.py`**：注释与代码矛盾（写 [0,1)，实际 0–255），并补 `dtype=np.uint8` 使性能画像输入贴近产线 uint8。
+  - **CI**：`superlinter.yml` 的 `DEFAULT_BRANCH: master` 指向不存在的分支（默认分支为 main），改为 `main`。
+  - **docs**：`docs/issues/README.md` 索引补漏掉的 010 DonkeySim 崩溃排查档案行。
+  - **验证**：相关单测/集成 60 项通过；`migrate_model_names.py` 缺目录退出码实测为 1；`hsv_picker` 红色区域采样命中、灰色区域仍拒绝，行为实测符合预期；全部改动脚本 `py_compile` 通过。
+
 ## 2026-11-20 (287)
 
 - feat(deploy): 增加 Tony 标准部署与 Drive 启动前版本守护——防止部署工作树、运行进程和车辆模板再次静默错配
