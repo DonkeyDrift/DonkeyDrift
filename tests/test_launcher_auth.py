@@ -139,6 +139,25 @@ class TestClientAndOrigin:
         assert not launch_auth.is_authorized(
             headers, {}, ("127.0.0.1", 50000))
 
+    def test_null_origin_denied_without_token(self, isolated_token):
+        # sandboxed iframe / file: 页面带 Origin: null，不能享受本机免 token 信任
+        for key in ("Origin", "Referer"):
+            headers = {"Host": "127.0.0.1:8090", key: "null"}
+            assert not launch_auth.is_authorized(
+                headers, {}, ("127.0.0.1", 50000))
+
+    def test_null_origin_allowed_only_with_explicit_token(
+            self, isolated_token, monkeypatch):
+        monkeypatch.setenv(launch_auth.TOKEN_ENV, "tok-xyz")
+        headers = {"Host": "127.0.0.1:8090", "Origin": "null",
+                   "Authorization": "Bearer tok-xyz"}
+        assert launch_auth.is_authorized(
+            headers, {}, ("127.0.0.1", 50000))
+        cookie_only = {"Host": "127.0.0.1:8090", "Origin": "null",
+                       "Cookie": f"{launch_auth.COOKIE_NAME}=tok-xyz"}
+        assert not launch_auth.is_authorized(
+            cookie_only, {}, ("127.0.0.1", 50000))
+
     def test_dns_rebinding_denied_even_on_loopback(self, isolated_token):
         # 恶意域名解析到车机：Origin/Host 同为攻击者域名也过不了 Host 钳制
         headers = {"Host": "car.evil:8090",

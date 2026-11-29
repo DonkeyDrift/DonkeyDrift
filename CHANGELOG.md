@@ -1,3 +1,14 @@
+## 2026-11-29 (303)
+
+- safety(launcher,tui): 审计修复 6 处——备份失败仍删数据、tar 链接越界、Origin null 信任、DSH 临时凭据、模型名覆盖、备份重复递归（Issue #573）
+  - **Clear Data 备份失败中止**（`management/tui.py`）：用户请求备份后 `make_archive`/备份目录创建失败仍继续移动/删除 data；现失败立即记录并返回，原数据不动。launcher `_clear_data(backup=True)` 原本已正确中止，保持。
+  - **tar 恢复链接/特殊成员拒绝 + staging**（`launcher/server.py` + `management/tui.py`）：原 launcher 只查绝对路径/`..`，`tar.extract` 可跟随 `pivot -> /tmp` + `pivot/file` 越界；TUI 虽拒链接但直接解压到 data，失败回滚会把旧目录嵌进新目录。两边统一仅允许普通文件/目录、校验 resolved 路径，在独立 staging 解压/校验/迁移成功后替换 data；失败只删 staging，原数据不变。
+  - **`Origin: null` 免令牌信任**（`launcher/auth.py`）：sandboxed iframe/file-origin 可带 `Origin: null` 跨源调用本机有状态接口；现 null 视为敌对，仅显式有效 token 放行，Cookie 不免 token。
+  - **DSH 临时补丁/凭据私有化**（`launcher/dsh_web.py`）：共享 `/tmp` 固定补丁文件可被预建 symlink 重定向，token 入口 `.tmp` 未强制 0600；改每用户 `~/.donkeycar/dsh_web` 0700 + `mkstemp`/0600/原子替换，兼容读取旧入口登记，Windows 不用 `fchmod`。
+  - **自动模型分配识别所有产物**（`launcher/server.py` + `management/tui.py`）：原只认 `pilot_N`（TUI 另认 .h5），.keras/.ckpt/.onnx 不计数导致覆盖旧模型族；统一按 `pilot_N.*`/目录 stem 取 max+1。
+  - **备份递归重复归档**（`launcher/server.py` + `management/tui.py`）：`os.walk` 内 `tar.add(dir)` 默认 recursive=True，随后又遍历子目录/文件重复添加；改目录 `recursive=False`，文件逐项添加。
+  - **验证**：相关 launcher/TUI **207 passed**；根 `tests/` **621 passed, 2 skipped**（3 个 gym 环境收集错误为既有基线）；`web_ui/backend/tests` **769 passed, 3 skipped**；`donkeycar/tests` **715 passed**，9 个失败均为既有 terminal/console-script/tui 环境基线 + 1 个 gym 收集错误。新增 Origin null、DSH 0600/0700 与 symlink、tar 越界/原数据不变、备份成员唯一、Clear Data 备份失败保留数据、模型扩展名/目录递增等回归。
+
 ## 2026-11-29 (302)
 
 - fix(tub): 异步写满队只丢记录，换 tub 控制命令不再被后续记录顶掉（Issue #575）
