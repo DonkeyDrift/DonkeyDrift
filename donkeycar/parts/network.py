@@ -8,9 +8,9 @@ class ZMQValuePub(object):
     Use Zero Message Queue (zmq) to publish values
     '''
     def __init__(self, name, port = 5556, hwm=10):
-        context = zmq.Context()
+        self.context = zmq.Context()
         self.name = name
-        self.socket = context.socket(zmq.PUB)
+        self.socket = self.context.socket(zmq.PUB)
         self.socket.set_hwm(hwm)
         self.socket.bind("tcp://*:%d" % port)
     
@@ -22,9 +22,10 @@ class ZMQValuePub(object):
 
     def shutdown(self):
         print("shutting down zmq")
-        #self.socket.close()
-        context = zmq.Context()
-        context.destroy()
+        # 关闭自己的 socket 并销毁自己的 context；
+        # 原实现新建了一个无关 context 并 destroy，本 socket 从未关闭
+        self.socket.close(linger=0)
+        self.context.term()
 
 class ZMQValueSub(object):
     '''

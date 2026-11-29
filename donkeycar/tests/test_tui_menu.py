@@ -27,3 +27,16 @@ def test_main_menu_sixth_item_is_drive_page():
 
     assert command.name == "Drive"
     assert "Web Console" in command.description
+
+
+def test_train_model_allocation_counts_artifacts_and_directories(tmp_path, monkeypatch):
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "pilot_1.keras").write_text("m")
+    (models / "pilot_4.onnx").write_text("m")
+    (models / "pilot_7.ckpt").write_text("m")
+    (models / "pilot_9").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    command = tui.TrainLocalCommand()
+    assert command._get_next_model_name() == "./models/pilot_10"

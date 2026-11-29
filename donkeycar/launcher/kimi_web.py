@@ -129,6 +129,9 @@ _URL_TRAILING_PUNCT = ".,;:!?"
 # 成功拉起的 kimi web 子进程句柄：保住引用不被 GC，生命周期同 launcher
 # （杀掉子进程即关掉对应 web 服务）
 _SPAWNED_PROCS = []
+_LAUNCH_LOCK = threading.Lock()
+# 复用检查→spawn→登记必须作为完整临界区；两个并发点击否则会同时抢固定端口。
+_LAUNCH_LOCK = threading.Lock()
 
 
 def strip_ansi(text: str) -> str:
@@ -187,12 +190,7 @@ def _iter_instances(instances_dir=INSTANCES_DIR):
 
 
 def _pid_alive(pid: int) -> bool:
-    """pid 是否有存活进程（无权限视为存活，交给后续探测裁决）。
-
-    复用 ``webui_instance._pid_alive``：**不能**用 ``os.kill(pid, 0)`` 探活
-    ——Windows 上 os.kill 对 CTRL_*_EVENT 之外的 sig（含 0）走 TerminateProcess，
-    探活会直接把目标进程杀掉（曾因此每次复用探测都杀掉在跑的实例）。
-    """
+    """跨平台安全探活（Windows 复用安全 helper，绝不 os.kill(pid,0)）。"""
     from donkeycar.webui_instance import _pid_alive as safe_pid_alive
     return safe_pid_alive(pid)
 
@@ -615,22 +613,20 @@ def _spawn_and_capture(binary: str, cwd_str, deadline: float, popen_fn=None):
     error = None
     while True:
         plain = _text()
-        url = extract_web_url(plain)
-        if url:
-            return proc, url, None
         if proc.poll() is not None:
-            # 进程退出后管道里可能还有未读尽的残余输出，稍等补读再判定
+            # 先判进程状态：banner 已打印但子进程随即退出也必须判失败，
+            # 不能把死实例登记成可复用入口。
             time.sleep(0.3)
             plain = _text()
-            url = extract_web_url(plain)
-            if url:
-                return proc, url, None
             if _SERVER_FAIL_MSG in plain:
                 error = "kimi web server 启动失败；现场: " + _tail_lines(plain)
             else:
                 error = (f"kimi web 进程提前退出（码 {proc.returncode}）；"
                          "现场: " + _tail_lines(plain))
             break
+        url = extract_web_url(plain)
+        if url:
+            return proc, url, None
         if _SERVER_FAIL_MSG in plain:
             error = "kimi web server 启动失败；现场: " + _tail_lines(plain)
             break
@@ -650,6 +646,16 @@ def _spawn_and_capture(binary: str, cwd_str, deadline: float, popen_fn=None):
 def launch_kimi_code_web(cwd=None, timeout_s=DEFAULT_TIMEOUT_S, *,
                          live_url_fn=None, resolve_binary_fn=None,
                          popen_fn=None, create_session_fn=None):
+    with _LAUNCH_LOCK:
+        return _launch_kimi_code_web_unlocked(
+            cwd=cwd, timeout_s=timeout_s,
+            live_url_fn=live_url_fn, resolve_binary_fn=resolve_binary_fn,
+            popen_fn=popen_fn, create_session_fn=create_session_fn)
+
+
+def _launch_kimi_code_web_unlocked(cwd=None, timeout_s=DEFAULT_TIMEOUT_S, *,
+                                   live_url_fn=None, resolve_binary_fn=None,
+                                   popen_fn=None, create_session_fn=None):
     """打开 Kimi Code Web：优先复用存活实例，否则拉起 ``kimi web``。
 
     无论复用还是冷启动，返回的 URL 都指向一个**新会话**（``/sessions/<id>``），

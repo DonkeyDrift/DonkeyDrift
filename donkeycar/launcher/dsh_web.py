@@ -298,10 +298,51 @@ def _resolve_dsh_binary():
     return None
 
 
+def _private_state_dir() -> Path:
+    """dsh 补丁与 token 登记的每用户私有目录（0700）。"""
+    path = Path.home() / ".donkeycar" / "dsh_web"
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        path.chmod(0o700)
+    except OSError:
+        pass
+    return path
+
+
+def _write_private_file(path: Path, content: str) -> None:
+    """以 0600 权限原子写入，不跟随预建临时文件/符号链接。"""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        path.parent.chmod(0o700)
+    except OSError:
+        pass
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        else:
+            os.chmod(tmp_name, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _write_patch_file():
-    """把 webserver 补丁层写进临时目录，返回路径（幂等，内容固定）。"""
-    path = Path(tempfile.gettempdir()) / "donkey-launcher-dsh-lan.yml"
-    path.write_text(_PATCH_YAML, encoding="utf-8")
+    """把 webserver 补丁层写进每用户私有目录，返回路径。"""
+    path = _private_state_dir() / "lan.yml"
+    _write_private_file(path, _PATCH_YAML)
     return str(path)
 
 
@@ -576,7 +617,7 @@ def _probe_root(host: str, port: int, timeout=PROBE_TIMEOUT_S) -> bool:
 
 def _entry_state_path() -> Path:
     """新版 dsh 入口登记文件路径（跨 launcher 重启复用的 token 来源）。"""
-    return Path.home() / ".donkeycar" / "dsh_web_entry.json"
+    return _private_state_dir() / "entry.json"
 
 
 def _write_entry_state(url: str, port, pid) -> None:
@@ -585,22 +626,26 @@ def _write_entry_state(url: str, port, pid) -> None:
     下次 launcher 重启后的复用。"""
     path = _entry_state_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(
-            {"url": url, "port": port, "pid": pid}), encoding="utf-8")
-        os.replace(tmp, path)
+        _write_private_file(path, json.dumps(
+            {"url": url, "port": port, "pid": pid}))
     except OSError as e:
         logger.warning("dsh 入口登记写入失败（不影响本次入口）: %s", e)
 
 
+def _legacy_entry_state_path() -> Path:
+    """升级前旧入口文件，仅供读取迁移，不再写入。"""
+    return Path.home() / ".donkeycar" / "dsh_web_entry.json"
+
+
 def _read_entry_state():
     """读入口登记；缺失/坏 JSON/非对象一律返回 None（容忍升级残留）。"""
-    try:
-        data = json.loads(_entry_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+    for path in (_entry_state_path(), _legacy_entry_state_path()):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        return data if isinstance(data, dict) else None
+    return None
 
 
 def _probe_token_entry(url: str, timeout=PROBE_TIMEOUT_S):
@@ -881,18 +926,20 @@ def _spawn_and_capture(binary: str, cwd_str, trusted_hosts, deadline: float,
     while True:
         plain = _text()
         url = _extract_dsh_web_url(plain)
-        if url:
-            return proc, url, None
         if proc.poll() is not None:
-            # 进程退出后管道里可能还有未读尽的残余输出，稍等补读再判定
+            # 进程已退出：先补读管道尾部，再判 URL（若尾部确有新鲜 URL），
+            # 无 URL 一律报提前退出，不等到超时。
             time.sleep(0.3)
             plain = _text()
             url = _extract_dsh_web_url(plain)
             if url:
-                return proc, url, None
+                # URL 位于退出前最后残余输出且进程已退出，也不宣告就绪
+                break
             error = (f"dsh web 进程提前退出（码 {proc.returncode}）；"
                      "现场: " + _tail(plain))
             break
+        if url:
+            return proc, url, None
         if time.monotonic() >= wait_deadline:
             error = (f"等待 dsh web 就绪超时（{int(SPAWN_TIMEOUT_S)}s）；"
                      "现场: " + _tail(plain))

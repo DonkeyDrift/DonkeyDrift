@@ -255,6 +255,30 @@ def test_drive_command_keeps_web_console_when_car_process_exits(monkeypatch):
     assert web_process.killed is False
 
 
+def test_drive_command_stops_car_after_web_process_exits(monkeypatch, tmp_path):
+    class RunningCarProcess(FakeProcess):
+        def poll(self):
+            return None
+
+    web_process = PollingProcess([None, 0])
+    car_process = RunningCarProcess()
+    processes = iter([web_process, car_process])
+
+    (tmp_path / "manage.py").write_text("", encoding="utf-8")
+    (tmp_path / "myconfig.py").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tui.console, "clear", lambda: None)
+    monkeypatch.setattr(tui.console, "print", lambda *args, **kwargs: None)
+    monkeypatch.setattr(tui.Prompt, "ask", lambda *args, **kwargs: "")
+    monkeypatch.setattr(tui.time, "sleep", lambda *args, **kwargs: None)
+    monkeypatch.setattr(tui.webbrowser, "open", lambda url: None)
+    monkeypatch.setattr(tui.subprocess, "Popen", lambda *args, **kwargs: next(processes))
+
+    tui.DriveCommand().execute()
+
+    assert car_process.terminated is True
+
+
 def test_drive_command_reusing_live_instance_opens_browser(monkeypatch, tmp_path):
     """复用存活实例时：只起车进程，并由 TUI 打开实例前端端口的 Drive 页。"""
     popen_calls = []
