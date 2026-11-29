@@ -1,4 +1,4 @@
-## 2026-11-29 (305) — v0.1.3
+## 2026-11-29 (307) — v0.1.3
 
 - feat(web): 上位机一键自动更新（Issue #562）——后台查 GitHub Releases 新版本并自动 `git fetch` 暂存，顶栏版本徽章升级为更新胶囊，用户点一下「重启安装」才 `git checkout` + 重建前端 + 重启后端；直接重启设备时下次启动自动应用 pending 更新；设置面板可选 Stable / Beta 来源
   - **后端（`web_ui/backend/routers/harness_updater.py` + `main.py`）**：Stable 取 `releases/latest`，Beta 取 semver 最新 prerelease（规避 GitHub created_at 乱序）；项目状态持久化于 `~/.donkeycar/harness_updater.json` 的 `project_update`（idle/checking/available/fetching/staged/installing/restarting/error）。发现新版本自动 `git fetch --tags origin`，只暂存 tag、不改工作树；安装前强制工作树干净，拒绝覆盖未提交改动；checkout 后 `npm run build`，通过 `os.execv` 重启当前 uvicorn 进程并保留实际 host/port。启动 lifespan 检查 pending 状态，自动完成断电重启后的安装。
@@ -6,6 +6,12 @@
   - **前端**：`VersionBadge` 增加 1s/5s 自适应状态轮询；fetching 显示不确定进度（git fetch 无精确字节百分比），staged 显示「重启安装 vX.Y.Z」并弹确认框；`HarnessPanel` 增加 Stable/Beta 分段切换与状态提示；zh/en 文案齐全。
   - **发布约定**：tag 与 `donkeycar/_version.py` 一致；`publish-pypi.yml` 构建 wheel/sdist 后自动创建 GitHub Release——tag 提交仅在 Tony 时为 prerelease，已进入 main 时为 stable/latest；PyPI 发布保持原逻辑。
   - **验证**：后端 `test_harness_updater.py` 34 项；前端 `VersionBadge` 6 项 + `HarnessPanel` 渠道切换；TypeScript check 通过；三棵测试树与 Linux 隔离验证按仓库流程执行。
+## 2026-11-29 (306)
+
+- fix(donkeycar): 工具层遗留审计 2 处——run_shell_command 管道死锁与 stderr 类型不一致；legacy Tub 重开索引跳号（Issue #564）
+  - **`utils.run_shell_command`**：先 `proc.wait()` 后读双管道——子进程写满 64KB 后写阻塞、父进程 wait 超时；`kill` 后直接 readlines 可能卡死。改两路 pipe 各自后台 drain、主线程 wait(timeout)，超时 kill 后 wait；stderr 与 stdout 统一 decode str。行为验证：子进程双路各写 200KB，函数正常返回 200001 字符/行。
+  - **`parts/datastore.py legacy Tub.put_record`**：`__init__` 将 `current_ix` 设为「下一条记录索引」，`put_record` 每次先 `+=1` 且返回推进后的索引，而 `make_file_name()` 默认使用 `current_ix`——重开后 JSON 写 N、图片写 N+1，下一记录跳 N+2。改 `record_ix = current_ix`，写完推进并返回本次索引。行为验证：新 tub 返回 0、重开返回 1，record_0/1 与图片 0/1 对应连续。
+  - **验证**：双管道 200KB + legacy Tub 重开行为实测通过；`py_compile`；相关测试随 PR 跑全量。
 
 ## 2026-11-29 (304)
 
@@ -28,6 +34,17 @@
   - **自动模型分配识别所有产物**（`launcher/server.py` + `management/tui.py`）：原只认 `pilot_N`（TUI 另认 .h5），.keras/.ckpt/.onnx 不计数导致覆盖旧模型族；统一按 `pilot_N.*`/目录 stem 取 max+1。
   - **备份递归重复归档**（`launcher/server.py` + `management/tui.py`）：`os.walk` 内 `tar.add(dir)` 默认 recursive=True，随后又遍历子目录/文件重复添加；改目录 `recursive=False`，文件逐项添加。
   - **验证**：相关 launcher/TUI **207 passed**；根 `tests/` **621 passed, 2 skipped**（3 个 gym 环境收集错误为既有基线）；`web_ui/backend/tests` **769 passed, 3 skipped**；`donkeycar/tests` **715 passed**，9 个失败均为既有 terminal/console-script/tui 环境基线 + 1 个 gym 收集错误。新增 Origin null、DSH 0600/0700 与 symlink、tar 越界/原数据不变、备份成员唯一、Clear Data 备份失败保留数据、模型扩展名/目录递增等回归。
+
+## 2026-11-29 (305)
+
+- fix(template,cli): 模板/管理审计 7 处——Arduino 单位、square 模式名、远程训练参数、缺 tub/channel/config 守卫、makemovie salient 无模型
+  - `arduino_drive.py`：标准 `-1..1` steering/throttle 缩放为 ArdPWM 的 `-100..100`（新增 Lambda + 输入名 `arduino/angle/throttle`），主模板已有同款 ScaleToArdPwm，不再回放不同单位。
+  - `square.py`：`pilot_angle` 模式名改为完整模板统一的 `local_angle`。
+  - `train_online.py`：远程训练模板参数改 `--tubs ./data`，与实际 `train.py` docopt 一致。
+  - `base.py`：tubplot/histogram/evaluate/train 缺 `--tub` 时直接拒绝并提示，避免 join/解引用 None；calibrate 的 Arduino/PCA9685 均校验 `--channel`，无效值直接退出。
+  - `makemovie.py`：`--salient` 缺 `--model` 时立即打印帮助并 return，不再继续生成普通视频。
+  - `load_config()` 缺文件/解析异常返回 None 的命令已补守卫，拒绝继续解引用。
+  - 新增源码契约测试：12 passed（模板缩放/模式/远程参数/缺参守卫/salient/config）。
 
 ## 2026-11-29 (302)
 

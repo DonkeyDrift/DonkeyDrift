@@ -12,6 +12,7 @@ import zipfile
 import sys
 import itertools
 import subprocess
+import threading
 import math
 import random
 import time
@@ -478,20 +479,35 @@ def param_gen(params):
 
 
 def run_shell_command(cmd, cwd=None, timeout=15):
+    """运行命令并收集 stdout/stderr，返回 (lines, lines, pid)。
+
+    必须在 wait() 前持续排空两路管道——先 wait 后 readlines 会因子进程
+    写满 64KB 管道而永久卡死（超时也只能杀掉进程，不会把已经缓冲的数据
+    读出来）。stderr 与 stdout 统一 decode 为 str。
+    """
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd)
-    out = []
-    err = []
+    out, err = [], []
+
+    def _drain(pipe, lines):
+        try:
+            for raw in iter(pipe.readline, b""):
+                lines.append(raw.decode(errors="replace"))
+        finally:
+            pipe.close()
+
+    out_thread = threading.Thread(target=_drain, args=(proc.stdout, out))
+    err_thread = threading.Thread(target=_drain, args=(proc.stderr, err))
+    out_thread.start()
+    err_thread.start()
 
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         kill(proc.pid)
+        proc.wait()
 
-    for line in proc.stdout.readlines():
-        out.append(line.decode())
-
-    for line in proc.stderr.readlines():
-        err.append(line)
+    out_thread.join(timeout=2)
+    err_thread.join(timeout=2)
     return out, err, proc.pid
 
 
