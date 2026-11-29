@@ -1,3 +1,10 @@
+## 2026-11-29 (301)
+
+- safety(actuator): ArdPWMThrottle 关闭时写标定零油门停车帧（Issue #572）
+  - `donkeycar/parts/actuator.py`：shutdown 先切 user 停更新，同步 `throttle_val/controller.throttleCmd=zero_pulse`，在 `Arduino.ard_lock` 内写 `zero_pulse:当前 steeringCmd`；串口失败 best-effort 告警，不掩盖关闭流程。
+  - `donkeycar/tests/test_actuator.py`：新增非零油门关闭后最后帧必须为标定 `7:30` 的回归；修复前仍为 `62:30`，修复后通过。
+  - 验证：执行器测试 **29 passed, 2 skipped**（非 Raspberry Pi 硬件用例）。
+
 ## 2026-11-29 (300)
 
 - safety(drive): 车端控制值校验有限性与量纲，非法消息整条归零（Issue #570）
