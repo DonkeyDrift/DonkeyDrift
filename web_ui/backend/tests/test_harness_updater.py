@@ -310,9 +310,15 @@ def test_install_update_component(hu, monkeypatch):
     assert captured["argv"][:2] == ["pip", "install"]
 
 
-def test_install_update_project_is_manual(hu):
+def test_install_update_project_uses_staged_git_update(hu, monkeypatch):
+    monkeypatch.setattr(
+        hu,
+        "install_project_update",
+        lambda: {"status": "ok", "message": "staged", "restarting": True},
+    )
     result = hu.install_update("project", "donkeydrift")
-    assert result["status"] == "manual"
+    assert result["status"] == "ok"
+    assert result["restarting"] is True
 
 
 def test_install_update_unknown_harness_component(hu):
@@ -399,3 +405,199 @@ def test_filename_from_url_strips_directory_components(hu):
     ) == "pkg.deb"
     # 纯目录成分被剥离后为空 → installer 兜底
     assert hu._filename_from_url("https://x/", 'attachment; filename="../.."') == "installer"
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 项目本体一键更新（issue #562）
+# ─────────────────────────────────────────────────────────────────────────
+
+def test_github_latest_prerelease_uses_semver_not_list_order(hu, monkeypatch):
+    monkeypatch.setattr(
+        hu,
+        "_http_json",
+        lambda url, timeout=15: [
+            {"tag_name": "v0.2.0", "prerelease": True, "draft": False, "assets": []},
+            {"tag_name": "v0.10.0", "prerelease": True, "draft": False, "assets": []},
+            {"tag_name": "v0.3.0", "prerelease": False, "draft": False, "assets": []},
+            {"tag_name": "v9.0.0", "prerelease": True, "draft": True, "assets": []},
+        ],
+    )
+    release = hu.github_latest_prerelease("DonkeyDrift/DonkeyDrift")
+    assert release["tag"] == "v0.10.0"
+
+
+def test_project_channel_persists_and_rejects_invalid(hu):
+    assert hu.get_project_update_channel() == "stable"
+    assert hu.set_project_update_channel("beta") is True
+    assert hu.get_project_update_channel() == "beta"
+    assert hu.set_project_update_channel("nightly") is False
+    assert hu.get_project_update_channel() == "beta"
+
+
+def test_check_project_update_beta_uses_prerelease(hu, monkeypatch):
+    monkeypatch.setattr(hu, "_current_donkeydrifter_version", lambda: "0.1.2")
+    hu.set_project_update_channel("beta")
+    monkeypatch.setattr(
+        hu,
+        "github_latest_prerelease",
+        lambda repo: {"tag": "v0.2.0-beta.1", "assets": []},
+    )
+    item = hu.check_project_update()
+    assert item["channel"] == "beta"
+    assert item["tag"] == "v0.2.0-beta.1"
+    assert item["updateable"] is True
+
+
+def test_stage_project_update_fetches_tag_without_checkout(hu, monkeypatch, tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setattr(hu, "PROJECT_REPO_ROOT", root)
+    calls = []
+
+    def fake_run(argv, timeout=60.0, cwd=None):
+        calls.append(argv)
+        if "rev-parse" in argv and "--show-toplevel" in argv:
+            return 0, str(root)
+        if "fetch" in argv:
+            return 0, ""
+        if "rev-parse" in argv and "--verify" in argv:
+            return 0, "abc123"
+        raise AssertionError(f"unexpected command: {argv}")
+
+    monkeypatch.setattr(hu, "_run_capture", fake_run)
+    state = hu.stage_project_update(
+        {"updateable": True, "tag": "v0.2.0", "latest_version": "0.2.0"}
+    )
+    assert state["state"] == "staged"
+    assert state["staged_tag"] == "v0.2.0"
+    assert any("fetch" in argv for argv in calls)
+    assert not any("checkout" in argv for argv in calls)
+
+
+def test_install_project_update_refuses_dirty_worktree(hu, monkeypatch, tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setattr(hu, "PROJECT_REPO_ROOT", root)
+    hu._save_project_update({"state": "staged", "staged_tag": "v0.2.0", "target_tag": "v0.2.0"})
+
+    def fake_run(argv, timeout=60.0, cwd=None):
+        if "rev-parse" in argv and "--show-toplevel" in argv:
+            return 0, str(root)
+        if "status" in argv:
+            return 0, " M donkeycar/_version.py\n"
+        raise AssertionError(f"unexpected command: {argv}")
+
+    monkeypatch.setattr(hu, "_run_capture", fake_run)
+    result = hu.install_project_update()
+    assert result["status"] == "error"
+    assert "未提交改动" in result["message"]
+    state = hu._project_update_snapshot()
+    assert state["state"] == "error"
+    assert state["staged_tag"] == "v0.2.0"
+
+
+def test_install_project_update_checks_out_builds_and_marks_restarting(hu, monkeypatch, tmp_path):
+    root = tmp_path / "repo"
+    (root / "donkeycar").mkdir(parents=True)
+    (root / "donkeycar" / "_version.py").write_text("__version__ = '0.2.0'\n", encoding="utf-8")
+    monkeypatch.setattr(hu, "PROJECT_REPO_ROOT", root)
+    hu._save_project_update({"state": "staged", "staged_tag": "v0.2.0", "target_tag": "v0.2.0"})
+    calls = []
+
+    def fake_run(argv, timeout=60.0, cwd=None):
+        calls.append(argv)
+        if "rev-parse" in argv and "--show-toplevel" in argv:
+            return 0, str(root)
+        if "status" in argv:
+            return 0, ""
+        if "rev-parse" in argv and "--verify" in argv:
+            return 0, "abc123"
+        if "checkout" in argv:
+            return 0, ""
+        raise AssertionError(f"unexpected command: {argv}")
+
+    monkeypatch.setattr(hu, "_run_capture", fake_run)
+    built = []
+    monkeypatch.setattr(hu, "_build_frontend", lambda repo: built.append(str(repo)))
+    result = hu.install_project_update()
+    assert result["status"] == "ok"
+    assert result["restarting"] is True
+    assert built == [str(root)]
+    assert any("checkout" in argv for argv in calls)
+    state = hu._project_update_snapshot()
+    assert state["state"] == "restarting"
+    assert state["head_installed"] is True
+    assert state["installed_version"] == "0.2.0"
+
+
+def test_startup_applies_pending_once_then_clears_restarting(hu, monkeypatch, tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setattr(hu, "PROJECT_REPO_ROOT", root)
+    hu._save_project_update({"state": "staged", "staged_tag": "v0.2.0", "target_tag": "v0.2.0"})
+    calls = []
+
+    def fake_run(argv, timeout=60.0, cwd=None):
+        calls.append(argv)
+        if "rev-parse" in argv and "--show-toplevel" in argv:
+            return 0, str(root)
+        if "status" in argv:
+            return 0, ""
+        if "rev-parse" in argv and "--verify" in argv:
+            return 0, "abc123"
+        if argv[-1] == "HEAD":
+            return 0, "old123"
+        if "checkout" in argv:
+            return 0, ""
+        raise AssertionError(f"unexpected command: {argv}")
+
+    monkeypatch.setattr(hu, "_run_capture", fake_run)
+    monkeypatch.setattr(hu, "_build_frontend", lambda repo: None)
+    monkeypatch.setattr(hu, "_read_repo_version", lambda repo: "0.2.0")
+    assert hu.apply_pending_project_update_on_start() is True
+    assert hu._project_update_snapshot()["state"] == "restarting"
+
+    # 新进程启动时 HEAD 已是目标 tag：清掉 restarting，不再重复 checkout/构建。
+    def fake_run_after_restart(argv, timeout=60.0, cwd=None):
+        if "rev-parse" in argv and "--show-toplevel" in argv:
+            return 0, str(root)
+        if "status" in argv:
+            return 0, ""
+        if "rev-parse" in argv and "--verify" in argv:
+            return 0, "abc123"
+        if argv[-1] == "HEAD":
+            return 0, "abc123"
+        raise AssertionError(f"unexpected command: {argv}")
+
+    monkeypatch.setattr(hu, "_run_capture", fake_run_after_restart)
+    assert hu.apply_pending_project_update_on_start() is False
+    state = hu._project_update_snapshot()
+    assert state["state"] == "idle"
+    assert state["target_tag"] is None
+
+
+def test_project_channel_route_and_status_expose_state(hu, monkeypatch):
+    client = _client(hu)
+    monkeypatch.setattr(hu, "request_project_update_check", lambda: None)
+    response = client.post("/api/harness/project/channel", json={"channel": "beta"})
+    assert response.status_code == 200
+    assert response.json()["channel"] == "beta"
+    assert client.post("/api/harness/project/channel", json={"channel": "nightly"}).status_code == 400
+    status = client.get("/api/harness/status").json()
+    assert status["project_update"]["channel"] == "beta"
+
+
+def test_restart_backend_process_preserves_host_port(hu, monkeypatch):
+    captured = {}
+
+    def fake_execv(path, argv):
+        captured["path"] = path
+        captured["argv"] = argv
+
+    monkeypatch.setattr(hu.os, "execv", fake_execv)
+    monkeypatch.setattr(hu.sys, "argv", ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8123"])
+    hu.restart_backend_process()
+    assert captured["path"] == hu.sys.executable
+    assert captured["argv"][:4] == [hu.sys.executable, "-m", "uvicorn", "main:app"]
+    assert captured["argv"][captured["argv"].index("--host") + 1] == "0.0.0.0"
+    assert captured["argv"][captured["argv"].index("--port") + 1] == "8123"

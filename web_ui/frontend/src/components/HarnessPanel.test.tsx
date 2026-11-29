@@ -20,6 +20,7 @@ vi.mock('../services/api', () => ({
   installHarness: vi.fn(),
   checkHarnessUpdates: vi.fn(),
   installHarnessUpdate: vi.fn(),
+  setProjectUpdateChannel: vi.fn(),
   flashFirmware: vi.fn(),
 }));
 
@@ -30,6 +31,7 @@ import {
   installHarness,
   checkHarnessUpdates,
   installHarnessUpdate,
+  setProjectUpdateChannel,
   flashFirmware,
 } from '../services/api';
 
@@ -39,6 +41,7 @@ const mockDownload = vi.mocked(downloadHarness);
 const mockInstall = vi.mocked(installHarness);
 const mockCheck = vi.mocked(checkHarnessUpdates);
 const mockInstallUpdate = vi.mocked(installHarnessUpdate);
+const mockSetProjectChannel = vi.mocked(setProjectUpdateChannel);
 const mockFlash = vi.mocked(flashFirmware);
 
 const catalogFixture = {
@@ -146,6 +149,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockCatalog.mockResolvedValue(catalogFixture as never);
   mockStatus.mockResolvedValue(statusFixture as never);
+  mockSetProjectChannel.mockResolvedValue({ ok: true, channel: 'beta' });
 });
 
 describe('HarnessPanel', () => {
@@ -331,6 +335,15 @@ describe('HarnessPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'harness.update' }));
     await waitFor(() => {
       expect(mockInstall).toHaveBeenCalledWith('codex', 'codex-cli');
+    });
+  });
+
+  it('项目更新来源可切换 Stable/Beta', async () => {
+    render(<HarnessPanel />);
+    const beta = await screen.findByRole('button', { name: 'Beta' });
+    fireEvent.click(beta);
+    await waitFor(() => {
+      expect(mockSetProjectChannel).toHaveBeenCalledWith('beta');
     });
   });
 });
