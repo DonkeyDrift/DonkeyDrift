@@ -1,9 +1,23 @@
-## 2026-11-29 (298)
+## 2026-11-29 (300)
 
 - fix(donkeycar): 工具层遗留审计 2 处——run_shell_command 管道死锁与 stderr 类型不一致；legacy Tub 重开索引跳号（Issue #564）
   - **`utils.run_shell_command`**：先 `proc.wait()` 后读双管道——子进程写满 64KB 后写阻塞、父进程 wait 超时；`kill` 后直接 readlines 可能卡死。改两路 pipe 各自后台 drain、主线程 wait(timeout)，超时 kill 后 wait；stderr 与 stdout 统一 decode str。行为验证：子进程双路各写 200KB，函数正常返回 200001 字符/行。
   - **`parts/datastore.py legacy Tub.put_record`**：`__init__` 将 `current_ix` 设为「下一条记录索引」，`put_record` 每次先 `+=1` 且返回推进后的索引，而 `make_file_name()` 默认使用 `current_ix`——重开后 JSON 写 N、图片写 N+1，下一记录跳 N+2。改 `record_ix = current_ix`，写完推进并返回本次索引。行为验证：新 tub 返回 0、重开返回 1，record_0/1 与图片 0/1 对应连续。
   - **验证**：双管道 200KB + legacy Tub 重开行为实测通过；`py_compile`；相关测试随 PR 跑全量。
+
+## 2026-11-29 (299)
+
+- fix(train): 远程训练读取 SSH 退出码，非零退出禁止继续下载模型（Issue #568）
+  - `donkeycar/management/train_online.py`：训练通道结束后调用 `recv_exit_status()`；非零退出记录含退出码与末尾错误信息的日志并抛 `RuntimeError`，阻止 `run()` 继续下载。退出码为 0 时保留原文本判断行为。
+  - `tests/test_online_trainer_training_exit.py`：新增非零退出抛错且确实读取退出码、零退出保持原行为两类桩通道回归；修复前非零用例不抛异常，修复后通过。
+  - 验证：远程训练退出码与工作区测试 **13 passed**。
+
+## 2026-11-29 (298)
+
+- fix(tui): Drive 监控结束后幂等停止本次启动的车辆进程（Issue #566）
+  - `donkeycar/management/tui.py`：`execute()` 的 `finally` 统一调用 `stop_processes(processes)`，覆盖 Web 正常退出/崩溃、ESC 与异常路径；复用已有 Web 时只停止本次车辆进程，重复调用保持幂等。
+  - `donkeycar/tests/test_tui_drive.py`：新增 Web 正常退出而车辆仍运行时，车辆必须收到停止信号的回归；修复前 `terminated=False`，修复后通过。
+  - 验证：新增回归通过；TUI Drive + 备份恢复共 **32 passed**，另 2 项 Drive URL 测试因当前鉴权 token 环境前置与既有基线一致失败，与本次进程清理 diff 无关。
 
 ## 2026-11-29 (297)
 
