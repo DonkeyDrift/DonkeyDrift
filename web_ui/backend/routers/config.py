@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import json
 import os
+import re
 from donkeycar import load_config
 from donkeycar._version import __version__
 import logging
@@ -278,7 +279,7 @@ async def save_training_config(request: TrainingConfigSaveRequest):
 
     lines = []
     if os.path.exists(myconfig_path):
-        with open(myconfig_path, 'r') as f:
+        with open(myconfig_path, 'r', encoding='utf-8') as f:
             lines = f.read().splitlines()
 
     if request.enabled:
@@ -295,7 +296,7 @@ async def save_training_config(request: TrainingConfigSaveRequest):
             found = False
             for i, line in enumerate(lines):
                 stripped = line.strip()
-                if stripped.startswith(key) and '=' in stripped:
+                if re.match(rf"{re.escape(key)}\s*=", stripped):
                     lines[i] = new_line
                     found = True
                     break
@@ -305,12 +306,12 @@ async def save_training_config(request: TrainingConfigSaveRequest):
         lines = [
             line for line in lines
             if not any(
-                line.strip().startswith(k) and '=' in line.strip()
+                re.match(rf"{re.escape(k)}\s*=", line.strip())
                 for k in TRAINING_CONFIG_KEYS
             )
         ]
 
-    with open(myconfig_path, 'w') as f:
+    with open(myconfig_path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines))
         if lines and not lines[-1].endswith('\n'):
             f.write('\n')
@@ -349,7 +350,7 @@ async def save_simulator_config(request: SimulatorSaveRequest):
 
     lines = []
     if os.path.exists(myconfig_path):
-        with open(myconfig_path, 'r') as f:
+        with open(myconfig_path, 'r', encoding='utf-8') as f:
             lines = f.read().splitlines()
 
     for key in SIMULATOR_CONFIG_KEYS:
@@ -365,14 +366,14 @@ async def save_simulator_config(request: SimulatorSaveRequest):
         found = False
         for i, line in enumerate(lines):
             stripped = line.strip()
-            if stripped.startswith(key) and '=' in stripped:
+            if re.match(rf"{re.escape(key)}\s*=", stripped):
                 lines[i] = new_line
                 found = True
                 break
         if not found:
             lines.append(new_line)
 
-    with open(myconfig_path, 'w') as f:
+    with open(myconfig_path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines))
         if lines and not lines[-1].endswith('\n'):
             f.write('\n')

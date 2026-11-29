@@ -1,9 +1,56 @@
-## 2026-11-29 (293)
+## 2026-11-29 (297)
 
 - safety(drift): 自动接管中停止相机先交还人工，退出 AUTO 并下发零油门（Issue #553）
   - `web_ui/backend/drift_engine.py`：`stop_camera_loop()` 在停线程/释放相机前，若 AUTO 活跃则触发看门狗，复用既有 IDLE 迁移与 `car_mode=0/throttle=0` 安全下发；非 AUTO 预览停止不碰车。
   - `web_ui/backend/tests/test_drift_engine_watchdog.py`：新增 AUTO_ENGAGED 停止循环后状态必须为 IDLE、安全消息必须送达的回归；修复前停留 AUTO_ENGAGED 且无消息，修复后通过。
   - 验证：漂移引擎/看门狗/路由/控制仲裁相关 **65 passed**。
+## 2026-11-29 (296)
+
+- fix(donkeycar): 遗留审计项 4 处——keras 优化器 Keras 新 API 崩溃、ZMQ/CSI 关闭路径失效、FrequencyLogger 计数丢失与无界增长（Issue #560）
+  - **`parts/keras.py set_optimizer`**：`decay=` 在本仓锁定 TF 2.15/Keras 2.15 的新优化器上直接 `ValueError`（训练前设置优化器即崩，本地实测复现）、`lr=` 弃用告警——改 `learning_rate=rate`；`decay != 0` 显式告警并忽略，签名保持向后兼容。
+  - **`parts/network.py ZMQValuePub.shutdown`**：原实现新建无关 context 并 destroy，自身 PUB socket 从未关闭（fd 泄漏）；`__init__` 保存 context，shutdown 改 `close(linger=0)` + `term()` 自己的 context。本地无 pyzmq，仅编译级验证。
+  - **`parts/camera.py CSICamera.shutdown`**：`del self.camera` 只解除引用不释放设备（GStreamer 管道滞留）；改 `release()` 后置 None。
+  - **`parts/fps.py FrequencyLogger`**：窗口滚动时当前调用未计数（每窗口丢 1 帧），改先计数再滚动；`fps_list` 无界增长改 `deque(maxlen=3600)`（保留最近 1 小时）。行为实测：25 帧 @20Hz → fps=20、列表有界。
+  - **验证**：根 `tests/` + `donkeycar/tests` 全量跑，失败集与既有环境基线一致（console-script ×4 / tui_drive ×2 / launcher_terminal ×2），无新增回归。
+
+## 2026-11-29 (295)
+
+- fix(donkeycar): 核心包审计修复 ~40 处——控制/外围部件失效路径、数据处理、四元数数学、nmcli 注入等
+  - **控制与执行器**：`StepSpeedController.run` 增速分支为死代码（`elif speed > target_speed` 复制粘贴，低于目标速度永不加速）；`RCReceiver.shutdown` 用 `Channel` 对象当 `cbs` 下标（必 TypeError，pigpio 回调每跑一次泄漏一批）；`RC3ChanJoystickController.on_steering/on_throttle` 判内建 `reversed` 而非参数 `reverse`（False 仍反向）；`PWMSteering.shutdown` 注释「回中」实际发 0 脉宽（丢信号，车轮停在偏转位），改为中位脉宽；`PWMSteering/PWMThrottle.update` 热循环无延时（threaded 常驻线程满速重写 I²C/PWM 总线），补 10ms 节拍；`ServoBlaster` 构造器缺 `min/max` 参数（存了内建函数，shutdown 必 TypeError）；`RoboHATDriver.shutdown` 关 `self.serial`（属性是 `self.pwm`，串口句柄泄漏）。
+  - **传感与遥测**：`GpsPosition` 缺 `self.` + 错属性名（部件完全不可用）；`RPLidar2.__init__` 引用未定义 `args`（构造即 NameError）、`run_threaded` 返回 `np.argsort` 的索引排列而非距离值；`RealSense435i` `(height != height)` 恒 False（请求非默认高度时 resize 永不触发，下游形状错）；`MqttTelemetry` 用 numpy 2.x 已移除的 `np.asscalar`（异常被吞，numpy 遥测全部静默丢失），改 `.item()`；`ArduinoEncoder` 用 `__init__` 局部导入的 `OdomDist`（update 线程即死）、`AStarSpeed` 对可为 None 的正则组取 len；`OakD` 自测实例化不存在的 `OakDLite`；`Serial2Test.scan_ports` 的 RTT 恒等于 `timeout*1000`（写帧前记 t0 实测）。
+  - **图像与显示**：`ImgCrop.run` 把 `(H, W)` 当 `(W, H)`，非方图裁错轴；`CvCam.poll` 同类转置（正确尺寸帧也触发逐帧 resize）；`Graph.run` 空载荷 `x` 未定义（车辆循环即崩），预置 `x = self.prev`；`OLEDPart.update` 全帧 I²C 刷新无节拍，补 0.5s；`load_pil_image/load_image_sized` 在异常处理器里用 Python 3 不存在的 `e.message`（损坏图片令处理器自身 AttributeError）。
+  - **数据与生命周期**：`Manifest` 的 `atexit` 钩子强引用闭包且 `close()` 不注销——每个 tub 存活到进程退出、未关闭句柄滞留，并触发误导性「Unexpected closing manifest」错误日志；改为保留 `_exit_hook` 引用并在 `close()` 中 `atexit.unregister`（未关闭 tub 的退出自动保存语义保留）。`TubDataset` 只读打开仍创建 `images/` 目录（只读挂载即 PermissionError）；`delete_last_n_records(0)` 因 `[-0:]` 语义删光整表；`TubTimeStacker.get_record` 吞掉加载失败后仍解引用 `json_data`（UnboundLocalError）；`train_test_split` 直接 `pop` 调用方列表（训练管线缓存的 records 被清空），改复制后操作；`donkey plot` 的 `plot_predictions` 从不 `close()` dataset；`ImageTransformations` 用 `+=` 原地改写 config 共享列表（重复构造 transformer 翻倍）；`load_img_transform_json` `except e:` 触发 NameError 掩盖真实错误。
+  - **数学与协议**：`la.Quat` 三连——`conjugate` 复制粘贴（-y 两次、z 未负）、`inverse` 是整体取负（同一旋转而非逆，改共轭）、`multiply` 乘序颠倒（算成 q2⊗q1，改标准 Hamilton q1⊗q2）；`PIDController` 积分项量纲错误（`Ki·dt·Σe`，改 `Ki·Σ(e·dt)`，现有 PID 整定值如沿用需按新口径复核增益）；`Vehicle.remove` 对 entry-dict 列表直接 `remove(part)` 必 ValueError；`LineFollower.run` None 图分支返回 4 值与正常 3 值不一致（Memory 按位置映射会把 False 写进图像槽）。
+  - **安全**：`provisioning.WifiManager.connect` 把串口来的 SSID/密码字符串插值进 `shell=True` 的 nmcli 命令（合法密码含 `'`/`$()` 即破坏命令或任意执行，进程通常 root）——改 argv 列表 `shell=False`。
+  - **兼容**：`utils.scale` 用 Pillow 10 已移除的 `Image.ANTIALIAS`（repo 锁 pillow 13.0.0，现调用即崩），改 `Image.Resampling.LANCZOS`；`FastAIInterpreter.predict` 多输入路径丢 batch 维；`TensorRT.predict_from_dict` 对 dict 输出取 `.numpy()`（键是字符串）改 `.values()`；`utils.my_ip` 泄漏 socket；`utils.most_recent_file` 用 `min(getctime)` 返回最旧文件；`Memory.__setitem__` 多键赋值时 `value = tuple(key)` 覆盖真值。
+  - 审计记录（本批未修，需另行设计/评估）：`keras.py set_optimizer` 传 Keras 3 已移除的 `lr=/decay=` 参数；`run_shell_command` 返回 bytes err 且可能管道死锁；legacy `Tub.put_record` 重载后索引双跳；`ZMQValuePub.shutdown` 销毁新建 context（无效）；`FrequencyLogger` 每秒丢一次计数且 fps_list 无界；`CSICamera.shutdown` `del` 而非 `release()`。
+  - **测试可靠性（`tests/test_drive_api_bridge.py`）**：时钟同步测试的 RTT 断言容差 1.5ms 在共享 CI runner 上被事件循环调度噪声反复击穿（实测差值 47–58ms，macos 跑道三连挂、本地/ ubuntu 恒绿），已三度阻塞无关合并；样本间距放宽至 ≥40ms、容差放宽到 25ms——错选 min-RTT 样本的误差 ≥40ms，回归检出力不变。
+  - **验证**：根 `tests/` 606 passed（3 个 gym 收集 error 为既有环境基线）；`web_ui/backend/tests` 766 passed；`donkeycar/tests` 全绿（详见 PR）；全部改动文件 `py_compile` 通过。
+
+## 2026-11-29 (293)
+
+- fix(web): 后端审计修复 12 处——事件循环阻塞、停车指令 2s 死等、SSE 互偷、凭据落盘、SSH 线程自旋等
+  - **停车指令 2s 死等（`routers/drift.py` + `drift_engine.py`）**：`POST /session/stop`（async handler）直接调 `drift_engine.stop()`，AUTO 态会同步走 `send_sink` → `run_coroutine_threadsafe`，而该调用正阻塞在同一事件循环里 `fut.result(2.0)`——协程永远排不上，必然空等 2s 超时：后端冻结 2s、停车指令（car_mode=0/零油门）延迟 2s 下发、且误计一次下发失败。改为 `await asyncio.to_thread(drift_engine.stop)`（与同文件 camera start/stop 的 #503 模式一致）。配套：`start()` 补 `_consecutive_send_failures` 复位——上一会话残留计数 + 新会话头几帧偶发失败会立刻凑满看门狗门限（3 次）造成假「连续失败交还人工」。
+  - **事件循环阻塞四处（`routers/harness_updater.py` / `connector.py` / `ai_config.py`）**：`/harness/catalog`（3×15s CLI 版本探测子进程）、connector 的 `/status` `/remote/list` `/remote/tubs` `/remote/models`（SSH 子进程 8–15s）、ai_config 的 device-code/poll/test（urllib 8–30s）都在 async handler 内同步执行，慢主机/不可达目标会冻结全部 API/WS/控制转发；统一改 `await asyncio.to_thread(...)`（与 router 内其余端点既有模式一致）。
+  - **SSE 互偷（`simcollect_engine.py` + `routers/simcollect.py`）**：全部订阅者共享单个 `asyncio.Queue`，多标签页/刷新竞态下事件被先到者偷走，丢失终态 `status` 的那条流永久 keep-alive 泄漏（#502 在 trainer/connector 修过同类，此处漏网）。改 per-subscriber 队列扇出（`subscribers` set + `_publish` 投递，断开 finally 退订）。
+  - **凭据落盘（`frontend/src/store/useStore.ts`）**：`partialize` 把 `trainerOnlineConfig`/`trainerMyPcConfig`（含 SSH `password`）原样写入 localStorage，违反后端「密码只在会话内传递，不落盘」约定；持久化时剥掉 `password`，刷新后需重新输入。
+  - **drive ws 非对象 JSON 崩连接（`routers/drive.py`）**：合法 JSON 但非对象（`[1]`/`"x"`/`null`）令 `msg.get` 抛 `AttributeError`，越过 `(WebSocketDisconnect, RuntimeError)` 清理逻辑，残留死 `client_ws`/`car_ws`；两处消息解析补 `isinstance(msg, dict)` 忽略。
+  - **远程训练停止后线程自旋（`web_online_trainer.py`）**：`abort_remote()` 关闭 SSH 后 `_stream_remote_training` 的 `while not exit_status_ready()` 在已关闭通道上永假，10Hz 空转到底——每次停止泄漏一个自旋线程；循环内补 `_abort_requested / channel.closed` 检查并抛「训练已被用户停止」（与 pre-train 阶段同语义）。
+  - **WebRTC 恢复流漏管（`drift_webrtc.py`）**：`disconnected` 即从 `_pcs` 丢弃（有意防泄漏，注释明示），但断连恢复（ICE 重启/瞬断恢复）后不再被跟踪，`close_all()` 关不到这条 60fps 采集流；补 `connected` 时重新 `add`。
+  - **mDNS 白等 2.5s（`routers/trainer.py`）**：`browse_done` Event 从不被 set，`/mypc/client-info` 每次都白等满超时；首个服务发现后 0.5s（收突发窗口）即提前结束。
+  - **tub 生命周期（`routers/tub.py`）**：`delete_session` / `ai_clean_execute` 直接覆盖全局 `current_tub`（旧实例从不 close，句柄泄漏）；且先 close 后构造，构造失败留下「已关闭的 current_tub」让后续 tub 操作全部 500。改为先构造成功再关旧换新，失败时旧 tub 保持有效。
+  - **myconfig.py 键误伤（`routers/config.py`）**：`startswith(key)` 匹配会把 `LEARNING_RATE_DECAY` 当成 `LEARNING_RATE` 改写/删除；改键边界正则 `re.escape(key)\s*=`（update 两处 + 删除分支）。同文件 myconfig 读写补显式 `encoding="utf-8"`（同批：`drive.py` 的 `selected_model.json` 写入亦补，Windows 非 ASCII 模型名不再 `UnicodeEncodeError`）。
+  - **snapshot TOCTOU（`drift_engine.py`）**：`self.recorder.frames_written if self.recorder` 检查与访问之间 recorder 可被 stop 线程置 None → AttributeError 500；改单次取局部。
+  - **死代码层缺 import（`services/harness_updater.py`）**：`_component_or_404` 引用未导入的 `HTTPException`，首个消费者即 NameError；补导入。
+  - 审计记录（本批未修，需另行设计）：①`routers/config.py` `/select_directory` 在 Starlette 线程池线程建 `tk.Tk()`（macOS 主线程约束，并发请求双 Tk 根已知崩溃源）；②`web_online_trainer.py` 各任务用 `os.chdir` 改进程级 CWD 且靠线程内恢复，双任务并发会互踩相对路径。
+  - **验证**：全量 pytest **611 passed, 2 skipped**（+3 环境性 gym 收集错误为既有基线，与本次改动无关）；改动模块 `py_compile` 全过；前端 `npm run check` 本地 worktree 无 node_modules 未跑，改动为 6 行 TS 对象展开（`password: ''` 覆盖同型字段），构建验证随 CI。
+
+## 2026-11-29 (294)
+
+- fix(scripts): 相机后端平台自适应 + 延迟实测部分范围不再给端到端假判定
+  - **CAP_DSHOW 平台修复（`calibrate_field_homography.py` / `calibrate_overhead_camera.py` / `measure_loop_latency.py`）**：三处 `cv2.VideoCapture(..., cv2.CAP_DSHOW)` 写死 Windows 专用后端，macOS/Linux 上 capture 直接打不开、脚本一律「无法打开相机」退出；改 `sys.platform == "win32" ? CAP_DSHOW : CAP_ANY`（Windows 现场行为零变化，非 Windows 恢复可用）。
+  - **`measure_loop_latency.py` 判定口径（`verdict_for`）**：旧实现在只测部分段时（如仅 `--server`），未测段按 0ms 参与合计后照样打印「端到端 P95 估计 ≈ Xms（预算 ~100ms）✅ 预算内」——用残缺数据给完整回路的假判定（部分求和本身是 `summarize_total_p95` 的既定语义并有测试锁定，问题只在判定行）。抽出 `verdict_for`：三段齐备才给端到端判定与 ✅/❌；部分范围打印「部分范围 P95 估计」并明确列出缺口，退出码 0（测量成功）但不打预算通过标记；nan 段「无有效样本」语义不变。模块 docstring 同步。新增 5 项 `verdict_for` 测试（全范围通过/超标、两种部分范围无判定、nan 段）。
+  - **验证**：`tests/test_measure_loop_latency.py` 16 passed；三个脚本 `py_compile` 通过。
 
 ## 2026-11-29 (292)
 

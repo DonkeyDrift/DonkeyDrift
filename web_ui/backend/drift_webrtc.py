@@ -81,6 +81,10 @@ async def handle_offer(sdp: str, type_: str, get_frame) -> dict:
         # disconnected 同样清理：对端断网/页面关闭后连接不会再到 failed
         if pc.connectionState in ("failed", "closed", "disconnected"):
             _pcs.discard(pc)
+        elif pc.connectionState == "connected":
+            # 断连后恢复（网络瞬断/ICE 重启）：重新纳入跟踪，
+            # 否则 close_all() 漏管这条恢复的流，60fps 采集循环无人关闭
+            _pcs.add(pc)
 
     pc.addTrack(DisplayFrameTrack(get_frame))
     try:

@@ -9,6 +9,8 @@
 3. 处理段：β 估计 + 控制器 update 耗时（合成数据基准）
 
 判定：三段 P95 合计预算 ~100ms，超标按 RFC 加超前补偿再评估。
+只测部分段（如仅 --server）时只输出部分范围估计，不给端到端预算判定——
+未测段按 0ms 参与合计仅供估算，不得当完整回路结论。
 
 用法：
     python scripts/measure_loop_latency.py --camera 0 [--exposure -7] [--seconds 10]
@@ -62,7 +64,9 @@ def measure_vision(camera_index: int, seconds: float, tag_id: int,
     import cv2
     from drift_vision import AprilTagDetector
 
-    cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
+        # DSHOW 仅 Windows 可用；其余平台走默认后端（macOS AVFoundation / Linux V4L2）
+    backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
+    cap = cv2.VideoCapture(camera_index, backend)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
@@ -162,6 +166,36 @@ def measure_control_path(seconds: float):
                              "median_ms": round(statistics.median(costs), 3)}}
 
 
+def verdict_for(results: dict, *, camera_requested: bool, server_requested: bool) -> int:
+    """打印预算判定并返回退出码。
+
+    只有 --camera 与 --server 同时测量（三段齐备）才允许给出端到端预算
+    判定；部分范围只打印部分估计并明确标注缺口，不再误打 ✅/❌——
+    旧实现会把未测段当 0ms 合计后直接输出"✅ 预算内"，用残缺数据
+    给出完整回路的假判定。
+    """
+    total = summarize_total_p95(results)
+    if total is None:
+        print("无有效样本：至少一段已测量但未取得有效数据，无法判定预算")
+        return 1
+    missing = []
+    if not camera_requested:
+        missing.append("视觉段(--camera)")
+    if not server_requested:
+        missing.append("通路段(--server)")
+    if missing:
+        print(f"部分范围 P95 估计 ≈ {total:.1f}ms"
+              f"（未含 {'、'.join(missing)}，无法判定完整回路预算）")
+        print("提示：完整预算判定需 --camera 与 --server 同时测量")
+        return 0
+    print(f"端到端 P95 估计 ≈ {total:.1f}ms（预算 ~100ms）")
+    if total < 100:
+        print("✅ 预算内")
+        return 0
+    print("❌ 超预算：按 RFC 第 10 节加超前补偿或降档评估")
+    return 1
+
+
 async def main_async(args) -> int:
     results = {}
     if args.camera is not None:
@@ -183,16 +217,11 @@ async def main_async(args) -> int:
     out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"报告已写入 {out.resolve()}")
 
-    total = summarize_total_p95(results)
-    if total is None:
-        print("无有效样本：至少一段已测量但未取得有效数据，无法判定预算")
-        return 1
-    print(f"端到端 P95 估计 ≈ {total:.1f}ms（预算 ~100ms）")
-    if total < 100:
-        print("✅ 预算内")
-        return 0
-    print("❌ 超预算：按 RFC 第 10 节加超前补偿或降档评估")
-    return 1
+    return verdict_for(
+        results,
+        camera_requested=args.camera is not None,
+        server_requested=bool(args.server),
+    )
 
 
 def main() -> int:

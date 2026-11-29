@@ -148,6 +148,9 @@ class DriftEngine:
 
     # ── 模式切换（API 调用）──────────────────────────────────
     def start(self, mode: str, tub_path: Optional[str] = None) -> None:
+        # 新会话必须清掉上一会话残留的连续下发失败计数：旧计数 + 新会话头几帧
+        # 的偶发失败会立刻凑满看门狗门限，造成假「连续失败交还人工」
+        self._consecutive_send_failures = 0
         if mode == "calibrate":
             self.session.start_calibration()
         elif mode == "record":
@@ -508,7 +511,7 @@ class DriftEngine:
             "detect_ms": round(self.detect_ema_ms, 1),
             "frames_total": self.frames_total,
             "tag_hits": self.tag_hits,
-            "frames_written": self.recorder.frames_written if self.recorder else 0,
+            "frames_written": recorder.frames_written if (recorder := self.recorder) else 0,
             "events": [{"kind": e.kind, "detail": e.detail, "t_s": e.t_s}
                        for e in list(self.session.events)[-20:]],
             "config": _config_as_dict(self.config),

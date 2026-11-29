@@ -145,7 +145,9 @@ class Vehicle:
         """
         remove part form list
         """
-        self.parts.remove(part)
+        # parts 列表存的是 {"part": ..., "inputs": ...} entry dict，
+        # 直接 remove(part) 必然 ValueError
+        self.parts = [e for e in self.parts if e["part"] is not part]
 
     def start(self, rate_hz=10, max_loop_count=None, verbose=False):
         """

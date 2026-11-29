@@ -69,7 +69,7 @@ class GpsPosition:
             self.position = self.run()
 
     def run_once(self, lines):
-        positions = self.GpsNmeaPositions.run(lines)
+        positions = self.position_reader.run(lines)
         if positions is not None and len(positions) > 0:
             self.position = positions[-1]
             if self.debug:
@@ -77,11 +77,11 @@ class GpsPosition:
         return self.position
 
     def run(self):
-        lines = line_reader.run()
+        lines = self.line_reader.run()
         return self.run_once(lines)
 
     def run_threaded(self):
-        lines = line_reader.run_threaded()
+        lines = self.line_reader.run_threaded()
         return self.run_once(lines)
 
     def update(self):
