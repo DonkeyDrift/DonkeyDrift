@@ -1,3 +1,10 @@
+## 2026-11-29 (298)
+
+- fix(tui): Drive 监控结束后幂等停止本次启动的车辆进程（Issue #566）
+  - `donkeycar/management/tui.py`：`execute()` 的 `finally` 统一调用 `stop_processes(processes)`，覆盖 Web 正常退出/崩溃、ESC 与异常路径；复用已有 Web 时只停止本次车辆进程，重复调用保持幂等。
+  - `donkeycar/tests/test_tui_drive.py`：新增 Web 正常退出而车辆仍运行时，车辆必须收到停止信号的回归；修复前 `terminated=False`，修复后通过。
+  - 验证：新增回归通过；TUI Drive + 备份恢复共 **32 passed**，另 2 项 Drive URL 测试因当前鉴权 token 环境前置与既有基线一致失败，与本次进程清理 diff 无关。
+
 ## 2026-11-29 (297)
 
 - safety(drift): 自动接管中停止相机先交还人工，退出 AUTO 并下发零油门（Issue #553）

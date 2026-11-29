@@ -1470,6 +1470,7 @@ class DriveCommand(DonkeyCommand):
             console.print(f"\n[bold red]✗ 发生异常: {e}[/bold red]")
             self.stop_processes(processes)
         finally:
+            self.stop_processes(processes)
             remove_drive_pid_file()
             _restore_terminal()
 
