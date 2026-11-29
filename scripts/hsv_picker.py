@@ -2,12 +2,14 @@
 # Python/opencv script to show an image and then mask it 
 # using  low and high HSV values chosen with trackbars
 # or sampled from a rectangular select.
-# - click on a pixel to show it's position, RGB and HSV values
+# - click on a pixel to show it's position, BGR and HSV values
 # - select an area to sample low and high HSV value for an image mask OR
 # - adjust the trackbars to choose low and high HSV values for an image mask
 # - press Escape to reset the low and high hsv value
 # - press 'q' to quit
 #
+import sys
+
 import cv2
 import numpy as np
 
@@ -40,10 +42,10 @@ def show_pixel_values(image, x, y):
     if image is not None:
         text.append(f"Pixel at x={x}, y={y}")
 
-        colorsRGB = image[y,x]
-        text.append(f"Pixel RGB = ({colorsRGB[0]}, {colorsRGB[1]}, {colorsRGB[2]})")
+        colorsBGR = image[y,x]
+        text.append(f"Pixel BGR = ({colorsBGR[0]}, {colorsBGR[1]}, {colorsBGR[2]})")
     
-        colorsHSV = bgr_to_hsv(colorsRGB)
+        colorsHSV = bgr_to_hsv(colorsBGR)
         text.append(f"Pixel HSV = ({colorsHSV[0]}, {colorsHSV[1]}, {colorsHSV[2]})")
         
         hsv_low, hsv_high = get_hsv_trackbars()
@@ -74,7 +76,9 @@ def get_hsv_range(image, left, top, right, bottom):
         for y in range(top, bottom):
             for x in range(left, right):
                 pixel = bgr_to_hsv(image[y, x])
-                if pixel[0] > 0:  # reject black noise pixels
+                # reject achromatic pixels (black/gray/white have saturation 0);
+                # hue == 0 must NOT be used here: it would also exclude red
+                if pixel[1] > 0:
                     min_pixel = pixel if min_pixel is None else np.minimum(pixel, min_pixel)
                     max_pixel = pixel if max_pixel is None else np.maximum(pixel, max_pixel)
         
@@ -136,12 +140,12 @@ def print_hsv_trackbars():
     print(f"Low HSV  = ({h_low}, {s_low}, {v_low})")
     print(f"High HSV = ({h_high}, {s_high}, {v_high})")
 
-def bgr_to_hsv(pixelRGB):
+def bgr_to_hsv(pixelBGR):
     """
-    Convert a single RGB pixel to HSV
+    Convert a single BGR pixel to HSV
     """
-    imgRGB = np.uint8([[pixelRGB]])  
-    imgHSV = cv2.cvtColor(imgRGB, cv2.COLOR_BGR2HSV)
+    imgBGR = np.uint8([[pixelBGR]])  
+    imgHSV = cv2.cvtColor(imgBGR, cv2.COLOR_BGR2HSV)
     pixelHSV = imgHSV[0][0]
     return pixelHSV
 
@@ -255,26 +259,26 @@ if __name__ == "__main__":
     args = parser.parse_args()
     
     image = None
-    help = []
+    problems = []
     if args.file is not None:
         image = cv2.imread(args.file)
         if image is None:
-            help.append("-f/--file did not resolve to an image file.")
+            problems.append("-f/--file did not resolve to an image file.")
     else:
         if args.camera < 0:
-            help.append("-c/--camera must be >= 0")
+            problems.append("-c/--camera must be >= 0")
         if args.width < 160:
-            help.append("-wd/--width must be >= 160")
+            problems.append("-wd/--width must be >= 160")
         if args.height < 120:
-            help.append("-ht/--height must be >= 120")
+            problems.append("-ht/--height must be >= 120")
         
-    if len(help) > 0:
+    if len(problems) > 0:
         parser.print_help()
-        for h in help:
-            print("  " + h)
+        for problem in problems:
+            print("  " + problem)
         sys.exit(1)
         
-    print("- click on a pixel to show it's position, RGB and HSV values")
+    print("- click on a pixel to show it's position, BGR and HSV values")
     print("- select an area to sample low and high HSV value for an image mask OR")
     print("- adjust the trackbars to choose low and high HSV values for an image mask")
     print("- press Escape to reset the low and high hsv value")

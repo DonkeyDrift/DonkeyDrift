@@ -27,6 +27,7 @@ class Graph(object):
         if values is None:
             return self.img
 
+        x = self.prev  # 空载荷时保持上一次位置，避免 UnboundLocalError
         for coord, col in values:
             x = coord[0] % self.img.shape[1]
             y = self.clamp(coord[1], 0, self.img.shape[0] - 1)

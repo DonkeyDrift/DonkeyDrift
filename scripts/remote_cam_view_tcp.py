@@ -9,8 +9,11 @@ Options:
     --record=<path>      If data should be recorded (locally) specify the path
     
 """
+import os
+
 from docopt import docopt
 import donkeycar as dk
+import cv2
 from donkeycar.parts.cv import CvImageView, ImgBGR2RGB, ImageScale
 from donkeycar.parts.network import TCPClientValue
 from donkeycar.parts.image import JpgToImgArr

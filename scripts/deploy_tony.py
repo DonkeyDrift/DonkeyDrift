@@ -17,8 +17,8 @@
    无登记时仅匹配 cwd=<repo>/web_ui/backend 且命令行含目标端口的 uvicorn。
 5. 以 ``<python> -m donkeycar.management web --path <repo>/web_ui
    --backend-port <port> --backend-host 0.0.0.0 --route /drive`` 启动：
-   继承环境但移除 ``PYTHONPATH``，并把 ``sys.executable`` 所在 bin 加到
-   PATH 前端。子进程输出写入日志文件（权限 0600，后端打印的带令牌
+   继承环境并把 ``PYTHONPATH`` 重置为目标仓库，再把 ``sys.executable`` 所在
+   bin 加到 PATH 前端。子进程输出写入日志文件（权限 0600，后端打印的带令牌
    局域网入口因此不外泄）；部署自身的输出不回显任何令牌（``_redact``）。
 6. 健康检查：等待 ``find_live_instance()`` 与 ``GET /api/drive/stats``
    均就绪；最后逐字节比较车辆 ``manage.py`` 与

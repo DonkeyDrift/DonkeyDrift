@@ -23,8 +23,8 @@ def profile(model_path, model_type):
     
     h, w, ch = cfg.IMAGE_H, cfg.IMAGE_W, cfg.IMAGE_DEPTH
 
-    # generate random array in the right shape in [0,1)
-    img = np.random.randint(0, 255, size=(h, w, ch))
+    # generate a random uint8 image in [0,255] (KerasPilot.run expects uint8 input)
+    img = np.random.randint(0, 255, size=(h, w, ch), dtype=np.uint8)
 
     # make a timer obj
     timer = FPSTimer()

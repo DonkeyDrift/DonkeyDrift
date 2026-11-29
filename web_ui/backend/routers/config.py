@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import json
 import os
+import re
 from donkeycar import load_config
 from donkeycar._version import __version__
 import logging
@@ -296,7 +297,7 @@ async def save_training_config(request: TrainingConfigSaveRequest):
             found = False
             for i, line in enumerate(lines):
                 stripped = line.strip()
-                if stripped.startswith(key) and '=' in stripped:
+                if re.match(rf"{re.escape(key)}\s*=", stripped):
                     lines[i] = new_line
                     found = True
                     break
@@ -306,7 +307,7 @@ async def save_training_config(request: TrainingConfigSaveRequest):
         lines = [
             line for line in lines
             if not any(
-                line.strip().startswith(k) and '=' in line.strip()
+                re.match(rf"{re.escape(k)}\s*=", line.strip())
                 for k in TRAINING_CONFIG_KEYS
             )
         ]
@@ -366,7 +367,7 @@ async def save_simulator_config(request: SimulatorSaveRequest):
         found = False
         for i, line in enumerate(lines):
             stripped = line.strip()
-            if stripped.startswith(key) and '=' in stripped:
+            if re.match(rf"{re.escape(key)}\s*=", stripped):
                 lines[i] = new_line
                 found = True
                 break

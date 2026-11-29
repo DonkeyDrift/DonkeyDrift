@@ -39,7 +39,7 @@ def convert_to_tub_v2(paths, output_path):
         inputs = legacy_tub.inputs + ['__empty__']
         types = legacy_tub.types + ['boolean']
         output_tub = Tub(output_path, inputs, types,
-                         list(legacy_tub.meta.items()))
+                         [f"{key}:{value}" for key, value in legacy_tub.meta.items()])
         record_paths = legacy_tub.gather_records()
         bar = IncrementalBar('Converting', max=len(record_paths))
         previous_index = None
@@ -53,7 +53,7 @@ def convert_to_tub_v2(paths, output_path):
                 image_data = Image.open(image_path)
                 record['cam/image_array'] = image_data
                 # first record or they are continuous, just append
-                if not previous_index or current_index == previous_index + 1:
+                if previous_index is None or current_index == previous_index + 1:
                     output_tub.write_record(record)
                     previous_index = current_index
                 # otherwise fill the gap with empty records

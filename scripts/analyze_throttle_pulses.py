@@ -18,8 +18,9 @@ from throttle_analysis import correlate, parameter_table, rows_from_tub
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台防 ✅/❌ UnicodeEncodeError
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # GBK 控制台防 ✅/❌ UnicodeEncodeError
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="点动油门机理分析（M2）")
     parser.add_argument("tub", help="SyncRecorder 录制的 tub 目录")
     parser.add_argument("--center", default="1.0,1.0", help="定圆 圆心 x,y（米）")

@@ -45,7 +45,8 @@ class VelocityUnnormalize:
         if speed < self.min_normal_speed:
             return 0.0
         if speed >= 1.0:
-            return s * 1.0
+            # 与线性分支一致：归一化 1.0 对应配置的 max_speed，而非裸 1.0
+            return s * self.max_speed
         return s * map_frange(
             speed, 
             self.min_normal_speed, 1.0,
@@ -120,7 +121,7 @@ class StepSpeedController:
         if speed > target_speed:
             # too fast, slow down
             throttle -= self.step_size
-        elif speed > target_speed:
+        elif speed < target_speed:
             # too slow, speed up
             throttle += self.step_size
 

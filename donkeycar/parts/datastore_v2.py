@@ -288,6 +288,9 @@ class Manifest(object):
             if not self._is_closed:
                 logger.error(f"Unexpected closing manifest {self.base_path}")
                 self.close()
+        # 持有引用以便 close() 注销：atexit 强引用闭包会让每个 Manifest
+        # 存活到进程退出（已关闭的 tub 也无法回收，未关闭的长期占 fd）
+        self._exit_hook = exit_hook
         # Automatically save config when program ends
         atexit.register(exit_hook)
 
@@ -431,6 +434,7 @@ class Manifest(object):
         self.current_catalog.close()
         self.seekeable.close()
         self._is_closed = True
+        atexit.unregister(self._exit_hook)
         logger.info(f'Closing manifest {self.base_path}')
 
     def write_metadata(self):

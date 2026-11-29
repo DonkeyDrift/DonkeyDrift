@@ -4,6 +4,7 @@ import re
 import secrets
 import string
 import shutil
+import sys
 import argparse
 from datetime import datetime
 
@@ -14,7 +15,7 @@ def generate_random_suffix():
 def migrate_models(models_dir, dry_run=False):
     if not os.path.exists(models_dir):
         print(f"Directory {models_dir} not found.")
-        return
+        return 1
 
     folder_name = os.path.basename(os.path.abspath(os.path.join(models_dir, "..")))
     print(f"Project Folder Name: {folder_name}")
@@ -31,6 +32,7 @@ def migrate_models(models_dir, dry_run=False):
 
     migrated_count = 0
     skipped_count = 0
+    failed_count = 0
 
     for filename in os.listdir(models_dir):
         if not filename.endswith(".tflite"):
@@ -72,7 +74,9 @@ def migrate_models(models_dir, dry_run=False):
                     print(f"[OK] Renamed: {filename} -> {new_filename}")
                 except Exception as e:
                     print(f"[ERR] Failed to rename {filename}: {e}")
-            
+                    failed_count += 1
+                    continue
+
             migrated_count += 1
         else:
             print(f"[SKIP] Unrecognized format: {filename}")
@@ -81,8 +85,11 @@ def migrate_models(models_dir, dry_run=False):
     print(f"\nMigration Summary:")
     print(f"  Processed: {migrated_count}")
     print(f"  Skipped:   {skipped_count}")
+    print(f"  Failed:    {failed_count}")
     if dry_run:
         print("  (Dry run mode - no changes applied)")
+
+    return 1 if failed_count > 0 else 0
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Migrate model filenames to new naming convention.")
@@ -91,4 +98,4 @@ if __name__ == "__main__":
     
     args = parser.parse_args()
     
-    migrate_models(args.dir, args.dry_run)
+    sys.exit(migrate_models(args.dir, args.dry_run))

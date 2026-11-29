@@ -124,7 +124,7 @@ class MqttTelemetry(StreamHandler):
                     try:
                         # Convert unsupported numpy types to python standard
                         if isinstance(v, np.generic):
-                            v = np.asscalar(v)
+                            v = v.item()
 
                         self._mqtt_client.publish(topic, v)
                     except TypeError:
