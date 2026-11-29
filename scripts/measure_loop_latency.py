@@ -196,8 +196,9 @@ async def main_async(args) -> int:
 
 
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台防 ✅/❌ UnicodeEncodeError
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # GBK 控制台防 ✅/❌ UnicodeEncodeError
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="端到端延迟分段实测")
     parser.add_argument("--camera", type=int, default=None, help="俯拍相机 index（测视觉段）")
     parser.add_argument("--tag-id", type=int, default=0)

@@ -53,7 +53,7 @@ def convert_to_tub_v2(paths, output_path):
                 image_data = Image.open(image_path)
                 record['cam/image_array'] = image_data
                 # first record or they are continuous, just append
-                if not previous_index or current_index == previous_index + 1:
+                if previous_index is None or current_index == previous_index + 1:
                     output_tub.write_record(record)
                     previous_index = current_index
                 # otherwise fill the gap with empty records
