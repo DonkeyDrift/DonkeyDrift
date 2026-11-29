@@ -1,3 +1,10 @@
+## 2026-11-29 (292)
+
+- security(web): 拒绝 `Origin: null` 免令牌访问，堵住沙箱页调用本机 API（Issue #551）
+  - `web_ui/backend/auth.py`：仅 Origin/Referer 缺失保留兼容；显式 `null` 视为不干净，回环免令牌与 Cookie 路径均拒绝，显式有效令牌仍放行。
+  - `web_ui/backend/tests/test_api_auth.py`：新增 null Origin 判定矩阵与真实 `POST /api/drift/session/stop` 回归；修复前无令牌返回 200，修复后返回 401。
+  - 验证：Web 认证 **24 passed**，launcher 认证 **47 passed**。
+
 ## 2026-11-29 (291)
 
 - fix(tub): legacy tub 转 v2 按 Manifest 契约传元数据字符串，修复任何标准 tub 都在转换前崩溃（Issue #549）
