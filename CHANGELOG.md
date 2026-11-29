@@ -1,3 +1,21 @@
+## 2026-11-29 (290)
+
+- fix(web): 后端审计修复 12 处——事件循环阻塞、停车指令 2s 死等、SSE 互偷、凭据落盘、SSH 线程自旋等
+  - **停车指令 2s 死等（`routers/drift.py` + `drift_engine.py`）**：`POST /session/stop`（async handler）直接调 `drift_engine.stop()`，AUTO 态会同步走 `send_sink` → `run_coroutine_threadsafe`，而该调用正阻塞在同一事件循环里 `fut.result(2.0)`——协程永远排不上，必然空等 2s 超时：后端冻结 2s、停车指令（car_mode=0/零油门）延迟 2s 下发、且误计一次下发失败。改为 `await asyncio.to_thread(drift_engine.stop)`（与同文件 camera start/stop 的 #503 模式一致）。配套：`start()` 补 `_consecutive_send_failures` 复位——上一会话残留计数 + 新会话头几帧偶发失败会立刻凑满看门狗门限（3 次）造成假「连续失败交还人工」。
+  - **事件循环阻塞四处（`routers/harness_updater.py` / `connector.py` / `ai_config.py`）**：`/harness/catalog`（3×15s CLI 版本探测子进程）、connector 的 `/status` `/remote/list` `/remote/tubs` `/remote/models`（SSH 子进程 8–15s）、ai_config 的 device-code/poll/test（urllib 8–30s）都在 async handler 内同步执行，慢主机/不可达目标会冻结全部 API/WS/控制转发；统一改 `await asyncio.to_thread(...)`（与 router 内其余端点既有模式一致）。
+  - **SSE 互偷（`simcollect_engine.py` + `routers/simcollect.py`）**：全部订阅者共享单个 `asyncio.Queue`，多标签页/刷新竞态下事件被先到者偷走，丢失终态 `status` 的那条流永久 keep-alive 泄漏（#502 在 trainer/connector 修过同类，此处漏网）。改 per-subscriber 队列扇出（`subscribers` set + `_publish` 投递，断开 finally 退订）。
+  - **凭据落盘（`frontend/src/store/useStore.ts`）**：`partialize` 把 `trainerOnlineConfig`/`trainerMyPcConfig`（含 SSH `password`）原样写入 localStorage，违反后端「密码只在会话内传递，不落盘」约定；持久化时剥掉 `password`，刷新后需重新输入。
+  - **drive ws 非对象 JSON 崩连接（`routers/drive.py`）**：合法 JSON 但非对象（`[1]`/`"x"`/`null`）令 `msg.get` 抛 `AttributeError`，越过 `(WebSocketDisconnect, RuntimeError)` 清理逻辑，残留死 `client_ws`/`car_ws`；两处消息解析补 `isinstance(msg, dict)` 忽略。
+  - **远程训练停止后线程自旋（`web_online_trainer.py`）**：`abort_remote()` 关闭 SSH 后 `_stream_remote_training` 的 `while not exit_status_ready()` 在已关闭通道上永假，10Hz 空转到底——每次停止泄漏一个自旋线程；循环内补 `_abort_requested / channel.closed` 检查并抛「训练已被用户停止」（与 pre-train 阶段同语义）。
+  - **WebRTC 恢复流漏管（`drift_webrtc.py`）**：`disconnected` 即从 `_pcs` 丢弃（有意防泄漏，注释明示），但断连恢复（ICE 重启/瞬断恢复）后不再被跟踪，`close_all()` 关不到这条 60fps 采集流；补 `connected` 时重新 `add`。
+  - **mDNS 白等 2.5s（`routers/trainer.py`）**：`browse_done` Event 从不被 set，`/mypc/client-info` 每次都白等满超时；首个服务发现后 0.5s（收突发窗口）即提前结束。
+  - **tub 生命周期（`routers/tub.py`）**：`delete_session` / `ai_clean_execute` 直接覆盖全局 `current_tub`（旧实例从不 close，句柄泄漏）；且先 close 后构造，构造失败留下「已关闭的 current_tub」让后续 tub 操作全部 500。改为先构造成功再关旧换新，失败时旧 tub 保持有效。
+  - **myconfig.py 键误伤（`routers/config.py`）**：`startswith(key)` 匹配会把 `LEARNING_RATE_DECAY` 当成 `LEARNING_RATE` 改写/删除；改键边界正则 `re.escape(key)\s*=`（update 两处 + 删除分支）。同文件 myconfig 读写补显式 `encoding="utf-8"`（同批：`drive.py` 的 `selected_model.json` 写入亦补，Windows 非 ASCII 模型名不再 `UnicodeEncodeError`）。
+  - **snapshot TOCTOU（`drift_engine.py`）**：`self.recorder.frames_written if self.recorder` 检查与访问之间 recorder 可被 stop 线程置 None → AttributeError 500；改单次取局部。
+  - **死代码层缺 import（`services/harness_updater.py`）**：`_component_or_404` 引用未导入的 `HTTPException`，首个消费者即 NameError；补导入。
+  - 审计记录（本批未修，需另行设计）：①`routers/config.py` `/select_directory` 在 Starlette 线程池线程建 `tk.Tk()`（macOS 主线程约束，并发请求双 Tk 根已知崩溃源）；②`web_online_trainer.py` 各任务用 `os.chdir` 改进程级 CWD 且靠线程内恢复，双任务并发会互踩相对路径。
+  - **验证**：全量 pytest **611 passed, 2 skipped**（+3 环境性 gym 收集错误为既有基线，与本次改动无关）；改动模块 `py_compile` 全过；前端 `npm run check` 本地 worktree 无 node_modules 未跑，改动为 6 行 TS 对象展开（`password: ''` 覆盖同型字段），构建验证随 CI。
+
 ## 2026-11-29 (289)
 
 - fix(scripts): 相机后端平台自适应 + 延迟实测部分范围不再给端到端假判定

@@ -279,6 +279,10 @@ class WebOnlineTrainer(OnlineTrainer):
         ]
 
         while not stdout.channel.exit_status_ready():
+            # 用户停止（abort_remote 关闭 SSH）后 exit_status_ready 永不为真，
+            # 不加检查该循环会以 10Hz 空转到底——每次停止泄漏一个自旋线程
+            if self._abort_requested or stdout.channel.closed:
+                raise RuntimeError("训练已被用户停止")
             if time.time() - start_time > timeout:
                 raise TimeoutError("Training timeout (> 60 minutes)")
 
