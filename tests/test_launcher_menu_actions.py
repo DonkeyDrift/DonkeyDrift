@@ -18,7 +18,9 @@
 不启动真实 donkey / 子进程，全部替身。
 """
 
+import io
 import json
+import tarfile
 import threading
 import urllib.error
 import urllib.request
@@ -184,6 +186,17 @@ class TestDataOps:
         result2 = _backup_data()
         assert result2["file"] != name
 
+    def test_backup_archives_each_member_once(self, fake_project):
+        deep = fake_project / "data" / "tub1" / "nested" / "deeper"
+        deep.mkdir(parents=True)
+        (deep / "record.json").write_text("{}")
+        result = _backup_data()
+        archive = fake_project / "data_cache" / result["file"]
+        with tarfile.open(archive, "r:gz") as tar:
+            names = [m.name for m in tar.getmembers() if m.isfile()]
+        assert names.count("tub1/nested/deeper/record.json") == 1
+        assert len(names) == len(set(names))
+
     def test_backup_without_data_dir(self, tmp_path):
         launcher_server._processes["project"] = str(tmp_path)
         result, code = _backup_data()
@@ -264,6 +277,30 @@ class TestDataOps:
         assert (fake_project / "data" / "tub1" /
                 "record_0.json").is_file()
 
+    def test_restore_rejects_archive_links_without_touching_data(self, fake_project):
+        cache = fake_project / "data_cache"
+        cache.mkdir()
+        archive = cache / "data-260801-010.tar.gz"
+        outside = fake_project / "outside"
+        outside.mkdir()
+        with tarfile.open(archive, "w:gz") as tar:
+            payload = b"escaped"
+            member = tarfile.TarInfo("pivot/escaped.txt")
+            member.size = len(payload)
+            tar.addfile(member, io.BytesIO(payload))
+            pivot = tarfile.TarInfo("pivot")
+            pivot.type = tarfile.SYMTYPE
+            pivot.linkname = str(outside)
+            tar.addfile(pivot)
+        before = (fake_project / "data" / "tub1" / "record_0.json").read_text()
+
+        result, code = _restore_data(archive.name)
+        assert code == 500
+        assert "不安全成员" in result["error"]
+        assert not (outside / "escaped.txt").exists()
+        assert (fake_project / "data" / "tub1" / "record_0.json").read_text() == before
+        assert not list(fake_project.glob(".data_restore_staging_*"))
+
 
 # ===========================================================================
 # _next_train_model（菜单 9）
@@ -277,6 +314,15 @@ class TestNextTrainModel:
         (models / "pilot_linear").write_text("m")  # 非纯数字不算
         result = _next_train_model()
         assert result == {"status": "ok", "model": "./models/pilot_4"}
+
+    def test_counts_all_model_artifacts_and_directories(self, fake_project):
+        models = fake_project / "models"
+        models.mkdir()
+        (models / "pilot_1.keras").write_text("m")
+        (models / "pilot_4.onnx").write_text("m")
+        (models / "pilot_7.ckpt").write_text("m")
+        (models / "pilot_9").mkdir()
+        assert _next_train_model()["model"] == "./models/pilot_10"
 
     def test_starts_at_1(self, fake_project):
         assert _next_train_model()["model"] == "./models/pilot_1"

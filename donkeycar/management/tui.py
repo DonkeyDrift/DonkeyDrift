@@ -14,6 +14,7 @@ import queue
 import shutil
 import getpass
 import tarfile
+import tempfile
 import re
 import socket
 import webbrowser
@@ -722,16 +723,23 @@ class ClearDataCommand(DonkeyCommand):
         backup_path = None
         if Confirm.ask("是否创建备份（推荐）?", default=False):
             backup_dir = Path("./data_backups")
-            backup_dir.mkdir(parents=True, exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             archive_base = backup_dir / f"data_backup_{timestamp}"
             try:
+                backup_dir.mkdir(parents=True, exist_ok=True)
                 console.print("[dim]正在创建备份...[/dim]")
                 backup_path = shutil.make_archive(str(archive_base), "zip", root_dir=data_dir)
                 console.print(f"[green]备份已创建: {backup_path}[/green]")
             except Exception as e:
-                console.print(f"[red]备份失败: {e}[/red]")
-                backup_path = None
+                console.print(Panel(
+                    f"[red]备份失败，已中止清空: {e}[/red]",
+                    title="操作失败", border_style="red"
+                ))
+                self.history_mgr.add_action_log("clear_data", "failed", {
+                    "stage": "backup", "error": str(e)
+                })
+                Prompt.ask("按回车键返回菜单...")
+                return
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         trash_dir = data_dir.parent / f".data_trash_{timestamp}"
@@ -895,7 +903,7 @@ class BackupDataCommand(DonkeyCommand):
                         for name in dirs:
                             dir_path = Path(root) / name
                             rel = dir_path.relative_to(data_dir)
-                            tar.add(dir_path, arcname=str(rel))
+                            tar.add(dir_path, arcname=str(rel), recursive=False)
                         for name in files:
                             file_path = Path(root) / name
                             rel = file_path.relative_to(data_dir)
@@ -1029,39 +1037,23 @@ class RestoreDataCommand(DonkeyCommand):
             Prompt.ask("按回车键返回菜单...")
             return
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        trash_dir = data_dir.parent / f".data_restore_trash_{timestamp}"
-        moved, move_errors = _move_items_to_trash(data_dir, trash_dir)
-        if move_errors:
-            _restore_from_trash(trash_dir, data_dir)
-            console.print(Panel(
-                "[red]移动现有 data 到临时区失败，已尝试回滚。[/red]\n"
-                + "\n".join(move_errors[:10]),
-                title="操作失败",
-                border_style="red"
-            ))
-            self.history_mgr.add_action_log("restore_data", "failed", {
-                "stage": "move_to_trash",
-                "errors": move_errors[:20]
-            })
-            Prompt.ask("按回车键返回菜单...")
-            return
-
+        # 先在独立 staging 解压；失败只删 staging，原 data 完全不动。
+        staging_root = Path(tempfile.mkdtemp(
+            prefix=".data_restore_staging_", dir=str(data_dir.parent)))
         errors: List[str] = []
         progress_queue: queue.Queue = queue.Queue()
+        staged_data = {"path": None}
 
         def worker():
             try:
                 with tarfile.open(selected, "r:gz") as tar:
                     members = tar.getmembers()
-                    # Check if archive members are prefixed with 'data/'
-                    # This handles archives created with 'tar czf backup.tar.gz data/'
-                    has_data_prefix = False
-                    if members:
-                        has_data_prefix = all(m.name == 'data' or m.name.startswith('data/') for m in members)
-                    
-                    extract_path = data_dir.parent if has_data_prefix else data_dir
-
+                    has_data_prefix = bool(members) and all(
+                        m.name == 'data' or m.name.startswith('data/')
+                        for m in members)
+                    extract_path = staging_root
+                    staged_data["path"] = (
+                        staging_root / "data" if has_data_prefix else staging_root)
                     for member in members:
                         if not _is_safe_member(member, extract_path):
                             errors.append(f"{member.name}: unsafe_path")
@@ -1073,6 +1065,8 @@ class RestoreDataCommand(DonkeyCommand):
                             tar.extract(member, extract_path)
                             if member.isfile():
                                 progress_queue.put(("progress", 1))
+                if staged_data["path"] is None or not staged_data["path"].is_dir():
+                    errors.append("归档内没有可恢复的 data 目录")
             except Exception as e:
                 errors.append(str(e))
             progress_queue.put(("done", None))
@@ -1101,30 +1095,32 @@ class RestoreDataCommand(DonkeyCommand):
             if total_files == 0:
                 progress.advance(task_id, 1)
 
-        # 完整性检查：自动修复嵌套的 data 目录
+        # 完整性检查在 staging 内完成；通过后才移走旧 data。
         migrator = DataMigrator()
         migration_report = {}
-        try:
-            with console.status("[bold green]正在检查数据完整性并整理目录..."):
-                migration_report = migrator.flatten_nested_data(data_dir)
-            
-            if migration_report.get("moved_files", 0) > 0:
-                console.print(f"[yellow]提示: 检测到嵌套的 data 目录，已自动迁移 {migration_report['moved_files']} 个文件[/yellow]")
-                if migration_report.get("errors"):
-                     console.print(f"[red]迁移警告: {migration_report['errors']}[/red]")
-        except Exception as e:
-            errors.append(f"Data migration failed: {e}")
-            console.print(f"[red]数据完整性检查失败: {e}[/red]")
+        staged_path = staged_data["path"]
+        if not errors and staged_path is not None:
+            try:
+                with console.status("[bold green]正在检查数据完整性并整理目录..."):
+                    migration_report = migrator.flatten_nested_data(staged_path)
 
-        restored_files, _ = _scan_directory(data_dir)
+                if migration_report.get("moved_files", 0) > 0:
+                    console.print(f"[yellow]提示: 检测到嵌套的 data 目录，已自动迁移 {migration_report.get('moved_files')} 个文件[/yellow]")
+                    if migration_report.get("errors"):
+                        console.print(f"[red]迁移警告: {migration_report.get('errors')}[/red]")
+            except Exception as e:
+                errors.append(f"Data migration failed: {e}")
+                console.print(f"[red]数据完整性检查失败: {e}[/red]")
+
+        restored_files = _scan_directory(staged_path)[0] if staged_path and staged_path.is_dir() else 0
         if errors or (total_files > 0 and restored_files == 0):
-            _restore_from_trash(trash_dir, data_dir)
+            shutil.rmtree(staging_root, ignore_errors=True)
             console.print(Panel(
-                "[red]恢复过程中出现错误，已尝试回滚。[/red]\n"
+                "[red]恢复过程中出现错误，原数据未修改。[/red]"
                 "建议:\n"
                 "- 检查备份文件是否损坏\n"
                 "- 检查目录权限\n"
-                + (f"- 迁移错误: {migration_report.get('errors')}" if migration_report.get('errors') else ""),
+                + (f"- 迁移错误: {migration_report.get('errors')}" if migration_report.get("errors") else ""),
                 title="恢复失败",
                 border_style="red"
             ))
@@ -1133,26 +1129,72 @@ class RestoreDataCommand(DonkeyCommand):
                 "restored_files": restored_files,
                 "migration_errors": migration_report.get("errors")
             })
-        else:
-            try:
-                shutil.rmtree(trash_dir, ignore_errors=True)
-            except Exception:
-                pass
-            
-            success_msg = f"[bold green]✓ 恢复完成[/bold green]\n文件数量: {restored_files}"
-            if migration_report.get("moved_files", 0) > 0:
-                success_msg += f"\n[dim]自动修复嵌套目录，迁移文件: {migration_report['moved_files']}[/dim]"
-                
+            Prompt.ask("按回车键返回菜单...")
+            return
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        trash_dir = data_dir.parent / f".data_restore_trash_{timestamp}"
+        moved, move_errors = _move_items_to_trash(data_dir, trash_dir)
+        if move_errors:
+            _restore_from_trash(trash_dir, data_dir)
+            shutil.rmtree(staging_root, ignore_errors=True)
             console.print(Panel(
-                success_msg,
-                title="操作完成",
-                border_style="green"
+                "[red]移动现有 data 到临时区失败，已尝试回滚。[/red]"
+                + "\n".join(move_errors[:10]),
+                title="操作失败",
+                border_style="red"
             ))
-            self.history_mgr.add_action_log("restore_data", "success", {
-                "backup": selected.name,
-                "files": restored_files,
-                "migrated_files": migration_report.get("moved_files", 0)
+            self.history_mgr.add_action_log("restore_data", "failed", {
+                "stage": "move_to_trash",
+                "errors": move_errors[:20]
             })
+            Prompt.ask("按回车键返回菜单...")
+            return
+
+        try:
+            for item in staged_path.iterdir():
+                shutil.move(str(item), str(data_dir / item.name))
+            shutil.rmtree(trash_dir, ignore_errors=True)
+        except Exception as e:
+            # 清掉半成品再恢复旧数据，避免旧目录被嵌进新目录。
+            for item in list(data_dir.iterdir()):
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    item.unlink(missing_ok=True)
+            _restore_from_trash(trash_dir, data_dir)
+            errors.append(str(e))
+        finally:
+            shutil.rmtree(staging_root, ignore_errors=True)
+
+        if errors:
+            console.print(Panel(
+                "[red]替换 data 失败，已尝试回滚。[/red]\n" + "\n".join(errors[:10]),
+                title="恢复失败",
+                border_style="red"
+            ))
+            self.history_mgr.add_action_log("restore_data", "failed", {
+                "errors": errors[:20],
+                "restored_files": restored_files,
+                "migration_errors": migration_report.get("errors")
+            })
+            Prompt.ask("按回车键返回菜单...")
+            return
+
+        success_msg = f"[bold green]✓ 恢复完成[/bold green]\n文件数量: {restored_files}"
+        if migration_report.get("moved_files", 0) > 0:
+            success_msg += f"\n[dim]自动修复嵌套目录，迁移文件: {migration_report.get('moved_files')}[/dim]"
+
+        console.print(Panel(
+            success_msg,
+            title="操作完成",
+            border_style="green"
+        ))
+        self.history_mgr.add_action_log("restore_data", "success", {
+            "backup": selected.name,
+            "files": restored_files,
+            "migrated_files": migration_report.get("moved_files", 0)
+        })
 
         Prompt.ask("按回车键返回菜单...")
 
@@ -1181,17 +1223,18 @@ class TrainLocalCommand(DonkeyCommand):
 
         import re
         
-        # 匹配 pilot_x 或 pilot_x.h5 的正则
-        pattern = re.compile(rf"^{base_name}_(\d+)(?:\.h5)?$")
+        # 匹配 pilot_N 目录及 pilot_N.<任意模型扩展名>（.h5/.keras/.ckpt/.onnx…）
+        pattern = re.compile(rf"^{re.escape(base_name)}_(\d+)(?:\..+)?$")
         
         max_idx = 0
         for f in models_dir.glob("*"):
-            if f.is_file() and not f.name.startswith('.'):
-                match = pattern.match(f.name)
-                if match:
-                    idx = int(match.group(1))
-                    if idx > max_idx:
-                        max_idx = idx
+            if f.name.startswith('.'):
+                continue
+            match = pattern.match(f.name)
+            if match:
+                idx = int(match.group(1))
+                if idx > max_idx:
+                    max_idx = idx
         
         next_idx = max_idx + 1
         return f"./models/{base_name}_{next_idx}"
@@ -1436,8 +1479,10 @@ class DriveCommand(DonkeyCommand):
             if inst is not None:
                 # 复用实例不经过 `donkey web --open`，由 TUI 直接打开 Drive 页；
                 # 实例刚通过 find_live_instance() 探测，前端端口已在监听
-                webbrowser.open(drive_url)
-                console.print(f"[dim]已在浏览器打开 {drive_url}[/dim]")
+                if webbrowser.open(drive_url):
+                    console.print(f"[dim]已在浏览器打开 {drive_url}[/dim]")
+                else:
+                    console.print(f"[yellow]无法自动打开浏览器，请手动访问 {drive_url}[/yellow]")
             else:
                 # 新起实例由 `donkey web --open` 在本机打开；远程终端用户请在
                 # 自己的浏览器打开下面的局域网地址
@@ -1470,6 +1515,7 @@ class DriveCommand(DonkeyCommand):
             console.print(f"\n[bold red]✗ 发生异常: {e}[/bold red]")
             self.stop_processes(processes)
         finally:
+            self.stop_processes(processes)
             remove_drive_pid_file()
             _restore_terminal()
 
@@ -1636,8 +1682,10 @@ class DrifterConsoleCommand(DonkeyCommand):
             return
 
         console.print(f"[green]✓ 找到 Drifter Console: {url}[/green]")
-        webbrowser.open(url)
-        console.print("[dim]已在默认浏览器打开。[/dim]")
+        if webbrowser.open(url):
+            console.print("[dim]已在默认浏览器打开。[/dim]")
+        else:
+            console.print(f"[yellow]无法自动打开浏览器，请手动访问 {url}[/yellow]")
         Prompt.ask("按回车键返回菜单...")
 
 
