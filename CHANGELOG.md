@@ -1,3 +1,10 @@
+## 2026-11-29 (302)
+
+- fix(tub): 异步写满队只丢记录，换 tub 控制命令不再被后续记录顶掉（Issue #575）
+  - `donkeycar/parts/tub_v2.py`：满队时在 Queue 锁内检查队首；仅 `record` 出队并计数，队首为控制命令时等待队列腾空以保持顺序。普通记录积压仍非阻塞丢旧。
+  - `donkeycar/tests/test_tub_writer_async.py`：新增 `queue_size=1` + 阻塞首写 + `run/new_tub/run` 确定性回归；修复前新 tub 不存在，修复后控制命令保留且后续记录写入新 tub。
+  - 验证：异步 writer、同步 writer、rotator 与 v2 存储相关 **14 passed**。
+
 ## 2026-11-29 (301)
 
 - safety(actuator): ArdPWMThrottle 关闭时写标定零油门停车帧（Issue #572）
