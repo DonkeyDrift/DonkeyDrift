@@ -182,15 +182,20 @@ class TubWriter(object):
                 self._queue.put_nowait(item)
                 return
             except queue.Full:
-                # 丢最旧保最新：驾驶录制里越新的数据越接近当前操控意图
-                try:
-                    self._queue.get_nowait()
-                    self._dropped += 1
-                    if self._dropped % 100 == 1:
-                        print(f"[TubWriter] 写入队列已满，丢弃最旧记录"
-                              f"（累计 {self._dropped} 条）；磁盘写入跟不上录制帧率")
-                except queue.Empty:
-                    pass
+                # 只丢记录；队首是控制命令时等待腾空，保持换 tub 顺序。
+                with self._queue.mutex:
+                    oldest = self._queue.queue[0] if self._queue.queue else None
+                    can_drop = isinstance(oldest, tuple) and oldest[0] == 'record'
+                    if can_drop:
+                        self._queue.queue.popleft()
+                        self._dropped += 1
+                        self._queue.not_full.notify_all()
+                if not can_drop:
+                    self._queue.put(item)
+                    return
+                if self._dropped % 100 == 1:
+                    print(f"[TubWriter] 写入队列已满，丢弃最旧记录"
+                          f"（累计 {self._dropped} 条）；磁盘写入跟不上录制帧率")
 
     def _writer_loop(self):
         while True:
