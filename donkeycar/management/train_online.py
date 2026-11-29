@@ -673,6 +673,15 @@ class OnlineTrainer:
         if stderr_buffer:
             progress.console.print(f"[green]{stderr_buffer.strip()}[/green]")
 
+        exit_code = stdout.channel.recv_exit_status()
+        if exit_code != 0:
+            detail = (stderr_buffer.strip() or stdout_buffer.strip())[:500]
+            message = f"远程训练失败（exit code {exit_code}）"
+            if detail:
+                message += f": {detail}"
+            self._log(message, success=False)
+            raise RuntimeError(message)
+
         end_time = time.time()
         duration = end_time - start_time
         minutes = int(duration // 60)

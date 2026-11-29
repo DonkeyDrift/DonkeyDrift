@@ -1,3 +1,10 @@
+## 2026-11-29 (299)
+
+- fix(train): 远程训练读取 SSH 退出码，非零退出禁止继续下载模型（Issue #568）
+  - `donkeycar/management/train_online.py`：训练通道结束后调用 `recv_exit_status()`；非零退出记录含退出码与末尾错误信息的日志并抛 `RuntimeError`，阻止 `run()` 继续下载。退出码为 0 时保留原文本判断行为。
+  - `tests/test_online_trainer_training_exit.py`：新增非零退出抛错且确实读取退出码、零退出保持原行为两类桩通道回归；修复前非零用例不抛异常，修复后通过。
+  - 验证：远程训练退出码与工作区测试 **13 passed**。
+
 ## 2026-11-29 (298)
 
 - fix(tui): Drive 监控结束后幂等停止本次启动的车辆进程（Issue #566）
