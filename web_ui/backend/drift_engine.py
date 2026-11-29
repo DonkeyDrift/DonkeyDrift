@@ -430,6 +430,8 @@ class DriftEngine:
             self.trigger_watchdog("控制下发连续失败")
 
     def stop_camera_loop(self) -> None:
+        if self.auto_active():
+            self.trigger_watchdog("相机循环停止")
         self._running = False
         if self._camera_thread is not None:
             self._camera_thread.join(timeout=2.0)
