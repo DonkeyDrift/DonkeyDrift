@@ -326,7 +326,14 @@ class CalibrateCar(BaseCommand):
         if args.arduino:
             from donkeycar.parts.actuator import ArduinoFirmata
 
-            channel = int(args.channel)
+            if args.channel is None:
+                print("ERR>> --channel is required with --arduino (e.g. --channel 9)")
+                return
+            try:
+                channel = int(args.channel)
+            except ValueError:
+                print("ERR>> --channel must be an integer")
+                return
             arduino_controller = ArduinoFirmata(servo_pin=channel)
             print('init Arduino PWM on pin %d' % (channel))
             input_prompt = "Enter a PWM setting to test ('q' for quit) (0-180): "
@@ -355,7 +362,14 @@ class CalibrateCar(BaseCommand):
 
             Sombrero()  # setup pins for Sombrero hat
 
-            channel = int(args.channel)
+            if args.channel is None:
+                print("ERR>> --channel is required for PCA9685 calibration (e.g. --channel 1)")
+                return
+            try:
+                channel = int(args.channel)
+            except ValueError:
+                print("ERR>> --channel must be an integer")
+                return
             busnum = None
             if args.bus:
                 busnum = int(args.bus)
@@ -476,8 +490,15 @@ class ShowHistogram(BaseCommand):
 
     def run(self, args):
         args = self.parse_args(args)
+        if not args.tub:
+            print("ERR>> --tub is required (e.g. --tub data/tub1)")
+            return
         if isinstance(args.tub, list):
             args.tub = ','.join(args.tub)
+        cfg = load_config(args.config)
+        if cfg is None:
+            print("ERR>> unable to load config; refusing to continue")
+            return
         self.show_histogram(args.tub, args.record, args.out)
 
 
@@ -650,8 +671,14 @@ class ShowPredictionPlots(BaseCommand):
 
     def run(self, args):
         args = self.parse_args(args)
+        if not args.tub:
+            print("ERR>> --tub is required (e.g. --tub data/tub1)")
+            return
         args.tub = ','.join(args.tub)
         cfg = load_config(args.config)
+        if cfg is None:
+            print("ERR>> unable to load config; refusing to continue")
+            return
         self.plot_predictions(cfg, args.tub, args.model, args.limit,
                               args.type, args.noshow)
 
@@ -733,8 +760,14 @@ class Evaluate(BaseCommand):
 
     def run(self, args):
         args = self.parse_args(args)
+        if not args.tub:
+            print("ERR>> --tub is required (e.g. --tub data/tub1)")
+            return
         args.tub = ','.join(args.tub)
         cfg = load_config(args.config)
+        if cfg is None:
+            print("ERR>> unable to load config; refusing to continue")
+            return
 
         import numpy as np
         from donkeycar.pipeline.types import TubDataset
@@ -853,9 +886,15 @@ class Train(BaseCommand):
 
     def run(self, args):
         args = self.parse_args(args)
+        if not args.tub:
+            print("ERR>> --tub is required (e.g. --tub data/tub1)")
+            return
         args.tub = ','.join(args.tub)
         my_cfg = args.myconfig
         cfg = load_config(args.config, my_cfg)
+        if cfg is None:
+            print("ERR>> unable to load config; refusing to continue")
+            return
         if args.session_filter:
             cfg.TRAIN_FILTER = self._load_session_filter(args.session_filter)
         framework = args.framework if args.framework \

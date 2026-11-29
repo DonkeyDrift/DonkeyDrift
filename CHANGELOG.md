@@ -27,6 +27,17 @@
   - **备份递归重复归档**（`launcher/server.py` + `management/tui.py`）：`os.walk` 内 `tar.add(dir)` 默认 recursive=True，随后又遍历子目录/文件重复添加；改目录 `recursive=False`，文件逐项添加。
   - **验证**：相关 launcher/TUI **207 passed**；根 `tests/` **621 passed, 2 skipped**（3 个 gym 环境收集错误为既有基线）；`web_ui/backend/tests` **769 passed, 3 skipped**；`donkeycar/tests` **715 passed**，9 个失败均为既有 terminal/console-script/tui 环境基线 + 1 个 gym 收集错误。新增 Origin null、DSH 0600/0700 与 symlink、tar 越界/原数据不变、备份成员唯一、Clear Data 备份失败保留数据、模型扩展名/目录递增等回归。
 
+## 2026-11-29 (305)
+
+- fix(template,cli): 模板/管理审计 7 处——Arduino 单位、square 模式名、远程训练参数、缺 tub/channel/config 守卫、makemovie salient 无模型
+  - `arduino_drive.py`：标准 `-1..1` steering/throttle 缩放为 ArdPWM 的 `-100..100`（新增 Lambda + 输入名 `arduino/angle/throttle`），主模板已有同款 ScaleToArdPwm，不再回放不同单位。
+  - `square.py`：`pilot_angle` 模式名改为完整模板统一的 `local_angle`。
+  - `train_online.py`：远程训练模板参数改 `--tubs ./data`，与实际 `train.py` docopt 一致。
+  - `base.py`：tubplot/histogram/evaluate/train 缺 `--tub` 时直接拒绝并提示，避免 join/解引用 None；calibrate 的 Arduino/PCA9685 均校验 `--channel`，无效值直接退出。
+  - `makemovie.py`：`--salient` 缺 `--model` 时立即打印帮助并 return，不再继续生成普通视频。
+  - `load_config()` 缺文件/解析异常返回 None 的命令已补守卫，拒绝继续解引用。
+  - 新增源码契约测试：12 passed（模板缩放/模式/远程参数/缺参守卫/salient/config）。
+
 ## 2026-11-29 (302)
 
 - fix(tub): 异步写满队只丢记录，换 tub 控制命令不再被后续记录顶掉（Issue #575）

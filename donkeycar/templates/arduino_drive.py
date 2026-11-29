@@ -18,7 +18,7 @@ from docopt import docopt
 
 import donkeydrifter as dk
 from donkeydrifter.parts.actuator import ArduinoFirmata, ArdPWMSteering, ArdPWMThrottle
-from donkeydrifter.parts.controller import get_js_controller
+from donkeydrifter.parts.transform import Lambda
 
 
 def drive(cfg):
@@ -51,8 +51,16 @@ def drive(cfg):
                               zero_pulse=cfg.THROTTLE_ARDUINO_STOPPED_PWM,
                               min_pulse=cfg.THROTTLE_ARDUINO_REVERSE_PWM)
 
-    V.add(steering, inputs=['user/angle'])
-    V.add(throttle, inputs=['user/throttle'])
+    def scale_arduino_pwm(angle, throttle):
+        return angle * 100.0, throttle * 100.0
+
+    scaler = Lambda(scale_arduino_pwm)
+    V.add(scaler,
+          inputs=['user/angle', 'user/throttle'],
+          outputs=['arduino/angle', 'arduino/throttle'])
+
+    V.add(steering, inputs=['arduino/angle'])
+    V.add(throttle, inputs=['arduino/throttle'])
 
     #run the vehicle
     V.start(rate_hz=cfg.DRIVE_LOOP_HZ,
