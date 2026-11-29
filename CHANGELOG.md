@@ -1,3 +1,14 @@
+## 2026-11-29 (304)
+
+- fix(launcher,platform): Issue #578 平台与进程审计一批——Kimi pid 探活与启动锁、就绪进程优先、损坏模型隔离、PTY 短写、跨平台发现与浏览器失败反馈
+  - **Kimi Windows探活**：复用共享 `_pid_alive`（Windows OpenProcess/GetExitCodeProcess），绝不在 Windows 调 `os.kill(pid,0)`（该信号会 terminate）。启动复用检查→spawn→登记统一 `_LAUNCH_LOCK` 串行化。
+  - **就绪判定**：Kimi/DSH 捕获 URL 前先 `proc.poll()`；进程已退出即失败，不再把残余 banner 里的 URL 登记为存活实例。
+  - **损坏模型**：已有本地模型先校验，坏件隔离为 `.bad` 后重新下载；下载后仍坏则隔离并抛 `RuntimeError`，不继续训练流程。
+  - **跨平台发现**：`dc_discovery._local_lan_ip()` 优先 `detect_lan_ip()`，再 UDP route/Powershell，不再依赖 Linux-only `hostname -I`。
+  - **PTY 短写**：`TerminalSession.on_input` 循环写尽，处理 EINTR/EAGAIN/短写，粘贴数据不再静默截断。
+  - **浏览器失败反馈**：`webbrowser.open()` 返回 False 时打印手动 URL，不再误报已打开。
+  - **验证**：Issue #578 平台/进程目标套件 **202 passed**；全量相关 Kimi/DSH/Terminal/发现/模型套件随 PR CI。
+
 ## 2026-11-29 (302)
 
 - fix(tub): 异步写满队只丢记录，换 tub 控制命令不再被后续记录顶掉（Issue #575）
