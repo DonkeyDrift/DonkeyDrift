@@ -1,3 +1,10 @@
+## 2026-11-29 (291)
+
+- fix(tub): legacy tub 转 v2 按 Manifest 契约传元数据字符串，修复任何标准 tub 都在转换前崩溃（Issue #549）
+  - `scripts/convert_to_tub_v2.py`：把 `meta.items()` 元组转为 `["key:value", ...]`，保留 inputs/types/start 与用户元数据。
+  - `tests/test_convert_to_tub_v2.py`：新增真实 legacy TubWriter 写盘 → v2 转换 → 元数据/记录数断言的端到端回归；修复前 `AttributeError: 'tuple' object has no attribute 'split'`，修复后通过。
+  - 验证：新增回归 + v2 Tub/Manifest 相关测试 **11 passed**。
+
 ## 2026-11-29 (290)
 
 - security(tui): tar 备份恢复拒绝链接与特殊成员，并在解包前校验最终路径 confinement（Issue #546）
