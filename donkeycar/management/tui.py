@@ -1436,8 +1436,10 @@ class DriveCommand(DonkeyCommand):
             if inst is not None:
                 # 复用实例不经过 `donkey web --open`，由 TUI 直接打开 Drive 页；
                 # 实例刚通过 find_live_instance() 探测，前端端口已在监听
-                webbrowser.open(drive_url)
-                console.print(f"[dim]已在浏览器打开 {drive_url}[/dim]")
+                if webbrowser.open(drive_url):
+                    console.print(f"[dim]已在浏览器打开 {drive_url}[/dim]")
+                else:
+                    console.print(f"[yellow]无法自动打开浏览器，请手动访问 {drive_url}[/yellow]")
             else:
                 # 新起实例由 `donkey web --open` 在本机打开；远程终端用户请在
                 # 自己的浏览器打开下面的局域网地址
@@ -1637,8 +1639,10 @@ class DrifterConsoleCommand(DonkeyCommand):
             return
 
         console.print(f"[green]✓ 找到 Drifter Console: {url}[/green]")
-        webbrowser.open(url)
-        console.print("[dim]已在默认浏览器打开。[/dim]")
+        if webbrowser.open(url):
+            console.print("[dim]已在默认浏览器打开。[/dim]")
+        else:
+            console.print(f"[yellow]无法自动打开浏览器，请手动访问 {url}[/yellow]")
         Prompt.ask("按回车键返回菜单...")
 
 

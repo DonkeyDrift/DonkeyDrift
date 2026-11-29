@@ -1370,7 +1370,8 @@ class Web(BaseCommand):
         """
         if not self._wait_for_port_ready(frontend_port, timeout):
             print(f'警告: 前端端口 {frontend_port} 在 {timeout:.0f}s 内未就绪，仍将打开浏览器')
-        webbrowser.open(frontend_url)
+        if not webbrowser.open(frontend_url):
+            print(f'无法自动打开浏览器，请手动访问 {frontend_url}')
 
     def _choose_available_port(self, host, preferred_port, max_tries=50):
         port = int(preferred_port)

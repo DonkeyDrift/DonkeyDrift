@@ -881,18 +881,20 @@ def _spawn_and_capture(binary: str, cwd_str, trusted_hosts, deadline: float,
     while True:
         plain = _text()
         url = _extract_dsh_web_url(plain)
-        if url:
-            return proc, url, None
         if proc.poll() is not None:
-            # 进程退出后管道里可能还有未读尽的残余输出，稍等补读再判定
+            # 进程已退出：先补读管道尾部，再判 URL（若尾部确有新鲜 URL），
+            # 无 URL 一律报提前退出，不等到超时。
             time.sleep(0.3)
             plain = _text()
             url = _extract_dsh_web_url(plain)
             if url:
-                return proc, url, None
+                # URL 位于退出前最后残余输出且进程已退出，也不宣告就绪
+                break
             error = (f"dsh web 进程提前退出（码 {proc.returncode}）；"
                      "现场: " + _tail(plain))
             break
+        if url:
+            return proc, url, None
         if time.monotonic() >= wait_deadline:
             error = (f"等待 dsh web 就绪超时（{int(SPAWN_TIMEOUT_S)}s）；"
                      "现场: " + _tail(plain))
