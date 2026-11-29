@@ -355,10 +355,14 @@ def test_watchdog_rebuilds_while_update_thread_wedged(mock_gym_make):
     # 等 update 线程进入卡死的 step
     time.sleep(0.3)
 
-    # 模拟 Vehicle 主循环周期性调用 run_threaded
-    for _ in range(40):
+    # 模拟 Vehicle 主循环周期性调用 run_threaded，轮询到「env 已换新且
+    # connected 置位」同时满足为止：重建线程里 self.env = candidate 与
+    # self.connected = True 是相邻语句，只轮询 env 可能在两条语句之间
+    # 抢到中间态（CI 负载下实测出现过），把断言变成竞态
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
         gym_env.run_threaded(0.0, 0.0)
-        if gym_env.env is new_env:
+        if gym_env.env is new_env and gym_env.connected:
             break
         time.sleep(0.05)
 
