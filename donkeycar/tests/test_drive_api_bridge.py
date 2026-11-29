@@ -1286,22 +1286,34 @@ def test_bridge_preview_max_resolution_precedence(monkeypatch):
     assert bridge.frame_buffer.max_width == 640
 
 
-def test_drive_api_bridge_ignores_malformed_numeric_fields():
-    """#509：畸形 angle/throttle 只忽略该字段，异常不得穿透断开连接。"""
+def test_drive_api_bridge_rejects_malformed_numeric_fields_and_zeroes_control():
+    """非法控制值必须整条拒绝并归零，不能保留旧油门或半更新。"""
+    for invalid in (
+        "not-a-number",
+        {"nested": True},
+        None,
+        float("nan"),
+        float("inf"),
+        -float("inf"),
+        10,
+        -10,
+    ):
+        bridge = DriveApiBridge(auto_start=False)
+        bridge.angle = 0.25
+        bridge.throttle = -0.1
+
+        bridge._handle_message({"angle": invalid})
+
+        assert bridge.angle == 0.0
+        assert bridge.throttle == 0.0
+
     bridge = DriveApiBridge(auto_start=False)
     bridge.angle = 0.25
     bridge.throttle = -0.1
+    bridge._handle_message({"angle": 0.4, "throttle": "bad"})
+    assert bridge.angle == 0.0
+    assert bridge.throttle == 0.0
 
-    # 字符串 / 嵌套对象 / None 一律不得抛异常
-    bridge._handle_message({"angle": "not-a-number"})
-    bridge._handle_message({"throttle": {"nested": True}})
-    bridge._handle_message({"angle": None, "throttle": None})
-
-    # 畸形消息不得改动已生效的控制值
-    assert bridge.angle == 0.25
-    assert bridge.throttle == -0.1
-
-    # 后续合法消息正常生效
-    bridge._handle_message({"angle": -0.5, "throttle": 0.3})
-    assert bridge.angle == -0.5
-    assert bridge.throttle == 0.3
+    bridge._handle_message({"angle": -1.0, "throttle": 1.0})
+    assert bridge.angle == -1.0
+    assert bridge.throttle == 1.0

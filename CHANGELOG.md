@@ -1,3 +1,10 @@
+## 2026-11-29 (300)
+
+- safety(drive): 车端控制值校验有限性与量纲，非法消息整条归零（Issue #570）
+  - `donkeycar/parts/drive_api_bridge.py`：angle/throttle 必须为 `[-1,1]` 内有限数，两个字段解析成功后一次性提交；类型错误、NaN/Inf、越界均拒绝并清零，避免满油门与旧值残留。
+  - `donkeycar/tests/test_drive_api_bridge.py`：将原“畸形字段保留旧值”断言改为安全归零，覆盖字符串/对象/None/NaN/±Inf/越界/半更新/合法边界恢复；修复前失败，修复后通过。
+  - 验证：Drive API 控制、遥测与令牌相关 **89 passed**。
+
 ## 2026-11-29 (299)
 
 - fix(train): 远程训练读取 SSH 退出码，非零退出禁止继续下载模型（Issue #568）
