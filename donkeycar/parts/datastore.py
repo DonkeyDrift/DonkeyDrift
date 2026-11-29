@@ -508,9 +508,10 @@ class TubTimeStacker(TubImageStacker):
             try:
                 json_data = self.get_json_record(iRec)
             except FileNotFoundError:
-                pass
-            except:
-                pass
+                # 序列越界（如 tub 末尾向前取帧）属正常情况，跳过该帧
+                continue
+            except Exception:
+                continue
 
             for key, val in json_data.items():
                 typ = self.get_input_type(key)

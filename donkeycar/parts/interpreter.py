@@ -263,7 +263,9 @@ class FastAIInterpreter(Interpreter):
         import torch
         inputs = torch.unsqueeze(img_arr, 0)
         if other_arr is not None:
-            inputs = [img_arr, other_arr]
+            # 每个输入都要带 batch 维，直接用原始数组会丢 batch 维
+            inputs = [torch.unsqueeze(img_arr, 0),
+                      torch.unsqueeze(other_arr, 0)]
         return self.invoke(inputs)
 
     def load(self, model_path: str) -> None:
@@ -387,7 +389,7 @@ class TensorRT(Interpreter):
         # Squeeze here because we send a batch of size one, so pick first
         # element. To return the order of outputs as defined in the model we
         # need to iterate through the model's output shapes here
-        outputs = [k.numpy().squeeze(axis=0) for k in out_list]
+        outputs = [t.numpy().squeeze(axis=0) for t in out_list.values()]
 
         # don't return list if output is 1d
         return outputs if len(outputs) > 1 else outputs[0]

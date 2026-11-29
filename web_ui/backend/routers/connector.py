@@ -169,7 +169,8 @@ async def set_auto_sync(request: AutoSyncRequest):
 async def check_status():
     payload = _load_payload()
     config = _to_config(payload)
-    online, message = RemoteCarClient(config).check_connection()
+    # SSH 探测最长 8s 阻塞，放工作线程，不卡事件循环
+    online, message = await asyncio.to_thread(RemoteCarClient(config).check_connection)
     auto_sync_triggered = False
     # 连接测试成功且开启自动同步且当前无 pull 任务在跑 → 自动入队增量同步（防抖：同一连接不重复触发）
     if online and payload.auto_sync:
@@ -199,7 +200,7 @@ async def list_remote(request: ListRemoteRequest):
     config = _to_config(payload)
     path = request.path or payload.car_dir
     try:
-        items = RemoteCarClient(config).list_remote_dir(path)
+        items = await asyncio.to_thread(RemoteCarClient(config).list_remote_dir, path)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"items": items}
@@ -209,7 +210,7 @@ async def list_remote(request: ListRemoteRequest):
 async def list_tubs():
     config = _to_config(_load_payload())
     try:
-        return {"items": RemoteCarClient(config).list_tubs()}
+        return {"items": await asyncio.to_thread(RemoteCarClient(config).list_tubs)}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -218,7 +219,7 @@ async def list_tubs():
 async def list_models():
     config = _to_config(_load_payload())
     try:
-        return {"items": RemoteCarClient(config).list_models()}
+        return {"items": await asyncio.to_thread(RemoteCarClient(config).list_models)}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

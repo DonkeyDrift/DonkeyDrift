@@ -27,6 +27,7 @@ class ArduinoEncoder(object):
         import serial
         import serial.tools.list_ports
         from donkeycar.parts.pigpio_enc import OdomDist
+        self.OdomDist = OdomDist
         for item in serial.tools.list_ports.comports():
             print(item)  # list all the serial ports
         self.ser = serial.Serial('/dev/ttyACM0', 115200, 8, 'N', 1, timeout=0.1)
@@ -92,7 +93,7 @@ class AStarSpeed:
                     # 40 ticks/wheel rotation,
                     # circumfence 0.377m
                     # every 0.1 seconds
-                    if len(m.group(3)) > 0:
+                    if m.group(3):
                         period = 0.001 * int(m.group(3))
                     else:
                         period = 0.1

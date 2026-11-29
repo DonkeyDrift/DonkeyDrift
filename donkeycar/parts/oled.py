@@ -142,6 +142,8 @@ class OLEDPart(object):
         # Run threaded loop by itself
         while self.on:
             self.update_slots()
+            # 0.5s 刷新节拍：满速全帧 I²C 写会抢占与执行器共享的总线
+            time.sleep(0.5)
 
     def shutdown(self):
         self.oled.clear_display()

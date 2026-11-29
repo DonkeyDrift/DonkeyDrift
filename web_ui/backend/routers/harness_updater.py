@@ -1050,7 +1050,10 @@ def _component_or_404(harness_id: str, component_id: str) -> dict:
 async def get_catalog():
     """Harness 目录 + 已装/未装与版本检测结果。"""
     try:
-        return {"ok": True, "harnesses": _catalog_status(), "checked_at": _now_iso()}
+        # CLI 版本探测是 3×15s 超时的阻塞子进程，放工作线程执行，
+        # 避免卡住事件循环（drive 控制/WS 心跳全部冻结）
+        harnesses = await asyncio.to_thread(_catalog_status)
+        return {"ok": True, "harnesses": harnesses, "checked_at": _now_iso()}
     except Exception as e:
         logger.exception("构建 harness 目录失败")
         return JSONResponse(status_code=500, content={"ok": False, "error": f"目录构建失败: {e}"})

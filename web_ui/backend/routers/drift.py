@@ -61,7 +61,11 @@ async def session_start(request: SessionStartRequest):
 @router.post("/session/stop")
 async def session_stop():
     try:
-        drift_engine.stop()
+        # 放工作线程（与 camera start/stop 同理）：AUTO 态 stop() 会同步调
+        # send_sink → run_coroutine_threadsafe，若在事件循环线程内执行，
+        # 协程被调度到正被 fut.result() 阻塞的同一 loop，必然空等 2s 超时、
+        # 停车指令延迟且误计一次下发失败（#493 看门狗计数被污染）
+        await asyncio.to_thread(drift_engine.stop)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return {"ok": True, "state": drift_engine.session.state.value}

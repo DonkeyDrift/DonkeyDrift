@@ -320,6 +320,10 @@ def _mdns_name_for_ip(ip: str, timeout: float = 2.5) -> str:
         # Runs on the zeroconf engine thread: collect only, never block.
         def add_service(self, zc, type_, name):
             found.append((type_, name))
+            # 首个发现后再收 0.5s 突发即提前结束等待；browse_done 原本从不
+            # set()，每个 client-info 请求都白等满整个 2.5s 超时
+            if not browse_done.is_set():
+                threading.Timer(0.5, browse_done.set).start()
 
         def remove_service(self, zc, type_, name):
             pass
