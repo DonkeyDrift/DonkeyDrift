@@ -13,6 +13,7 @@
         --field-width 2.0 --field-height 2.0 --out field_homography.npz
 """
 import argparse
+import sys
 from pathlib import Path
 
 import cv2
@@ -36,7 +37,9 @@ def main() -> int:
     parser.add_argument("--out", default="field_homography.npz")
     args = parser.parse_args()
 
-    cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
+    # DSHOW 仅 Windows 可用；其余平台走默认后端（macOS AVFoundation / Linux V4L2）
+    backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
+    cap = cv2.VideoCapture(args.camera, backend)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)

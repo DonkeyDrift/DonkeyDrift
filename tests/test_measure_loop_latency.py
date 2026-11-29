@@ -8,6 +8,7 @@
 """
 
 import asyncio
+import io
 import math
 import sys
 import types
@@ -19,6 +20,7 @@ from scripts.measure_loop_latency import (
     measure_ws_roundtrip,
     percentile95,
     summarize_total_p95,
+    verdict_for,
 )
 
 
@@ -65,6 +67,60 @@ class SummarizeTotalP95Test(unittest.TestCase):
             "control_path": {"p95_ms": 1.0},
         }
         self.assertIsNone(summarize_total_p95(results))
+
+
+class VerdictForTest(unittest.TestCase):
+    """verdict_for：完整范围才给端到端预算判定；部分范围不得打 ✅/❌。"""
+
+    FULL = {
+        "vision": {"read_p95_ms": 10.0, "detect_p95_ms": 20.0},
+        "ws_roundtrip": {"p95_ms": 40.0},
+        "control_path": {"p95_ms": 1.0},
+    }  # 合计 51.0 < 100
+
+    def _run(self, results, **kwargs):
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            rc = verdict_for(results, **kwargs)
+        return rc, buf.getvalue()
+
+    def test_full_scope_in_budget_passes(self):
+        rc, out = self._run(self.FULL, camera_requested=True, server_requested=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("端到端 P95 估计", out)
+        self.assertIn("✅", out)
+
+    def test_full_scope_over_budget_fails(self):
+        results = {
+            "vision": {"read_p95_ms": 90.0, "detect_p95_ms": 60.0},
+            "ws_roundtrip": {"p95_ms": 40.0},
+            "control_path": {"p95_ms": 1.0},
+        }  # 合计 171 > 100
+        rc, out = self._run(results, camera_requested=True, server_requested=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("❌", out)
+
+    def test_partial_scope_no_camera_gets_no_verdict(self):
+        # 旧实现：未测段当 0ms 合计后直接 "✅ 预算内"——完整回路的假判定
+        rc, out = self._run(self.FULL, camera_requested=False, server_requested=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("部分范围", out)
+        self.assertIn("--camera", out)
+        self.assertNotIn("✅", out)
+        self.assertNotIn("❌", out)
+
+    def test_partial_scope_no_server_gets_no_verdict(self):
+        rc, out = self._run(self.FULL, camera_requested=True, server_requested=False)
+        self.assertEqual(rc, 0)
+        self.assertIn("部分范围", out)
+        self.assertIn("--server", out)
+        self.assertNotIn("✅", out)
+
+    def test_nan_segment_reports_no_samples(self):
+        results = {"ws_roundtrip": {"p95_ms": float("nan")}}
+        rc, out = self._run(results, camera_requested=True, server_requested=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("无有效样本", out)
 
 
 class _FakeWS:
