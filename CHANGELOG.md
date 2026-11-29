@@ -1,3 +1,10 @@
+## 2026-11-29 (289)
+
+- fix(scripts): 相机后端平台自适应 + 延迟实测部分范围不再给端到端假判定
+  - **CAP_DSHOW 平台修复（`calibrate_field_homography.py` / `calibrate_overhead_camera.py` / `measure_loop_latency.py`）**：三处 `cv2.VideoCapture(..., cv2.CAP_DSHOW)` 写死 Windows 专用后端，macOS/Linux 上 capture 直接打不开、脚本一律「无法打开相机」退出；改 `sys.platform == "win32" ? CAP_DSHOW : CAP_ANY`（Windows 现场行为零变化，非 Windows 恢复可用）。
+  - **`measure_loop_latency.py` 判定口径（`verdict_for`）**：旧实现在只测部分段时（如仅 `--server`），未测段按 0ms 参与合计后照样打印「端到端 P95 估计 ≈ Xms（预算 ~100ms）✅ 预算内」——用残缺数据给完整回路的假判定（部分求和本身是 `summarize_total_p95` 的既定语义并有测试锁定，问题只在判定行）。抽出 `verdict_for`：三段齐备才给端到端判定与 ✅/❌；部分范围打印「部分范围 P95 估计」并明确列出缺口，退出码 0（测量成功）但不打预算通过标记；nan 段「无有效样本」语义不变。模块 docstring 同步。新增 5 项 `verdict_for` 测试（全范围通过/超标、两种部分范围无判定、nan 段）。
+  - **验证**：`tests/test_measure_loop_latency.py` 16 passed；三个脚本 `py_compile` 通过。
+
 ## 2026-11-29 (288)
 
 - fix(scripts,ci): 批量修复工具脚本与 CI 配置缺陷——缺 import 即崩、退出码失真、HSV 红色采样遗漏、GBK 控制台 stderr 崩溃
