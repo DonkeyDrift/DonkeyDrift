@@ -203,7 +203,10 @@ def test_pc_and_macos_extras_match_uv_training_course():
     pc = {line.strip() for line in extras["pc"].splitlines() if line.strip()}
     macos = {line.strip() for line in extras["macos"].splitlines() if line.strip()}
 
-    assert "tensorflow>=2.19,<2.20" in pc
+    # 12a16fd1 起 pc extra 的 TF 按平台拆分：Linux 带 [and-cuda]（CUDA 12.x
+    # 运行库轮子由 TF 元数据钉死），其它平台装裸 tensorflow；上限均锁 2.20 以下。
+    assert 'tensorflow[and-cuda]>=2.19,<2.20 ; platform_system == "Linux"' in pc
+    assert 'tensorflow>=2.19,<2.20 ; platform_system != "Linux"' in pc
     assert "tf-keras" in pc
     assert "tensorflow==2.15.*" not in pc
     assert "tensorflow==2.15.*" in macos

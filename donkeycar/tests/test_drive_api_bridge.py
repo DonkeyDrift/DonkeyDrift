@@ -1113,35 +1113,51 @@ def test_aiortc_video_track_stamp_default_off_env_can_enable(monkeypatch):
 
 
 def test_drive_api_bridge_syncs_clock_with_min_rtt_sample(monkeypatch):
+    """假时钟驱动 _sync_clock：测量窗内时钟只按模拟 RTT 推进。
+
+    真实 time.time 下 bridge 与 fake_get 各自取样，中间隔着事件循环调度
+    开销——CI runner 一忙（macos 实测出现过 42ms 抖动）就会击穿 1.5ms
+    容差。假时钟只在 fake_get 内推进，两侧读到完全相同的采样点，断言
+    变成确定性的。
+    """
+    class _FakeClock:
+        def __init__(self):
+            self.now = 1000.0
+
+        def time(self):
+            return self.now
+
+    clock = _FakeClock()
+
     async def scenario():
         responses = [
             {"server_time": 1000.0500},
             {"server_time": 1000.0400},  # RTT 最小：0.01
             {"server_time": 1000.0300},
         ]
-        # 样本间距 ≥40ms：断言容差放宽到 25ms（共享 CI runner 的事件循环
-        # 调度噪声实测可达 ~60ms）后，错选样本的误差仍远超容差，检出力不变
-        rtts = [0.05, 0.01, 0.09]
+        rtts = [0.03, 0.01, 0.05]
         local_stamps = []
 
         async def fake_get(path, timeout=3.0):
             assert path == "/time"
-            t0 = time.time()
-            time.sleep(rtts.pop(0))
-            local_stamps.append((t0, time.time()))
+            t0 = clock.now
+            clock.now += rtts.pop(0)
+            local_stamps.append((t0, clock.now))
             return responses.pop(0)
 
         bridge = DriveApiBridge(auto_start=False)
         monkeypatch.setattr(bridge, "_get_json_async", fake_get)
+        monkeypatch.setattr("donkeycar.parts.drive_api_bridge.time.time",
+                            clock.time)
         await bridge._sync_clock(samples=3)
 
         # 选中 min-RTT 样本（第 2 个）：offset ≈ server - (本机 t0 + rtt/2)
         t0, t1 = local_stamps[1]
         rtt = t1 - t0
-        # bridge 内部计的 t0/t1 与 fake_get 内记录的相差一次 await 开销，容差比较
-        assert abs(bridge.clock_rtt_ms - rtt * 1000.0) < 25.0
+        # 假时钟下两侧样本严格同源，容差只是防御性余量
+        assert abs(bridge.clock_rtt_ms - rtt * 1000.0) < 1.5
         expected_offset_ms = (1000.0400 - (t0 + rtt / 2.0)) * 1000.0
-        assert abs(bridge.clock_offset_ms - expected_offset_ms) < 25.0
+        assert abs(bridge.clock_offset_ms - expected_offset_ms) < 3.0
         assert bridge._last_clock_sync > 0
 
     asyncio.run(scenario())
