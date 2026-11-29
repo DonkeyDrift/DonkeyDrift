@@ -149,8 +149,10 @@ def _origin_clean(headers) -> bool:
     """Origin/Referer 缺失或与 Host 同源视为干净（同源导航/本机 curl）。"""
     raw = headers.get("Origin") or headers.get("Referer") or ""
     raw = raw.strip()
-    if not raw or raw == "null":
+    if not raw:
         return True
+    if raw.lower() == "null":
+        return False
     origin_netloc = urlsplit(raw).netloc
     host = (headers.get("Host") or "").strip()
     if not origin_netloc or not host:
