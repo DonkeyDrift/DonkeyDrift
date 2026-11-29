@@ -289,13 +289,20 @@ class TerminalSession:
 
     # ------------------------------------------------------------------
     def on_input(self, data: bytes):
-        """客户端输入字节流写入 PTY。"""
+        """客户端输入字节流写入 PTY，循环处理短写。"""
         if self._closed or self._master is None:
             return
-        try:
-            os.write(self._master, data)
-        except OSError:
-            pass
+        view = memoryview(data)
+        while view:
+            try:
+                written = os.write(self._master, view)
+                view = view[written:] if written else view
+            except InterruptedError:
+                continue
+            except BlockingIOError:
+                time.sleep(0.01)
+            except OSError:
+                break
 
     def on_resize(self, cols, rows):
         """调整 PTY 窗口大小（防御性钳制，避免畸形值打爆行缓存）。"""

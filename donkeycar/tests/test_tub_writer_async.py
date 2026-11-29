@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from donkeycar.parts.tub_v2 import TubWriter
+from donkeycar.parts.tub_v2 import Tub, TubWriter
 
 INPUTS = ['cam/image_array', 'user/angle', 'user/throttle', 'user/mode']
 TYPES = ['image_array', 'float', 'float', 'str']
@@ -99,6 +99,53 @@ def test_queue_full_drops_oldest_without_blocking(tmp_path):
     # user0 被 writer 持有写完；user1~3 在队满时按最旧优先被丢弃
     assert written == ['user0', 'user4', 'user5'], \
         f"应丢弃队列积压中最旧的 user1~3，实际落盘: {written}"
+
+
+def test_new_tub_command_survives_later_queue_pressure(tmp_path):
+    old_path, new_path = tmp_path / 'old', tmp_path / 'new'
+    tw = TubWriter(str(old_path), inputs=INPUTS, types=TYPES,
+                   async_write=True, queue_size=1)
+    gate = threading.Event()
+    started = threading.Event()
+    first_call = [True]
+
+    def slow_first_write(record):
+        if first_call[0]:
+            first_call[0] = False
+            started.set()
+            gate.wait(timeout=5.0)
+
+    tw.tub.write_record = slow_first_write
+    tw.run(*_args(tag='0'))
+    assert started.wait(timeout=2.0)
+    tw.run(*_args(tag='1'))
+    tw.new_tub(str(new_path))
+
+    enqueued = threading.Event()
+
+    def write_after_rotation():
+        tw.run(*_args(tag='2'))
+        enqueued.set()
+
+    producer = threading.Thread(target=write_after_rotation)
+    producer.start()
+    try:
+        gate.set()
+        assert enqueued.wait(timeout=2.0), "控制命令前不得丢弃后续记录"
+        producer.join(timeout=2.0)
+    finally:
+        gate.set()
+        producer.join(timeout=2.0)
+        tw.close()
+
+    assert (new_path / 'manifest.json').exists(), "换 tub 命令不得被后续记录顶掉"
+    new_tub = Tub(str(new_path), read_only=True)
+    try:
+        records = list(new_tub)
+        assert len(records) == 1
+        assert records[0]['user/mode'] == 'user2'
+    finally:
+        new_tub.close()
 
 
 def test_sync_mode_unchanged(tmp_path):

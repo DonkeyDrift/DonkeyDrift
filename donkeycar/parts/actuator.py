@@ -1550,7 +1550,20 @@ class ArdPWMThrottle:
         return self.run_threaded(mode, throttle, throttleUser)
 
     def shutdown(self):
+        self.mode = 'user'
         self.running = False
+        self.throttle_val = self.zero_pulse
+        if self.controller is None:
+            return
+        self.controller.throttleCmd = self.zero_pulse
+        try:
+            with Arduino.ard_lock:
+                Arduino.ard_device.write(
+                    ("%d:%d\n" % (self.controller.throttleCmd,
+                                  self.controller.steeringCmd)).encode('ascii')
+                )
+        except Exception as e:
+            logger.warning(f"ArdPWMThrottle 停车帧写入失败: {e}")
 
 
 class ArdImu:

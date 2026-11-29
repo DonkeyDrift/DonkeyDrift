@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -881,17 +882,25 @@ class DriveApiBridge:
         if msg.get("type") == "request_car_state":
             self._send_car_state(self.last_num_records)
             return
-        # 数值字段转换带防护（#509）：畸形值只忽略该字段并告警，异常
-        # 穿透会断开车端 WS 连接（3s 重连周期内控制停更）——与后端
-        # routers/drive.py #489 同款纵深防御
-        try:
-            if "angle" in msg:
-                self.angle = float(msg["angle"])
-            if "throttle" in msg:
-                self.throttle = float(msg["throttle"])
-        except (TypeError, ValueError):
-            logger.warning("忽略畸形控制数值: angle=%r throttle=%r",
-                           msg.get("angle"), msg.get("throttle"))
+        # 任一非法字段都归零，避免半提交或断连后旧油门残留。
+        if "angle" in msg or "throttle" in msg:
+            try:
+                values = {}
+                for field in ("angle", "throttle"):
+                    if field not in msg:
+                        continue
+                    value = float(msg[field])
+                    if not math.isfinite(value) or not -1.0 <= value <= 1.0:
+                        raise ValueError(f"{field} outside [-1, 1]")
+                    values[field] = value
+            except (TypeError, ValueError):
+                logger.warning("忽略非法控制数值并归零: angle=%r throttle=%r",
+                               msg.get("angle"), msg.get("throttle"))
+                self.angle = 0.0
+                self.throttle = 0.0
+            else:
+                self.angle = values.get("angle", self.angle)
+                self.throttle = values.get("throttle", self.throttle)
         if "drive_mode" in msg:
             self.mode_latch = msg["drive_mode"]
         if "recording" in msg:
