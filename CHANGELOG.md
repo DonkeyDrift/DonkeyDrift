@@ -9,6 +9,7 @@
   - **安全**：`provisioning.WifiManager.connect` 把串口来的 SSID/密码字符串插值进 `shell=True` 的 nmcli 命令（合法密码含 `'`/`$()` 即破坏命令或任意执行，进程通常 root）——改 argv 列表 `shell=False`。
   - **兼容**：`utils.scale` 用 Pillow 10 已移除的 `Image.ANTIALIAS`（repo 锁 pillow 13.0.0，现调用即崩），改 `Image.Resampling.LANCZOS`；`FastAIInterpreter.predict` 多输入路径丢 batch 维；`TensorRT.predict_from_dict` 对 dict 输出取 `.numpy()`（键是字符串）改 `.values()`；`utils.my_ip` 泄漏 socket；`utils.most_recent_file` 用 `min(getctime)` 返回最旧文件；`Memory.__setitem__` 多键赋值时 `value = tuple(key)` 覆盖真值。
   - 审计记录（本批未修，需另行设计/评估）：`keras.py set_optimizer` 传 Keras 3 已移除的 `lr=/decay=` 参数；`run_shell_command` 返回 bytes err 且可能管道死锁；legacy `Tub.put_record` 重载后索引双跳；`ZMQValuePub.shutdown` 销毁新建 context（无效）；`FrequencyLogger` 每秒丢一次计数且 fps_list 无界；`CSICamera.shutdown` `del` 而非 `release()`。
+  - **测试可靠性（`tests/test_drive_api_bridge.py`）**：时钟同步测试的 RTT 断言容差 1.5ms 在共享 CI runner 上被事件循环调度噪声反复击穿（实测差值 47–58ms，macos 跑道三连挂、本地/ ubuntu 恒绿），已三度阻塞无关合并；样本间距放宽至 ≥40ms、容差放宽到 25ms——错选 min-RTT 样本的误差 ≥40ms，回归检出力不变。
   - **验证**：根 `tests/` 606 passed（3 个 gym 收集 error 为既有环境基线）；`web_ui/backend/tests` 766 passed；`donkeycar/tests` 全绿（详见 PR）；全部改动文件 `py_compile` 通过。
 
 ## 2026-11-29 (288)
