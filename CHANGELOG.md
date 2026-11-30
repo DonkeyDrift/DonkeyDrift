@@ -1,3 +1,10 @@
+## 2026-11-30 (313)
+
+- fix(deploy): 非 Git 目录不再继承父仓库的落后提交告警（Issue #597）
+  - `donkeycar/deployment.py`：`_behind_count()` 先检查指定根目录自身 Git 元数据，无 `.git` 直接返回 None，避免 `git -C` 向上发现父仓库。
+  - `tests/test_deployment.py`：既有非 Git 目录回归由失败转为通过；普通仓库、linked worktree、packed/detached ref 行为不变。
+  - 验证：部署诊断 **18 passed**。
+
 ## 2026-11-30 (312)
 
 - fix(drive): 参数加载与保存增加 revision/串行队列，避免竞态回退（Issue #595）
