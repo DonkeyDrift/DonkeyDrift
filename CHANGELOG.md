@@ -1,3 +1,10 @@
+## 2026-11-30 (317)
+
+- fix(sim-collect): 启动/轮询串行化并保持终态单调（Issue #609）
+  - `web_ui/frontend/src/hooks/useSimCollectJob.ts`：启动增加同步锁与 generation；轮询同一时间只允许一个在途请求，订阅清理使旧响应失效；按 job id 过滤更新，终态不再被旧 running/409 回退。
+  - `web_ui/frontend/src/hooks/useSimCollectJob.test.ts`：新增双击启动、旧轮询覆盖终态、终态后 409、轮询叠加四类回归；修复前 4 failed，修复后通过。
+  - 验证：模拟采集 Hook **4 passed**，TypeScript 检查通过。
+
 ## 2026-11-30 (316)
 
 - safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
