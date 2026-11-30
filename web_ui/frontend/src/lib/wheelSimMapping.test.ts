@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_WHEEL_FFB,
   DEFAULT_WHEEL_SIM_CONFIG,
   isButtonBound,
   mapPedal,
   mapSteering,
+  mergeWheelFfb,
   mergeWheelSimConfig,
   slotOfButton,
 } from './wheelSimMapping';
@@ -90,5 +92,37 @@ describe('mergeWheelSimConfig（持久化兼容）', () => {
   it('保留已校准设备 id', () => {
     const merged = mergeWheelSimConfig({ padId: 'my-wheel' });
     expect(merged.padId).toBe('my-wheel');
+  });
+});
+
+describe('mergeWheelSimConfig / mergeWheelFfb（ffb 段，schema v2）', () => {
+  it('缺省回落默认 ffb（禁用、无端口、roadTexture 增益 0.6）', () => {
+    const merged = mergeWheelSimConfig(undefined);
+    expect(merged.version).toBe(2);
+    expect(merged.ffb).toEqual(DEFAULT_WHEEL_FFB);
+  });
+
+  it('部分字段合并保留其余默认；增益越界钳到 0..2', () => {
+    const merged = mergeWheelFfb({
+      enabled: true,
+      port: '  COM7  ',
+      gainMaster: 9,
+      effects: { collision: { enabled: false, gain: -1 } },
+    });
+    expect(merged.enabled).toBe(true);
+    expect(merged.port).toBe('COM7');
+    expect(merged.gainMaster).toBe(2);
+    expect(merged.effects.collision).toEqual({ enabled: false, gain: 0 });
+    expect(merged.effects.roadTexture).toEqual({ enabled: true, gain: 0.6 });
+  });
+
+  it('非法类型回落默认值', () => {
+    const merged = mergeWheelFfb({
+      enabled: 'yes',
+      port: 5,
+      gainMaster: NaN,
+      effects: { roadTexture: { gain: 'x' } },
+    } as never);
+    expect(merged).toEqual(DEFAULT_WHEEL_FFB);
   });
 });

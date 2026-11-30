@@ -28,6 +28,7 @@ import { createDriveClientId, listModels, loadModelToCar, getApiErrorMessage } f
 import { sendResetCar } from '../services/apiDrive';
 import { useGamepadDrive } from '../hooks/useGamepadDrive';
 import { useWheelSimDrive } from '../hooks/useWheelSimDrive';
+import { useWheelProfileSync } from '../hooks/useWheelProfileSync';
 import { useGyroDrive } from '../hooks/useGyroDrive';
 import { useElementWidth, useElementHeight } from '../hooks/useElementWidth';
 import { useTranslation } from '@/i18n';
@@ -354,6 +355,9 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
     send,
     getControl: getCurrentControl,
   });
+
+  // wheel profile 服务端同步（校准/FFB 设置落 <car>/wheel_profile.json）
+  useWheelProfileSync();
 
   // UI 显示无需驱动控制发送，按较低频率同步即可；section 滚走后停表（#178）。
   useEffect(() => {

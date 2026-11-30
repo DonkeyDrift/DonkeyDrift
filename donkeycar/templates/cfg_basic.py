@@ -194,6 +194,7 @@ GYM_CONF = { "body_style" : "donkey", "body_rgb" : (128, 128, 128), "car_name" :
 GYM_CONF["racer_name"] = "Your Name"
 GYM_CONF["country"] = "Place"
 GYM_CONF["bio"] = "I race robots."
+GYM_CONF["fps"] = 60  # 遥测推流帧率(sim cam_config fps 键;缺省 20,网页预览实源只有 20fps)
 
 def get_wsl_host_ip():
     # 尝试 1: 使用 ipconfig.exe (最准确，能获取 Windows 局域网 IP)

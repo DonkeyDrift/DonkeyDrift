@@ -25,6 +25,39 @@
     10 元组 outputs 字符串）；桥新增 estop 锁存用例（sticky / 显式解除 / fail-safe 真值）；
     后端新增 estop 转发用例；mycar 车端同步打补丁并实测链路数学。
 
+## 2026-11-26 (288)
+
+- feat(drive): 方向盘力反馈（MOZA R3 串口振动）+ wheel profile 服务端持久化
+  - **车端 FFB**：新增 `donkeycar/parts/moza_serial.py`（rs21 帧构造 + 设备写入层，WheelLink
+    `Rs21Frame.cs`/`Rs21SerialFfbDevice.cs` 生产实现的字节级移植）与 `donkeycar/parts/wheel_ffb.py`
+    （`WheelFfb` Part：gym 遥测速度/碰撞 → 路面纹理颤动 + 碰撞猛震脉冲，30Hz 图案流/停止流
+    语义逐条对齐 C# 版）。效果参数（载波 22–40Hz、脉冲 220ms/400ms 冷却）为初值，实机手感
+    待标定，增益在 profile ffb 段微调。
+  - **安全/降级语义**：停止帧字节 6=01（关效果立即断力；全零帧会被基座忽略、衰减 0.5~1s，
+    2026-11-17 抓包实锤）；串口被 MOZA Pit House/MOZADeviceService 独占时自动降级 + 5s 重试，
+    FFB 不可用绝不影响控制回路；裸打开端口不调 SetCommState/termios（Windows 裸 CreateFileW /
+    POSIX os.open，协议文档 §1「复放时不要动配置」）。
+  - **wheel profile（schema v2）**：轴映射/按钮/死区/FFB 增益统一到 `<car>/wheel_profile.json`
+    （`docs/spec/wheel-profile.schema.json` 为三端共享契约：Web 校准向导 / 车端 WheelFfb /
+    后续 WheelLink）。Web 端 `useWheelProfileSync`：configPath 就绪即 hydrate（服务端为权威，
+    localStorage 降为离线缓存），修改防抖 800ms 写回；后端 `GET/POST /api/config/wheel_profile`
+    规范化（缺省/钳制/未知键丢弃）后落盘。WheelSimPanel 新增「力反馈」配置区（开关/串口/
+    总增益/分效果增益）。按钮部分数组按位解析（缺位/非法=-1 未绑定），双实现语义已对齐。
+  - **接线**：`complete.py` 的 `add_simulator`（gym 分支）注册 `WheelFfb`（threaded，**无
+    inputs/outputs——不参与 Memory 元组契约**，存量 manage.py 无需 8→9 元组类同步）；cfg
+    新增 `WHEEL_PROFILE_PATH`（默认 wheel_profile.json，Part 热更新免重启）。
+  - ⚠️ **已有车端项目升级（可选，仅需要力反馈的车）**：对照 `donkeycar/templates/complete.py`
+    手动补两处：① `add_simulator` 内 `V.add(SimConnectionState(gym)...)` 之后加 WheelFfb 注册块；
+    ② config.py/myconfig.py 加 `WHEEL_PROFILE_PATH = "wheel_profile.json"`。不补不影响现有功能
+    （方向盘输入源不受影响）。
+  - **验证**：`test_moza_serial.py` 25 例（golden 帧/节流/停止流/脉冲覆盖/关闭收尾）+
+    `test_wheel_ffb.py` 27 例（效果映射/冷却/降级重试/热更新/生命周期）+
+    `test_template_wheel_ffb_wiring.py` 3 例（AST 守护断言）+ 后端 `test_config.py` 新增 3 例；
+    前端 wheelSimMapping/useWheelProfileSync/WheelSimPanel 新增 13 例，全绿。
+  - 注：`simulator.py` 独立模板与真车分支暂未接 FFB（真车待 MUS4 遥测适配器）；方向盘
+    回正力/路感需先逆向 R3 转向扭矩命令族（WheelLink 协议文档 §5.3 未解问题），本条目仅
+    覆盖振动类效果。
+
 ## 2026-11-25 (287)
 
 - feat(drive): 方向盘模拟器输入源——方向盘转向/油门/刹车踏板 + 4 功能按钮 + 交互式校准向导

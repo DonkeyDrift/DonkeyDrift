@@ -1018,6 +1018,16 @@ def add_simulator(V, cfg):
                 return bool(getattr(self._cam, "connected", False))
 
         V.add(SimConnectionState(gym), outputs=['sim/connected'])
+
+        # 方向盘力反馈（MOZA R3 串口振动图案流）：gym 遥测（速度/碰撞）→ 效果映射
+        # → 30Hz 图案帧。无 inputs/outputs，不参与 Memory 元组契约（MEMORY 教训 1/5）；
+        # 配置在 <car>/wheel_profile.json（Web 校准向导写 / 本 Part 热更新读，
+        # schema v2 见 docs/spec/wheel-profile.schema.json）。禁用时惰性空转，
+        # 串口被 Pit House 占用自动降级——FFB 不可用绝不影响控制回路。
+        from donkeydrifter.parts.wheel_ffb import GymTelemetryAdapter, WheelFfb
+        profile_path = getattr(cfg, 'WHEEL_PROFILE_PATH', 'wheel_profile.json')
+        V.add(WheelFfb(telemetry=GymTelemetryAdapter(gym), profile_path=profile_path),
+              threaded=True)
         return gym
 
 

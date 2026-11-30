@@ -102,9 +102,10 @@ export const WheelSimPanel: React.FC<WheelSimPanelProps> = ({
   className = '',
 }) => {
   const { t } = useTranslation();
-  const { config, captureSlot, patchAxis, beginCapture, cancelCapture, reset } =
+  const { config, captureSlot, patchAxis, patchFfb, patchFfbEffect, beginCapture, cancelCapture, reset } =
     useWheelSimStore();
   const [calibOpen, setCalibOpen] = useState(true);
+  const [ffbOpen, setFfbOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const dismissedPadsRef = useRef<Set<string>>(new Set());
 
@@ -334,6 +335,85 @@ export const WheelSimPanel: React.FC<WheelSimPanelProps> = ({
                 {t('drive.wheelSimReset')}
               </button>
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* 力反馈（MOZA R3 串口；设置随 wheel profile 落盘，由车端 WheelFfb Part 消费） */}
+      <div className="rounded-lg border border-zinc-800">
+        <button
+          type="button"
+          onClick={() => setFfbOpen(!ffbOpen)}
+          data-testid="wheel-sim-ffb-toggle"
+          className="flex w-full items-center justify-between px-3 py-2 text-xs text-zinc-400 hover:text-zinc-200"
+        >
+          <span className="font-medium">{t('drive.wheelSimFfb')}</span>
+          {ffbOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </button>
+
+        {ffbOpen && (
+          <div className="space-y-3 border-t border-zinc-800 px-3 pb-3 pt-3">
+            <label className="flex items-center justify-between text-xs text-zinc-400">
+              <span>{t('drive.wheelSimFfbEnable')}</span>
+              <input
+                type="checkbox"
+                data-testid="wheel-sim-ffb-enabled"
+                checked={config.ffb.enabled}
+                onChange={(e) => patchFfb({ enabled: e.target.checked })}
+                className="accent-cyan-400"
+              />
+            </label>
+
+            <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
+              <span>{t('drive.wheelSimFfbPort')}</span>
+              <input
+                type="text"
+                data-testid="wheel-sim-ffb-port"
+                value={config.ffb.port}
+                placeholder={t('drive.wheelSimFfbPortPlaceholder')}
+                onChange={(e) => patchFfb({ port: e.target.value })}
+                className="w-32 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-200"
+              />
+            </div>
+
+            <MiniSlider
+              label={t('drive.wheelSimFfbMaster')}
+              value={config.ffb.gainMaster}
+              min={0}
+              max={2}
+              step={0.05}
+              onChange={(value) => patchFfb({ gainMaster: value })}
+            />
+
+            {(
+              [
+                ['collision', 'drive.wheelSimFfbCollision'],
+                ['roadTexture', 'drive.wheelSimFfbRoad'],
+              ] as const
+            ).map(([key, labelKey]) => (
+              <div key={key} className="space-y-1.5 rounded-md border border-zinc-800/70 p-2">
+                <label className="flex items-center justify-between text-xs text-zinc-400">
+                  <span>{t(labelKey)}</span>
+                  <input
+                    type="checkbox"
+                    data-testid={`wheel-sim-ffb-${key}-enabled`}
+                    checked={config.ffb.effects[key].enabled}
+                    onChange={(e) => patchFfbEffect(key, { enabled: e.target.checked })}
+                    className="accent-cyan-400"
+                  />
+                </label>
+                <MiniSlider
+                  label={t('drive.wheelSimFfbGain')}
+                  value={config.ffb.effects[key].gain}
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  onChange={(value) => patchFfbEffect(key, { gain: value })}
+                />
+              </div>
+            ))}
+
+            <p className="text-[10px] leading-relaxed text-zinc-500">{t('drive.wheelSimFfbHint')}</p>
           </div>
         )}
       </div>

@@ -257,10 +257,14 @@ GYM_CONF["bio"] = "I race robots."
 # - render_img_w/render_img_h 控制模拟器渲染分辨率（默认 640×480，与下方预览编码上限对齐），
 #   dgym 内部会把渲染帧下采样回 img_w×img_h 作为 cam/image_array，
 #   同时把渲染原始帧作为 preview/image_array 供 Drive 页面展示。
-#   实测模拟器遥测/出图节拍固定 20fps、与渲染分辨率无关：更高渲染不涨帧率也不涨预览
-#   画质（编码上限就在 640×480），只多烧模拟器 CPU、放大编解码与传输时延。
+#   实测模拟器遥测/出图节拍缺省固定 20fps（cam_config 不带 fps 键时）、与渲染分辨率
+#   无关：更高渲染不涨帧率也不涨预览画质（编码上限就在 640×480），只多烧模拟器 CPU、
+#   放大编解码与传输时延。
 GYM_CONF["render_img_w"] = 640
 GYM_CONF["render_img_h"] = 480
+# 遥测推流帧率（cam_config fps 键）：显式请求 60 才有 60fps 真实内容；缺省 20 时
+# 网页预览靠插帧补到 60 也只是重复帧，观感仍 20fps。
+GYM_CONF["fps"] = 60
 # Drive 预览（WebRTC）编码分辨率上限：原生帧直接进软编码超过实时能力会把帧率
 # 拖垮（实测 1080p fps 3.9/时延 447ms），超限帧等比缩到上限内；0 = 关闭上限定回原生
 DRIVE_WEBRTC_PREVIEW_MAX_WIDTH = 640
@@ -311,6 +315,10 @@ def get_wsl_host_ip():
 SIM_HOST = get_wsl_host_ip()
 #SIM_HOST = "127.0.0.1"              # when racing on virtual-race-league use host "trainmydonkey.com"
 SIM_ARTIFICIAL_LATENCY = 0          # this is the millisecond latency in controls. Can use useful in emulating the delay when useing a remote server. values of 100 to 400 probably reasonable.
+
+# 方向盘共享配置（轴映射/按钮/死区/FFB 增益，schema v2）：
+# Web 校准向导读写、车端 WheelFfb 力反馈 Part 热更新消费同一份。
+WHEEL_PROFILE_PATH = "wheel_profile.json"
 
 #publish camera over network
 #This is used to create a tcp service to pushlish the camera feed

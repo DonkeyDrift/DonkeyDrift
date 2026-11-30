@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://donkeydrift.github.io/spec/wheel-profile.schema.json",
+  "title": "WheelProfile",
+  "description": "方向盘共享配置 profile（schema v2）。一份文件同时服务：DonkeyDrift Web 校准向导（浏览器输入映射）、车端 WheelFfb Part（力反馈）、后续 WheelLink（MOZA R3 桥接）。存储于车端项目根 wheel_profile.json。规范化语义：缺字段回默认、越界钳制、未知字段丢弃（前端 mergeWheelSimConfig / 车端 merge_wheel_profile 双实现保持一致）。",
+  "type": "object",
+  "required": ["version", "steering", "throttle", "brake", "buttons", "ffb"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 2 },
+    "padId": {
+      "type": "string",
+      "description": "已完成校准的 HID 设备 id（按设备记忆，避免重复校准）"
+    },
+    "steering": { "$ref": "#/definitions/axisMapping" },
+    "throttle": {
+      "allOf": [{ "$ref": "#/definitions/axisMapping" }],
+      "description": "油门踏板；默认 center=-1（HID 踏板松开停在逻辑最小值）"
+    },
+    "brake": {
+      "allOf": [{ "$ref": "#/definitions/axisMapping" }],
+      "description": "刹车踏板；默认 center=-1"
+    },
+    "buttons": {
+      "type": "array",
+      "description": "B1-B4 功能按钮在 gamepad.buttons 里的原始索引，-1 = 未绑定",
+      "items": { "type": "integer", "minimum": -1 },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "ffb": {
+      "type": "object",
+      "description": "MOZA R3 串口力反馈设置（振动图案流；见 moza-r3-serial-ffb-protocol.md）",
+      "required": ["enabled", "port", "gainMaster", "effects"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "port": {
+          "type": "string",
+          "description": "基座串口名（Windows: COM5 等；Pit House 独占时自动降级）",
+          "default": ""
+        },
+        "gainMaster": {
+          "type": "number", "minimum": 0, "maximum": 2, "default": 1,
+          "description": "总增益（0..2）"
+        },
+        "effects": {
+          "type": "object",
+          "required": ["collision", "roadTexture"],
+          "additionalProperties": false,
+          "properties": {
+            "collision": {
+              "type": "object",
+              "description": "碰撞猛震（一次性脉冲，覆盖纹理；带 400ms 冷却）",
+              "required": ["enabled", "gain"],
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean", "default": true },
+                "gain": { "type": "number", "minimum": 0, "maximum": 2, "default": 1 }
+              }
+            },
+            "roadTexture": {
+              "type": "object",
+              "description": "路面纹理（随速颤动，speed 满幅 10m/s）",
+              "required": ["enabled", "gain"],
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean", "default": true },
+                "gain": { "type": "number", "minimum": 0, "maximum": 2, "default": 0.6 }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "axisMapping": {
+      "type": "object",
+      "required": ["axis", "invert", "deadzone", "max", "center"],
+      "additionalProperties": false,
+      "properties": {
+        "axis": {
+          "type": "integer", "minimum": -1,
+          "description": "gamepad.axes 索引，-1 = 未绑定"
+        },
+        "invert": { "type": "boolean" },
+        "deadzone": { "type": "number", "minimum": 0, "maximum": 0.5 },
+        "max": { "type": "number", "minimum": 0, "maximum": 1 },
+        "center": {
+          "type": "number", "minimum": -1, "maximum": 1,
+          "description": "松开/中位的原始轴值（踏板默认 -1，方向盘默认 0）"
+        }
+      }
+    }
+  }
+}

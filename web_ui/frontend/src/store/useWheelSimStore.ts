@@ -4,8 +4,10 @@ import {
   AxisMapping,
   DEFAULT_WHEEL_SIM_CONFIG,
   WheelAxisRole,
+  WheelFfbProfile,
   WheelSimConfig,
   isButtonBound,
+  mergeWheelFfb,
   mergeWheelSimConfig,
 } from '../lib/wheelSimMapping';
 
@@ -17,6 +19,10 @@ interface WheelSimStore {
   patchAxis: (role: WheelAxisRole, patch: Partial<AxisMapping>) => void;
   /** 同时设置三轴死区（死区采样用） */
   setDeadzone: (deadzone: number) => void;
+  /** 修改 ffb 段（总开关/端口/总增益） */
+  patchFfb: (patch: Partial<Omit<WheelFfbProfile, 'effects'>>) => void;
+  /** 修改单个 ffb 效果（collision / roadTexture） */
+  patchFfbEffect: (key: keyof WheelFfbProfile['effects'], patch: Partial<{ enabled: boolean; gain: number }>) => void;
   /** 绑定/解绑功能按钮（-1 = 解绑） */
   setButton: (slot: number, rawIndex: number) => void;
   /** 记录已完成校准的设备 id */
@@ -48,6 +54,27 @@ export const useWheelSimStore = create<WheelSimStore>()(
             steering: { ...state.config.steering, deadzone },
             throttle: { ...state.config.throttle, deadzone },
             brake: { ...state.config.brake, deadzone },
+          },
+        }));
+      },
+
+      patchFfb: (patch) => {
+        set((state) => ({
+          config: {
+            ...state.config,
+            ffb: mergeWheelFfb({ ...state.config.ffb, ...patch }),
+          },
+        }));
+      },
+
+      patchFfbEffect: (key, patch) => {
+        set((state) => ({
+          config: {
+            ...state.config,
+            ffb: mergeWheelFfb({
+              ...state.config.ffb,
+              effects: { ...state.config.ffb.effects, [key]: patch },
+            }),
           },
         }));
       },

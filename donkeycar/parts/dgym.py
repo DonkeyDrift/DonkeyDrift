@@ -342,8 +342,26 @@ class DonkeyGymEnv(object):
         if fid == getattr(self, "_last_frame_obj", None):
             self._dup_frame_objs = getattr(self, "_dup_frame_objs", 0) + 1
         self._last_frame_obj = fid
-        set_source_arrival()
+        set_source_arrival(self._obs_arrival_ts())
         self._push_frame_sink()
+
+    def _obs_arrival_ts(self):
+        """取 handler 记录的消息到达时刻(解码前);取不到回退当前时钟。
+
+        本线程从 observe() 返回到记账还有唤醒/调度滞后,随负载波动——直接拍
+        墙钟会把这段抖动写进帧时间戳(pts 顶号 → 浏览器呈现毛刺);消息到达
+        时刻由接收线程在解码前落定,抖动不含解码与唤醒,口径仍含「模拟器出帧
+        → 客户端收到」的真实链路等待(时延徽标不虚低)。取用路径与
+        _is_env_connected 一致(raw.viewer.handler)。
+        """
+        env = self.env
+        if env is not None:
+            raw = env.unwrapped if isinstance(env, gym.Wrapper) else env
+            handler = getattr(getattr(raw, "viewer", None), "handler", None)
+            ts = getattr(handler, "time_received", None)
+            if isinstance(ts, (int, float)):
+                return ts
+        return None
 
     def delay_buffer(self, frame, info):
         now = time.time()

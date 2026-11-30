@@ -146,4 +146,27 @@ describe('WheelSimPanel', () => {
 
     expect(screen.getByTestId('wheel-calibration-wizard')).toBeInTheDocument();
   });
+
+  it('力反馈折叠区默认收起，展开后可配置开关/端口', () => {
+    render(<WheelSimPanel snapshot={makeSnapshot()} />);
+    expect(screen.queryByTestId('wheel-sim-ffb-enabled')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('wheel-sim-ffb-toggle'));
+    expect(screen.getByTestId('wheel-sim-ffb-enabled')).toBeInTheDocument();
+    expect(screen.getByTestId('wheel-sim-ffb-port')).toBeInTheDocument();
+  });
+
+  it('FFB 设置改动写回 store（patchFfb / patchFfbEffect）', () => {
+    render(<WheelSimPanel snapshot={makeSnapshot()} />);
+    fireEvent.click(screen.getByTestId('wheel-sim-ffb-toggle'));
+
+    fireEvent.click(screen.getByTestId('wheel-sim-ffb-enabled'));
+    expect(useWheelSimStore.getState().config.ffb.enabled).toBe(true);
+
+    fireEvent.change(screen.getByTestId('wheel-sim-ffb-port'), { target: { value: 'COM5' } });
+    expect(useWheelSimStore.getState().config.ffb.port).toBe('COM5');
+
+    fireEvent.click(screen.getByTestId('wheel-sim-ffb-collision-enabled'));
+    expect(useWheelSimStore.getState().config.ffb.effects.collision.enabled).toBe(false);
+  });
 });

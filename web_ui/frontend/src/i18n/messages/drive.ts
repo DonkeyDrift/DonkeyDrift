@@ -88,6 +88,16 @@ export const drive: { zh: Record<string, string>; en: Record<string, string> } =
     'drive.wheelSimUnbound': '未绑定',
     'drive.wheelSimReset': '恢复默认',
     'drive.wheelSimNoDevice': '未检测到方向盘（请按任意按键）',
+    // 力反馈（MOZA R3 串口振动；配置落 wheel_profile.json 由车端 WheelFfb 消费）
+    'drive.wheelSimFfb': '力反馈',
+    'drive.wheelSimFfbEnable': '启用力反馈',
+    'drive.wheelSimFfbPort': '基座串口',
+    'drive.wheelSimFfbPortPlaceholder': '如 COM5',
+    'drive.wheelSimFfbMaster': '总增益',
+    'drive.wheelSimFfbGain': '增益',
+    'drive.wheelSimFfbCollision': '碰撞猛震',
+    'drive.wheelSimFfbRoad': '路面纹理',
+    'drive.wheelSimFfbHint': 'MOZA R3 串口振动；需退出 MOZA Pit House（被占用时车端自动降级，不影响驾驶）',
     // WheelSimCalibrationWizard（方向盘校准向导，步骤条/按钮等通用文案复用 gpWiz*）
     'drive.wheelWizTitle': '方向盘校准向导',
     'drive.wheelWizStepSteerHint': '请把方向盘左右打到底并回中，保持 3 秒。',
@@ -359,6 +369,16 @@ export const drive: { zh: Record<string, string>; en: Record<string, string> } =
     'drive.wheelSimUnbound': 'Unbound',
     'drive.wheelSimReset': 'Reset defaults',
     'drive.wheelSimNoDevice': 'No wheel detected (press any button)',
+    // Force feedback (MOZA R3 serial vibration; saved to wheel_profile.json, consumed by WheelFfb part)
+    'drive.wheelSimFfb': 'Force Feedback',
+    'drive.wheelSimFfbEnable': 'Enable force feedback',
+    'drive.wheelSimFfbPort': 'Base serial port',
+    'drive.wheelSimFfbPortPlaceholder': 'e.g. COM5',
+    'drive.wheelSimFfbMaster': 'Master gain',
+    'drive.wheelSimFfbGain': 'Gain',
+    'drive.wheelSimFfbCollision': 'Collision jolt',
+    'drive.wheelSimFfbRoad': 'Road texture',
+    'drive.wheelSimFfbHint': 'MOZA R3 serial vibration; quit MOZA Pit House first (auto-degrades when busy, driving is unaffected)',
     // WheelSimCalibrationWizard (chrome/step-text reuse gpWiz*)
     'drive.wheelWizTitle': 'Wheel Calibration Wizard',
     'drive.wheelWizStepSteerHint': 'Turn the wheel fully left and right and back to center for 3 seconds.',
