@@ -1,3 +1,11 @@
+## 2026-11-30 (314)
+
+- security(connector): 校验 SSH 用户/主机并隔离目标参数，阻止本地选项注入（Issue #599）
+  - `web_ui/backend/remote_car_client.py`：新增严格 user/host 格式校验，`ConnectorConfig` 构造即验证；ssh 使用 `-l <user> -- <host>`，rsync 仍使用已验证的 `user@host`。
+  - `web_ui/backend/routers/connector.py`：配置保存与连接转换均执行校验，非法输入返回 400。
+  - `web_ui/backend/tests/test_connector.py`：新增恶意 user/host、配置 400 与参数隔离回归；修复前 3 failed，修复后通过。
+  - 验证：连接器 **36 passed**。
+
 ## 2026-11-30 (313)
 
 - fix(deploy): 非 Git 目录不再继承父仓库的落后提交告警（Issue #597）

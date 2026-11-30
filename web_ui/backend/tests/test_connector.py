@@ -53,6 +53,31 @@ def test_config_round_trip(monkeypatch, tmp_path):
     assert loaded.json()["config"]["user"] == "pi"
 
 
+def test_config_rejects_ssh_option_injection(monkeypatch, tmp_path):
+    client, _ = make_client(monkeypatch, tmp_path)
+    response = client.post(
+        "/api/connector/config",
+        json={"host": "car.local", "user": "-oProxyCommand=touch /tmp/pwn #"},
+    )
+    assert response.status_code == 400
+
+
+def test_build_ssh_base_rejects_option_like_user_and_host():
+    from remote_car_client import ConnectorConfig, build_ssh_base
+
+    with pytest.raises(ValueError):
+        ConnectorConfig(host="car.local", user="-oProxyCommand=touch /tmp/pwn #")
+    with pytest.raises(ValueError):
+        ConnectorConfig(host="-oProxyCommand=touch /tmp/pwn", user="pi")
+
+
+def test_build_ssh_base_separates_user_and_host_from_options():
+    from remote_car_client import ConnectorConfig, build_ssh_base
+
+    command = build_ssh_base(ConnectorConfig(host="car.local", user="pi"))
+    assert command[-4:] == ["-l", "pi", "--", "car.local"]
+
+
 def test_rejects_dangerous_remote_path():
     from remote_car_client import validate_remote_path
 
