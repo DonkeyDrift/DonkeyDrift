@@ -17,6 +17,35 @@ def test_PWMSteering():
     s = PWMSteering(c, 300, 440)
 
 
+class FakePulseController:
+    def __init__(self):
+        self.pulses = []
+
+    def set_pulse(self, pulse):
+        self.pulses.append(pulse)
+
+
+def test_pwm_throttle_maps_normalized_range_and_stops_at_zero(monkeypatch):
+    monkeypatch.setattr("donkeycar.parts.actuator.time.sleep", lambda seconds: None)
+    controller = FakePulseController()
+    throttle = PWMThrottle(controller, max_pulse=500, min_pulse=220, zero_pulse=370)
+
+    throttle.run(1.0)
+    assert controller.pulses[-1] == 500
+    throttle.run(0.5)
+    assert controller.pulses[-1] == 435
+    throttle.run(-1.0)
+    assert controller.pulses[-1] == 220
+    throttle.run(2.0)
+    assert controller.pulses[-1] == 500
+    throttle.run(-2.0)
+    assert controller.pulses[-1] == 220
+
+    throttle.shutdown()
+    assert controller.pulses[-1] == 370
+    assert throttle.running is False
+
+
 class FakeArduinoSerial:
     def __init__(self, line):
         self.line = line
