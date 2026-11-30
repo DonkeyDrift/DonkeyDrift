@@ -1,3 +1,10 @@
+## 2026-11-30 (316)
+
+- safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
+  - `scripts/deploy_tony.py`：新增 `_registered_web_matches()`，用 psutil 校验 cwd 为目标 `web_ui/backend` 且命令行属于 Web 入口；`_stop_registered_web(port, repo)` 身份不符时拒绝终止且不清除他人登记。
+  - `tests/test_deploy_tony.py`：新增无关 PID/cwd 拒绝停止与身份匹配回归；修复前登记路径无身份校验，修复后通过。
+  - 验证：部署脚本 **26 passed**。
+
 ## 2026-11-30 (315)
 
 - safety(process): Windows 进程探活改用 psutil，避免 `os.kill(pid, 0)` 终止目标（Issue #601）

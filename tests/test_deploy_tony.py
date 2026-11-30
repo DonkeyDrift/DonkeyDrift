@@ -323,6 +323,7 @@ def test_registered_pid_is_terminated_and_registration_cleared(repo_and_car, tmp
         mock.patch.object(runner, "WAIT_READY_TIMEOUT_S", 0.3),
         mock.patch.object(runner, "POLL_INTERVAL_S", 0.05),
         mock.patch.object(runner.wui, "_pid_alive", side_effect=fake_alive),
+        mock.patch.object(runner, "_registered_web_matches", return_value=True),
     ]
     stray_finder = mock.MagicMock(return_value=[])
     patches.append(mock.patch.object(runner, "_find_stray_uvicorn_pids", stray_finder))
@@ -408,23 +409,49 @@ def test_web_start_command_env_and_log_permissions(repo_and_car, tmp_path):
     assert stat.S_IMODE(log_file.stat().st_mode) == 0o600
 
 
-def test_registered_instance_on_other_port_is_not_stopped():
+def test_registered_instance_on_other_port_is_not_stopped(repo_and_car):
+    repo, _ = repo_and_car
     inst = _live_instance(9000)
     with mock.patch.object(runner.wui, "read_instance", return_value=inst), \
          mock.patch.object(runner, "_terminate_pids") as terminate, \
          mock.patch.object(runner.wui, "remove_instance") as remove:
-        assert runner._stop_registered_web(8000) is False
+        assert runner._stop_registered_web(8000, repo) is False
     terminate.assert_not_called()
     remove.assert_not_called()
 
 
-def test_dead_registration_is_removed_and_allows_stray_cleanup():
+def test_registered_pid_with_unrelated_identity_is_not_stopped(repo_and_car):
+    repo, _ = repo_and_car
+    inst = _live_instance(8000)
+    with mock.patch.object(runner.wui, "read_instance", return_value=inst), \
+         mock.patch.object(runner.wui, "_pid_alive", return_value=True), \
+         mock.patch.object(runner, "_registered_web_matches", return_value=False), \
+         mock.patch.object(runner, "_terminate_pids") as terminate, \
+         mock.patch.object(runner.wui, "remove_instance") as remove:
+        assert runner._stop_registered_web(8000, repo) is False
+    terminate.assert_not_called()
+    remove.assert_not_called()
+
+
+def test_registered_web_matches_requires_target_backend_cwd(repo_and_car):
+    repo, _ = repo_and_car
+    process = mock.Mock()
+    process.cwd.return_value = str(repo / "web_ui" / "backend")
+    process.cmdline.return_value = ["python", "main.py"]
+    with mock.patch.object(runner.wui.psutil, "Process", return_value=process):
+        assert runner._registered_web_matches(4242, repo) is True
+        process.cwd.return_value = "/unrelated/service"
+        assert runner._registered_web_matches(4242, repo) is False
+
+
+def test_dead_registration_is_removed_and_allows_stray_cleanup(repo_and_car):
+    repo, _ = repo_and_car
     inst = _live_instance(8000)
     with mock.patch.object(runner.wui, "read_instance", return_value=inst), \
          mock.patch.object(runner.wui, "_pid_alive", return_value=False), \
          mock.patch.object(runner, "_terminate_pids") as terminate, \
          mock.patch.object(runner.wui, "remove_instance") as remove:
-        assert runner._stop_registered_web(8000) is False
+        assert runner._stop_registered_web(8000, repo) is False
     terminate.assert_not_called()
     remove.assert_called_once_with(only_pid=inst["pid"])
 
