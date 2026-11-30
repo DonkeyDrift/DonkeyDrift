@@ -1,3 +1,10 @@
+## 2026-11-30 (317)
+
+- safety(drive): 键盘驾驶禁用或卸载时立即回零（Issue #607）
+  - `web_ui/frontend/src/hooks/useKeyboardDrive.ts`：effect cleanup 取消 RAF、清除四键与舵角/油门引用，并发送一次 `(0, 0)`；重新启用从零开始，不再残留旧油门。
+  - `web_ui/frontend/src/hooks/useKeyboardDrive.test.tsx`：新增加用中禁用、卸载两条回归；修复前均保留非零油门，修复后通过。
+  - 验证：键盘驾驶 **8 passed**。
+
 ## 2026-11-30 (316)
 
 - safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
