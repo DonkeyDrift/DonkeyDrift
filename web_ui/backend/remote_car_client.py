@@ -8,7 +8,16 @@ from typing import Iterable, Optional
 
 
 _DANGEROUS_PATH_RE = re.compile(r"[\n\r\x00;&|`$<>]")
+_SSH_USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+_SSH_HOST_RE = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*|\[[0-9A-Fa-f:]+\])$")
 _VALID_FORMATS = {"h5", "savedmodel", "tflite", "trt"}
+
+
+def validate_ssh_target(user: str, host: str) -> None:
+    if not _SSH_USER_RE.fullmatch(user):
+        raise ValueError("SSH 用户名格式无效")
+    if not _SSH_HOST_RE.fullmatch(host):
+        raise ValueError("SSH 主机地址格式无效")
 
 
 @dataclass
@@ -34,6 +43,9 @@ class ConnectorConfig:
     port: int = 22
     car_dir: str = "~/mycar"
     key_path: Optional[str] = None
+
+    def __post_init__(self):
+        validate_ssh_target(self.user, self.host)
 
     @property
     def target(self) -> str:
@@ -73,7 +85,7 @@ def build_ssh_base(config: ConnectorConfig) -> list[str]:
     command = ["ssh", "-p", str(config.port), "-o", "ConnectTimeout=3", "-o", "StrictHostKeyChecking=accept-new"]
     if config.key_path:
         command.extend(["-i", os.path.expanduser(config.key_path)])
-    command.append(config.target)
+    command.extend(["-l", config.user, "--", config.host])
     return command
 
 
