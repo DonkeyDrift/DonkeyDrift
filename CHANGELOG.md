@@ -1,3 +1,10 @@
+## 2026-11-30 (312)
+
+- fix(drive): 参数加载与保存增加 revision/串行队列，避免竞态回退（Issue #595）
+  - `web_ui/frontend/src/store/useDriveStore.ts`：本地修改递增 revision，加载期间发生修改则丢弃过期 GET；保存按调用顺序串行，旧慢请求不能后到覆盖新参数。
+  - `web_ui/frontend/src/store/useDriveStore.test.ts`：新增加载期间改参、保存响应乱序两类回归；修复前分别会被旧 GET 覆盖、第二个 POST 过早并发，修复后通过。
+  - 验证：前端全量 **514 passed / 65 files**，TypeScript 检查与生产构建通过。
+
 ## 2026-11-30 (311)
 
 - fix(drive): 车端离线时停用驾驶快捷键，避免模式/录制假状态（Issue #593）

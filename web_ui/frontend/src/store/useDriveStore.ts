@@ -28,10 +28,13 @@ declare global {
   }
 }
 
+let saveQueue: Promise<void> = Promise.resolve();
+
 interface DriveStore {
   params: DriveParams;
   isLoading: boolean;
   lastSavedAt: string | null;
+  revision: number;
 
   // 操作
   setParam: <K extends keyof DriveParams>(key: K, value: DriveParams[K]) => void;
@@ -48,10 +51,12 @@ export const useDriveStore = create<DriveStore>()(
       params: DEFAULT_PARAMS,
       isLoading: false,
       lastSavedAt: null,
+      revision: 0,
 
       setParam: (key, value) => {
         set((state) => ({
           params: { ...state.params, [key]: value },
+          revision: state.revision + 1,
         }));
         // 防抖保存
         window.clearTimeout(window.__driveSaveTimer);
@@ -66,6 +71,7 @@ export const useDriveStore = create<DriveStore>()(
             ...state.params,
             pid: { ...state.params.pid, [key]: value },
           },
+          revision: state.revision + 1,
         }));
         window.clearTimeout(window.__driveSaveTimer);
         window.__driveSaveTimer = window.setTimeout(() => {
@@ -74,15 +80,17 @@ export const useDriveStore = create<DriveStore>()(
       },
 
       resetToDefault: () => {
-        set({ params: DEFAULT_PARAMS });
+        set((state) => ({ params: DEFAULT_PARAMS, revision: state.revision + 1 }));
         setTimeout(() => get().saveToServer(), 100);
       },
 
       loadFromServer: async () => {
         set({ isLoading: true });
         try {
+          await saveQueue;
+          const revision = get().revision;
           const res = await api.get('/drive/params');
-          if (res.data?.success && res.data?.params) {
+          if (get().revision === revision && res.data?.success && res.data?.params) {
             set({ params: res.data.params, lastSavedAt: res.data.timestamp || null });
           }
         } catch {
@@ -93,16 +101,19 @@ export const useDriveStore = create<DriveStore>()(
       },
 
       saveToServer: async () => {
-        try {
-          const res = await api.post('/drive/params', { params: get().params });
+        const params = get().params;
+        const request = saveQueue.then(() => api.post('/drive/params', { params }));
+        const result = request.then((res) => {
           set({ lastSavedAt: res.data.timestamp || null });
-        } catch {
+        }).catch(() => {
           console.warn('保存服务端参数失败');
-        }
+        });
+        saveQueue = result.then(() => undefined);
+        return result;
       },
 
       importParams: (params) => {
-        set({ params });
+        set((state) => ({ params, revision: state.revision + 1 }));
         setTimeout(() => get().saveToServer(), 100);
       },
     }),
