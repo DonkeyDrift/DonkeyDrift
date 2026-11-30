@@ -340,8 +340,8 @@ class PWMThrottle:
     Wrapper over a PWM pulse controller to convert -1 to 1 throttle
     values to PWM pulses.
     """
-    MIN_THROTTLE = -100
-    MAX_THROTTLE = 100
+    MIN_THROTTLE = -1
+    MAX_THROTTLE = 1
 
     def __init__(self, controller, max_pulse, min_pulse, zero_pulse):
 

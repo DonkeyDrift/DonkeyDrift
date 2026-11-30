@@ -1,3 +1,10 @@
+## 2026-11-29 (308)
+
+- safety(actuator): PWMThrottle 恢复标准 `[-1,1]` 控制量纲（Issue #587）
+  - `donkeycar/parts/actuator.py`：`MIN_THROTTLE/MAX_THROTTLE` 从 ±100 改为 ±1，满量程正确映射到标定 max/min pulse，越界仍钳制。
+  - `donkeycar/tests/test_actuator.py`：新增满量程、半量程、越界与 shutdown 回中回归；修复前 `run(1)` 仅输出 371，修复后输出 500。
+  - 验证：执行器 **30 passed, 2 skipped**（非 Raspberry Pi 硬件用例）。
+
 ## 2026-11-29 (307) — v0.1.3
 
 - feat(web): 上位机一键自动更新（Issue #562）——后台查 GitHub Releases 新版本并自动 `git fetch` 暂存，顶栏版本徽章升级为更新胶囊，用户点一下「重启安装」才 `git checkout` + 重建前端 + 重启后端；直接重启设备时下次启动自动应用 pending 更新；设置面板可选 Stable / Beta 来源
