@@ -1,3 +1,10 @@
+## 2026-11-30 (315)
+
+- safety(process): Windows 进程探活改用 psutil，避免 `os.kill(pid, 0)` 终止目标（Issue #601）
+  - `donkeycar/webui_instance.py`：Windows 分支使用 `psutil.pid_exists()`，POSIX 保留 signal 0 与无权限视为存活语义。
+  - `tests/test_webui_instance.py`：新增 Windows 不调用 os.kill、POSIX 仍调用 signal 0 回归；修复前 Windows 用例失败，修复后通过。
+  - 验证：实例复用/车辆进程守护 **41 passed, 2 skipped**。
+
 ## 2026-11-30 (314)
 
 - security(connector): 校验 SSH 用户/主机并隔离目标参数，阻止本地选项注入（Issue #599）

@@ -28,6 +28,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import psutil
+
 # 实例登记文件与车进程 PID 文件（与 base.py / tui.py / launcher 既有约定一致）
 WEBUI_INSTANCE_FILE = Path.home() / ".donkeycar" / "webui.json"
 DRIVE_PID_FILE = Path.home() / ".donkeycar" / "drive.pid"
@@ -108,6 +110,8 @@ def remove_instance(only_pid=None, instance_file=None):
 
 def _pid_alive(pid):
     """pid 是否有存活进程（无权限视为存活，交给端口探测裁决）。"""
+    if sys.platform == "win32":
+        return psutil.pid_exists(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
