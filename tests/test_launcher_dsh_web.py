@@ -140,10 +140,13 @@ def _clean_spawned():
 
 @pytest.fixture(autouse=True)
 def _isolate_entry_state(tmp_path, monkeypatch):
-    """把入口登记文件钉到临时目录，避免测试读写真实的
-    ~/.donkeycar/dsh_web_entry.json（新版 dsh token 时代的复用通道）。"""
+    """把入口登记文件钉到临时目录，避免测试读写真实凭据。"""
     monkeypatch.setattr(dsh_web, "_entry_state_path",
                         lambda: tmp_path / "dsh_web_entry.json")
+    monkeypatch.setattr(dsh_web, "_legacy_entry_state_path",
+                        lambda: tmp_path / "legacy_missing.json")
+    monkeypatch.setattr(dsh_web, "_private_state_dir",
+                        lambda: tmp_path / "dsh_web")
 
 
 # 真实 _probe_dsh_fixed_port 的引用：下面的 autouse fixture 默认把它钉成
@@ -203,6 +206,33 @@ def test_patch_file_content():
     assert "host: 0.0.0.0" in content
     assert "port: !!js ctx.webStartup.port ?? 3080" in content
     assert content.startswith("- id: webserver")
+
+
+def test_patch_file_is_private_and_replaces_symlink_without_following(tmp_path, monkeypatch):
+    state_dir = tmp_path / "dsh_web"
+    state_dir.mkdir()
+    outside = tmp_path / "outside.yml"
+    outside.write_text("do-not-overwrite", encoding="utf-8")
+    (state_dir / "lan.yml").symlink_to(outside)
+    monkeypatch.setattr(dsh_web, "_private_state_dir", lambda: state_dir)
+
+    path = Path(dsh_web._write_patch_file())
+    assert path == state_dir / "lan.yml"
+    assert not path.is_symlink()
+    assert outside.read_text(encoding="utf-8") == "do-not-overwrite"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert state_dir.stat().st_mode & 0o777 == 0o700
+
+
+def test_entry_state_is_written_atomic_private(tmp_path, monkeypatch):
+    state_dir = tmp_path / "dsh_web"
+    monkeypatch.setattr(dsh_web, "_private_state_dir", lambda: state_dir)
+    monkeypatch.setattr(dsh_web, "_entry_state_path", lambda: state_dir / "entry.json")
+    dsh_web._write_entry_state("http://127.0.0.1:58641/?token=secret", 58641, 123)
+    path = state_dir / "entry.json"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert json.loads(path.read_text(encoding="utf-8"))["pid"] == 123
+    assert not list(state_dir.glob("entry.json.*"))
 
 
 # ===========================================================================

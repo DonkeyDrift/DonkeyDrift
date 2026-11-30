@@ -309,8 +309,11 @@ class PWMSteering:
         logger.info('PWM Steering created')
 
     def update(self):
+        # 脉宽仅在 run_threaded 改变；此处高频线程无需满速空转重写总线，
+        # 10ms 节拍足够覆盖 50Hz PWM 周期
         while self.running:
             self.controller.set_pulse(self.pulse)
+            time.sleep(0.01)
 
     def run_threaded(self, angle):
         # map absolute angle to angle that vehicle can implement.
@@ -324,8 +327,10 @@ class PWMSteering:
         self.controller.set_pulse(self.pulse)
 
     def shutdown(self):
-        # set steering straight
-        self.pulse = 0
+        # set steering straight：回中位脉宽；发 0 会让舵机失去信号，
+        # 车轮可能停在偏转位
+        self.pulse = dk.utils.map_range(0, self.LEFT_ANGLE, self.RIGHT_ANGLE,
+                                        self.left_pulse, self.right_pulse)
         time.sleep(0.3)
         self.running = False
 
@@ -364,8 +369,10 @@ class PWMThrottle:
         logger.info('PWM Throttle created')
 
     def update(self):
+        # 与 PWMSteering.update 同理：10ms 节拍，避免满速空转重写总线
         while self.running:
             self.controller.set_pulse(self.pulse)
+            time.sleep(0.01)
 
     def run_threaded(self, throttle):
         throttle = utils.clamp(throttle, self.MIN_THROTTLE, self.MAX_THROTTLE)
@@ -1011,7 +1018,8 @@ class ServoBlaster(object):
     If you want it to start on boot:
     sudo make install
     '''
-    def __init__(self, pin):
+    def __init__(self, pin, min=5.0, max=7.8):
+        # 与 RPi_GPIO_Servo 相同的缺省脉宽量程（ms）
         self.pin = pin
         self.servoblaster = open('/dev/servoblaster', 'w')
         self.min = min
@@ -1542,7 +1550,20 @@ class ArdPWMThrottle:
         return self.run_threaded(mode, throttle, throttleUser)
 
     def shutdown(self):
+        self.mode = 'user'
         self.running = False
+        self.throttle_val = self.zero_pulse
+        if self.controller is None:
+            return
+        self.controller.throttleCmd = self.zero_pulse
+        try:
+            with Arduino.ard_lock:
+                Arduino.ard_device.write(
+                    ("%d:%d\n" % (self.controller.throttleCmd,
+                                  self.controller.steeringCmd)).encode('ascii')
+                )
+        except Exception as e:
+            logger.warning(f"ArdPWMThrottle 停车帧写入失败: {e}")
 
 
 class ArdImu:

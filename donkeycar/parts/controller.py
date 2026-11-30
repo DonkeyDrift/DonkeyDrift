@@ -338,8 +338,8 @@ class RCReceiver:
         """
         Cancel all the callbacks on shutdown
         """
-        for channel in self.channels:
-            self.cbs[channel].cancel()
+        for cb in self.cbs:
+            cb.cancel()
 
 
 
@@ -1591,12 +1591,12 @@ class RC3ChanJoystickController(JoystickController):
         return self.js is not None
 
     def on_steering(self, val, reverse = True):
-        if reversed:
+        if reverse:
             val *= -1
         self.set_steering(val)
 
     def on_throttle(self, val, reverse = True):
-        if reversed:
+        if reverse:
             val *= -1
         self.set_throttle(val)
 

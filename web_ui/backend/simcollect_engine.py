@@ -80,11 +80,22 @@ class SimCollectJob:
     result: Optional[dict] = None
     error: Optional[str] = None
     logs: list = field(default_factory=list)
-    log_queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue())
+    # 每个订阅者独立队列：共享单队列会被多条 SSE 连接互偷事件，
+    # 丢失终态 status 的那条流会永久 keep-alive（#502 trainer/connector 同类修复的漏网处）
+    subscribers: set = field(default_factory=set)
     started_at: str = field(default_factory=lambda: datetime.now().isoformat())
     finished_at: Optional[str] = None
     process: Optional[asyncio.subprocess.Process] = None
     keep_sim: bool = False
+
+
+def _publish(job: SimCollectJob, message: dict) -> None:
+    """向每个订阅者队列各投递一份事件（同步 put_nowait，消息极小无背压顾虑）。"""
+    for queue in list(job.subscribers):
+        try:
+            queue.put_nowait(message)
+        except Exception:
+            pass
 
 
 class SimCollectJobManager:
@@ -138,7 +149,7 @@ class SimCollectJobManager:
         job.finished_at = datetime.now().isoformat()
         if self.active_job_id == job.id:
             self.active_job_id = None
-        await job.log_queue.put({"type": "status", "status": "stopped"})
+        _publish(job, {"type": "status", "status": "stopped"})
         return True
 
     async def run(self, job: SimCollectJob, steps: int, kp: float, kd: float,
@@ -169,7 +180,7 @@ class SimCollectJobManager:
                 if not text:
                     continue
                 job.logs.append(text)
-                await job.log_queue.put({"type": "log", "line": text, "timestamp": time.time()})
+                _publish(job, {"type": "log", "line": text, "timestamp": time.time()})
 
                 err = parse_error_line(text)
                 if err:
@@ -180,7 +191,7 @@ class SimCollectJobManager:
                     job.step = step_info["step"]
                     job.cte = step_info["cte"]
                     job.speed = step_info["speed"]
-                    await job.log_queue.put({
+                    _publish(job, {
                         "type": "progress",
                         "step": job.step,
                         "total": job.steps_total,
@@ -198,18 +209,18 @@ class SimCollectJobManager:
                 return
             if job.result is not None and job.process.returncode == 0:
                 job.status = "done"
-                await job.log_queue.put({"type": "status", "status": "done", "result": job.result})
+                _publish(job, {"type": "status", "status": "done", "result": job.result})
             else:
                 job.status = "error"
                 if not job.error:
                     job.error = f"采集脚本退出码 {job.process.returncode}" + (
                         f"：{job.logs[-1]}" if job.logs else "")
-                await job.log_queue.put({"type": "status", "status": "error", "error": job.error})
+                _publish(job, {"type": "status", "status": "error", "error": job.error})
         except Exception as exc:  # noqa: BLE001
             if job.status != "stopped":
                 job.status = "error"
                 job.error = str(exc)
-                await job.log_queue.put({"type": "status", "status": "error", "error": job.error})
+                _publish(job, {"type": "status", "status": "error", "error": job.error})
         finally:
             job.finished_at = datetime.now().isoformat()
             if self.active_job_id == job.id:

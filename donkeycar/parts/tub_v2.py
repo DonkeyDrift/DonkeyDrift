@@ -33,8 +33,9 @@ class Tub(object):
                                  metadata=metadata, max_len=max_catalog_len,
                                  read_only=read_only)
         self.input_types = dict(zip(self.inputs, self.types))
-        # Create images folder if necessary
-        if not os.path.exists(self.images_base_path):
+        # Create images folder if necessary（read_only 打开不做写副作用，
+        # 否则只读挂载上会直接 PermissionError）
+        if not read_only and not os.path.exists(self.images_base_path):
             os.makedirs(self.images_base_path, exist_ok=True)
 
     def write_record(self, record=None):
@@ -90,7 +91,8 @@ class Tub(object):
         # build ordered list of non-deleted indexes
         all_alive_indexes = sorted(set(range(self.manifest.current_index))
                                    - self.manifest.deleted_indexes)
-        to_delete_indexes = all_alive_indexes[-n:]
+        # n=0 时 [-0:] 是整表，必须显式返回空集
+        to_delete_indexes = all_alive_indexes[-n:] if n > 0 else []
         self.manifest.delete_records(to_delete_indexes)
 
     def restore_records(self, record_indexes):
@@ -180,15 +182,20 @@ class TubWriter(object):
                 self._queue.put_nowait(item)
                 return
             except queue.Full:
-                # 丢最旧保最新：驾驶录制里越新的数据越接近当前操控意图
-                try:
-                    self._queue.get_nowait()
-                    self._dropped += 1
-                    if self._dropped % 100 == 1:
-                        print(f"[TubWriter] 写入队列已满，丢弃最旧记录"
-                              f"（累计 {self._dropped} 条）；磁盘写入跟不上录制帧率")
-                except queue.Empty:
-                    pass
+                # 只丢记录；队首是控制命令时等待腾空，保持换 tub 顺序。
+                with self._queue.mutex:
+                    oldest = self._queue.queue[0] if self._queue.queue else None
+                    can_drop = isinstance(oldest, tuple) and oldest[0] == 'record'
+                    if can_drop:
+                        self._queue.queue.popleft()
+                        self._dropped += 1
+                        self._queue.not_full.notify_all()
+                if not can_drop:
+                    self._queue.put(item)
+                    return
+                if self._dropped % 100 == 1:
+                    print(f"[TubWriter] 写入队列已满，丢弃最旧记录"
+                          f"（累计 {self._dropped} 条）；磁盘写入跟不上录制帧率")
 
     def _writer_loop(self):
         while True:

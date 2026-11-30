@@ -32,9 +32,17 @@ jobs:
         run: |
           conda info
           conda list
+      - name: Pre-install CPU torch (Linux)
+        run: |
+          # rl extra（torch 研究链政策见 docs/arch/rl-m3-torch-policy.md）：
+          # Linux 先用 PyTorch CPU 索引预装 torch，避免 pip 解析 SB3 依赖时
+          # 默认拉入数 GB 的 CUDA 轮子；macOS 官方轮子本身即 CPU/MPS，跳过。
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            pip install torch --index-url https://download.pytorch.org/whl/cpu
+          fi
       - name: Install DonkeyDrift
         run: |
-          pip install -e .[dev]
+          pip install -e .[dev,rl]
           pip install -r web_ui/backend/requirements.txt
           pip install \
             opencv-python-headless matplotlib plotly albumentations \

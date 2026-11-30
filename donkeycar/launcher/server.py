@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -29,6 +30,7 @@ from donkeycar.launcher.kimi_web import _entry_host, launch_kimi_code_web
 from donkeycar.launcher.dsh_web import _entry_url_for_client, launch_dsh_web
 from donkeycar.launcher.terminal import handle_terminal_ws, kill_session
 from donkeycar.launcher import auth as launch_auth
+from donkeycar.deployment import collect_deployment_warnings
 from donkeycar.webui_instance import (
     probe_http_ok,
     find_live_instance,
@@ -228,6 +230,13 @@ def _launch_drive():
         # 探测存活的 Web UI 实例（donkey web / donkey drive 启动时登记）
         inst = find_live_instance()
 
+        # 部署诊断（Tony 部署守护）：找到项目后计算一次，复用/新起 Web
+        # 都保留；顺带写安全日志（只输出警告文本，绝不含令牌/带令牌 URL）
+        deployment_warnings = collect_deployment_warnings(
+            car_path=project_path, web_instance=inst)
+        for deploy_warning in deployment_warnings:
+            print(f"[launcher] 部署警告: {deploy_warning}")
+
         creationflags = (
             subprocess.CREATE_NEW_PROCESS_GROUP
             if sys.platform == "win32" else 0
@@ -369,13 +378,15 @@ def _launch_drive():
             entry += f"?token={token}"
         entry += "#/drive"
 
+        # 部署警告合并进就绪警告（不覆盖）："\n" 连接，前端原样展示
+        all_warnings = ([warning] if warning else []) + deployment_warnings
         return {
             "status": "launched",
             "url": entry,
             "backend_port": backend_port,
             "frontend_port": frontend_port,
             "project": str(project_path),
-            "warning": warning,
+            "warning": "\n".join(all_warnings) if all_warnings else None,
         }
 
 
@@ -697,7 +708,7 @@ def _backup_data():
                 for name in dirs:
                     dir_path = Path(root) / name
                     tar.add(dir_path, arcname=str(
-                        dir_path.relative_to(data_dir)))
+                        dir_path.relative_to(data_dir)), recursive=False)
                 for name in files:
                     file_path = Path(root) / name
                     tar.add(file_path, arcname=str(
@@ -749,11 +760,18 @@ def _is_valid_archive_local(path):
         return False
 
 
-def _is_safe_member_local(member):
-    """防路径穿越（对齐 TUI _is_safe_member）。"""
+def _is_safe_member_local(member, extract_path=None):
+    """仅允许普通文件/目录，拒绝链接/特殊成员与路径穿越。"""
+    if not (member.isfile() or member.isdir()):
+        return False
     member_path = Path(member.name)
     if member_path.is_absolute() or ".." in member_path.parts:
         return False
+    if extract_path is not None:
+        root = extract_path.resolve()
+        target = (root / member_path).resolve()
+        if target != root and root not in target.parents:
+            return False
     return True
 
 
@@ -799,45 +817,66 @@ def _restore_data(name):
     except Exception as e:
         return {"status": "error", "error": f"无法检查磁盘空间：{e}"}, 500
 
-    data_dir.mkdir(parents=True, exist_ok=True)
-    trash_dir = data_dir.parent / (
-        ".data_restore_trash_" + datetime.now().strftime("%Y%m%d_%H%M%S")
-    )
-    if any(data_dir.iterdir()):
-        _, move_errors = _move_dir_contents(data_dir, trash_dir)
-        if move_errors:
-            _restore_dir_contents(trash_dir, data_dir)
-            shutil.rmtree(trash_dir, ignore_errors=True)
-            return {
-                "status": "error",
-                "error": "移动现有 data 失败，已回滚："
-                         + "; ".join(move_errors[:5]),
-            }, 500
-
+    # 先在独立 staging 目录解压并校验，成功后才动原 data。失败时只删
+    # staging，原数据完全不被触碰，也不会出现「旧 tub 被嵌进新 tub」。
+    staging_root = Path(tempfile.mkdtemp(
+        prefix=".data_restore_staging_", dir=str(data_dir.parent)))
     try:
         with tarfile.open(archive, "r:gz") as tar:
-            members = tar.getmembers()
             has_data_prefix = bool(members) and all(
                 m.name == "data" or m.name.startswith("data/")
                 for m in members
             )
-            extract_path = data_dir.parent if has_data_prefix else data_dir
+            extract_path = staging_root
             for member in members:
-                if not _is_safe_member_local(member):
-                    raise RuntimeError(f"归档内含不安全路径：{member.name}")
+                if not _is_safe_member_local(member, extract_path):
+                    raise RuntimeError(f"归档内含不安全成员：{member.name}")
                 if member.isdir():
                     (extract_path / member.name).mkdir(
                         parents=True, exist_ok=True)
                 else:
                     tar.extract(member, extract_path)
+        staged_data = staging_root / "data" if has_data_prefix else staging_root
+        if not staged_data.is_dir():
+            raise RuntimeError("归档内没有可恢复的 data 目录")
     except Exception as e:
-        # 解压失败：回滚原有数据
+        shutil.rmtree(staging_root, ignore_errors=True)
+        return {"status": "error", "error": f"恢复失败，原数据未修改：{e}"}, 500
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    trash_dir = data_dir.parent / (
+        ".data_restore_trash_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+    )
+    try:
+        if any(data_dir.iterdir()):
+            _, move_errors = _move_dir_contents(data_dir, trash_dir)
+            if move_errors:
+                _restore_dir_contents(trash_dir, data_dir)
+                shutil.rmtree(trash_dir, ignore_errors=True)
+                return {
+                    "status": "error",
+                    "error": "移动现有 data 失败，已回滚："
+                             + "; ".join(move_errors[:5]),
+                }, 500
+
+        # 移走旧内容后 data_dir 为空；用 staging 内容整体替换。
+        for item in staged_data.iterdir():
+            shutil.move(str(item), str(data_dir / item.name))
+        shutil.rmtree(trash_dir, ignore_errors=True)
+    except Exception as e:
+        # 旧内容已在 trash（或原本为空）；先清掉半成品，避免旧目录被嵌进新目录。
+        for item in list(data_dir.iterdir()):
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item, ignore_errors=True)
+            else:
+                item.unlink(missing_ok=True)
         if trash_dir.exists():
             _restore_dir_contents(trash_dir, data_dir)
-            shutil.rmtree(trash_dir, ignore_errors=True)
-        return {"status": "error", "error": f"恢复失败，已回滚：{e}"}, 500
+        shutil.rmtree(trash_dir, ignore_errors=True)
+        return {"status": "error", "error": f"替换 data 失败，已回滚：{e}"}, 500
+    finally:
+        shutil.rmtree(staging_root, ignore_errors=True)
 
-    shutil.rmtree(trash_dir, ignore_errors=True)
     return {"status": "ok", "restored": name}, 200
 
 
@@ -853,7 +892,7 @@ def _next_train_model():
     max_idx = 0
     if models_dir.is_dir():
         for item in models_dir.iterdir():
-            m = re.match(r"^pilot_(\d+)$", item.name)
+            m = re.match(r"^pilot_(\d+)(?:\..+)?$", item.name)
             if m:
                 max_idx = max(max_idx, int(m.group(1)))
     return {"status": "ok", "model": f"./models/pilot_{max_idx + 1}"}

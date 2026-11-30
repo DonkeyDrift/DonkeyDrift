@@ -139,6 +139,9 @@ class FakeChannel:
     def __init__(self, stdout_chunks=(), exit_status=0):
         self._stdout_chunks = list(stdout_chunks)
         self._exit_status = exit_status
+        # 与 paramiko Channel 真实接口对齐：流式循环会检查通道是否已关闭
+        # （用户停止后 abort_remote 关闭 SSH，closed 置 True 让循环及时退出）
+        self.closed = False
 
     def recv_ready(self):
         return bool(self._stdout_chunks)

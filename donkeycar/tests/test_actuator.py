@@ -395,6 +395,26 @@ def test_ardpwm_throttle_auto_mode_writes_pwm(fake_ard_pwm_controller):
         Arduino.ard_device = original_device
 
 
+def test_ardpwm_throttle_shutdown_writes_calibrated_zero_frame(fake_ard_pwm_controller):
+    original_device = Arduino.ard_device
+    fake = FakeArduinoSerial(b"")
+    Arduino.ard_device = fake
+    try:
+        fake_ard_pwm_controller.steeringCmd = 30
+        throttle = ArdPWMThrottle(controller=fake_ard_pwm_controller,
+                                  max_pulse=100, zero_pulse=7, min_pulse=-100)
+        throttle.run('local', 60.0, 0.0)
+
+        throttle.shutdown()
+
+        assert fake.written[-1] == b"7:30\n"
+        assert throttle.throttle_val == 7
+        assert fake_ard_pwm_controller.throttleCmd == 7
+        assert throttle.running is False
+    finally:
+        Arduino.ard_device = original_device
+
+
 # ======================== 车控模式下行命令测试 ========================
 
 def test_arduino_set_car_mode_writes_cmd_frame():

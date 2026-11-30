@@ -267,7 +267,13 @@ class CSICamera(BaseCamera):
         self.running = False
         logger.info('Stopping CSICamera')
         time.sleep(.5)
-        del self.camera
+        # 必须显式 release 释放摄像头设备；del 只解除引用不关设备
+        if self.camera is not None:
+            try:
+                self.camera.release()
+            except Exception:
+                pass
+            self.camera = None
 
 
 class V4LCamera(BaseCamera):

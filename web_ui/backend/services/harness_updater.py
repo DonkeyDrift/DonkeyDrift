@@ -15,6 +15,7 @@ OTA 等），与 FastAPI 路由解耦。路由层只做参数校验、HTTP 语�
 
 from __future__ import annotations
 
+from fastapi import HTTPException
 from pydantic import BaseModel
 
 import asyncio

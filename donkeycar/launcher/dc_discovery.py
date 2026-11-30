@@ -6,6 +6,7 @@
 在局域网内定位车辆。仅依赖标准库，供 launcher server 与 tui 共用。
 """
 
+import os
 import threading
 import time
 import urllib.request
@@ -21,21 +22,55 @@ _cache_lock = threading.Lock()
 
 
 def _local_lan_ip():
-    """获取本机局域网 IP（优先 192.168.x.x，排除 VPN/TUN 接口）。"""
-    import subprocess
+    """跨平台获取可用于局域网扫描的 IPv4。
+
+    优先复用 provisioning.detect_lan_ip()（VPN/TUN 感知）；再走
+    socket UDP 选路探测；最后才按平台尝试系统接口命令。
+    不再依赖 Linux-only 的 ``hostname -I``。
+    """
     try:
-        result = subprocess.check_output(
-            ["hostname", "-I"], text=True, stderr=subprocess.DEVNULL
-        ).strip()
-        ips = result.split()
-        for ip in ips:
-            if ip.startswith("192.168."):
-                return ip
-        for ip in ips:
-            if not ip.startswith("127.") and not ip.startswith("198.18."):
-                return ip
+        from donkeycar.parts.provisioning import detect_lan_ip
+        ip = detect_lan_ip()
+        if ip:
+            return ip
     except Exception:
         pass
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("192.0.2.1", 9))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        finally:
+            sock.close()
+    except Exception:
+        pass
+    if os.name == "nt":
+        import subprocess
+        try:
+            out = subprocess.check_output(
+                ["powershell", "-NoProfile", "-Command",
+                 "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notlike '127.*' -and $_.IPAddress -ne '169.254.*'} | Sort-Object InterfaceMetric | Select-Object -First 1 -ExpandProperty IPAddress)"],
+                text=True, stderr=subprocess.DEVNULL)
+            ip = out.strip()
+            if ip:
+                return ip
+        except Exception:
+            pass
+    else:
+        import subprocess
+        try:
+            out = subprocess.check_output(
+                ["hostname", "-I"], text=True, stderr=subprocess.DEVNULL).strip()
+            for ip in out.split():
+                if ip.startswith("192.168."):
+                    return ip
+            for ip in out.split():
+                if not ip.startswith("127.") and not ip.startswith("198.18."):
+                    return ip
+        except Exception:
+            pass
     return None
 
 

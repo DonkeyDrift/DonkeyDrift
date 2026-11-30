@@ -746,7 +746,13 @@ async def delete_session(request: SessionDeleteRequest):
 
         # Keep the globally loaded tub in sync when the same tub was affected
         if current_tub and current_tub_path == path:
-            current_tub = Tub(path)
+            # 先构造成功再关旧实例：Tub(path) 抛错时旧 tub 仍保持打开有效
+            replacement_tub = Tub(path)
+            try:
+                current_tub.close()
+            except Exception:
+                pass
+            current_tub = replacement_tub
             current_records = [record for record in current_tub]
             record_count = len(current_records)
             deleted_indexes = sorted(list(current_tub.manifest.deleted_indexes))
@@ -956,12 +962,21 @@ async def ai_clean_execute(request: AiCleanExecuteRequest):
         "deleted_indexes": None,
     }
     if loaded_tub_affected:
+        # 先构造成功再关旧实例：构造失败时旧 tub 仍打开有效，
+        # 不会留下「已关闭的 current_tub」让后续请求全部 500
         try:
-            current_tub.close()
-            current_tub = Tub(current_tub_path)
-            current_records = [record for record in current_tub]
-            response["record_count"] = len(current_records)
-            response["deleted_indexes"] = sorted(list(current_tub.manifest.deleted_indexes))
+            replacement_tub = Tub(current_tub_path)
+            replacement_records = [record for record in replacement_tub]
+            replacement_deleted = sorted(list(replacement_tub.manifest.deleted_indexes))
         except Exception as e:
             logger.error(f"Failed to reload tub {current_tub_path} after AI clean: {e}")
+            return response
+        try:
+            current_tub.close()
+        except Exception:
+            pass
+        current_tub = replacement_tub
+        current_records = replacement_records
+        response["record_count"] = len(current_records)
+        response["deleted_indexes"] = replacement_deleted
     return response

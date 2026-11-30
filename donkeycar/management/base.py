@@ -31,6 +31,7 @@ from donkeycar.webui_instance import (
     select_backend_python,
     open_url_best_effort,
 )
+from donkeycar.deployment import get_source_head
 
 PACKAGE_PATH = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 TEMPLATES_PATH = os.path.join(PACKAGE_PATH, 'templates')
@@ -351,7 +352,14 @@ class CalibrateCar(BaseCommand):
         if args.arduino:
             from donkeycar.parts.actuator import ArduinoFirmata
 
-            channel = int(args.channel)
+            if args.channel is None:
+                print("ERR>> --channel is required with --arduino (e.g. --channel 9)")
+                return
+            try:
+                channel = int(args.channel)
+            except ValueError:
+                print("ERR>> --channel must be an integer")
+                return
             arduino_controller = ArduinoFirmata(servo_pin=channel)
             print('init Arduino PWM on pin %d' % (channel))
             input_prompt = "Enter a PWM setting to test ('q' for quit) (0-180): "
@@ -380,7 +388,14 @@ class CalibrateCar(BaseCommand):
 
             Sombrero()  # setup pins for Sombrero hat
 
-            channel = int(args.channel)
+            if args.channel is None:
+                print("ERR>> --channel is required for PCA9685 calibration (e.g. --channel 1)")
+                return
+            try:
+                channel = int(args.channel)
+            except ValueError:
+                print("ERR>> --channel must be an integer")
+                return
             busnum = None
             if args.bus:
                 busnum = int(args.bus)
@@ -501,8 +516,15 @@ class ShowHistogram(BaseCommand):
 
     def run(self, args):
         args = self.parse_args(args)
+        if not args.tub:
+            print("ERR>> --tub is required (e.g. --tub data/tub1)")
+            return
         if isinstance(args.tub, list):
             args.tub = ','.join(args.tub)
+        cfg = load_config(args.config)
+        if cfg is None:
+            print("ERR>> unable to load config; refusing to continue")
+            return
         self.show_histogram(args.tub, args.record, args.out)
 
 
@@ -629,7 +651,8 @@ class ShowPredictionPlots(BaseCommand):
             bar.next()
 
         bar.finish()
-        
+        dataset.close()
+
         if model:
             angles_df = pd.DataFrame({'user_angle': user_angles,
                                       'pilot_angle': pilot_angles})
@@ -674,8 +697,14 @@ class ShowPredictionPlots(BaseCommand):
 
     def run(self, args):
         args = self.parse_args(args)
+        if not args.tub:
+            print("ERR>> --tub is required (e.g. --tub data/tub1)")
+            return
         args.tub = ','.join(args.tub)
         cfg = load_config(args.config)
+        if cfg is None:
+            print("ERR>> unable to load config; refusing to continue")
+            return
         self.plot_predictions(cfg, args.tub, args.model, args.limit,
                               args.type, args.noshow)
 
@@ -757,8 +786,14 @@ class Evaluate(BaseCommand):
 
     def run(self, args):
         args = self.parse_args(args)
+        if not args.tub:
+            print("ERR>> --tub is required (e.g. --tub data/tub1)")
+            return
         args.tub = ','.join(args.tub)
         cfg = load_config(args.config)
+        if cfg is None:
+            print("ERR>> unable to load config; refusing to continue")
+            return
 
         import numpy as np
         from donkeycar.pipeline.types import TubDataset
@@ -877,9 +912,15 @@ class Train(BaseCommand):
 
     def run(self, args):
         args = self.parse_args(args)
+        if not args.tub:
+            print("ERR>> --tub is required (e.g. --tub data/tub1)")
+            return
         args.tub = ','.join(args.tub)
         my_cfg = args.myconfig
         cfg = load_config(args.config, my_cfg)
+        if cfg is None:
+            print("ERR>> unable to load config; refusing to continue")
+            return
         if args.session_filter:
             cfg.TRAIN_FILTER = self._load_session_filter(args.session_filter)
         framework = args.framework if args.framework \
@@ -1098,9 +1139,11 @@ class Web(BaseCommand):
         # 等后端就绪再登记，避免其它链路探测到"半启动"实例而误清登记
         self._wait_for_port_ready(backend_port)
 
-        # 登记实例，供 donkey drive / launcher / TUI 等链路复用
+        # 登记实例，供 donkey drive / launcher / TUI 等链路复用；
+        # 一并登记本次源码提交号，复用方据此识别旧 Web 进程（部署诊断）
         my_pid = os.getpid()
-        write_instance(backend_port, frontend_port, pid=my_pid)
+        write_instance(backend_port, frontend_port, pid=my_pid,
+                       source_head=get_source_head())
 
         if args.open:
             self._open_browser_when_frontend_ready(frontend_port, frontend_url)
@@ -1397,8 +1440,7 @@ class Web(BaseCommand):
         if open_url_best_effort(frontend_url):
             print(f'已在浏览器打开: {frontend_url}')
         else:
-            print(f'提示: 当前会话无法拉起浏览器（远程/无图形环境），'
-                  f'请手动访问: {frontend_url}')
+            print(f'提示: 当前会话无法拉起浏览器（远程/无图形环境），请手动访问: {frontend_url}')
 
     def _choose_available_port(self, host, preferred_port, max_tries=50):
         port = int(preferred_port)
@@ -1566,8 +1608,10 @@ class Drive(Web):
                 self._terminate_process(backend_proc)
                 raise SystemExit(f'后端端口 {backend_port} 未在超时内就绪，已终止 Web UI')
 
-            # 登记实例，供 donkey web / launcher / TUI 等链路复用
-            write_instance(backend_port, frontend_port, pid=my_pid)
+            # 登记实例，供 donkey web / launcher / TUI 等链路复用；
+            # 一并登记本次源码提交号，复用方据此识别旧 Web 进程（部署诊断）
+            write_instance(backend_port, frontend_port, pid=my_pid,
+                           source_head=get_source_head())
             owns_instance = True
 
         car_cmd = self._build_car_command(args)

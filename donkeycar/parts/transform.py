@@ -94,7 +94,7 @@ class PIDController:
         curr_alpha += -self.Kp * err
 
         # Add integral component.
-        curr_alpha += -self.Ki * (self.totalError * dt)
+        curr_alpha += -self.Ki * self.totalError
 
         # Add differential component (avoiding divide-by-zero).
         if dt > 0:
@@ -103,7 +103,7 @@ class PIDController:
         # Maintain memory for next loop.
         self.prev_tm = curr_tm
         self.prev_err = err
-        self.totalError += err
+        self.totalError += err * dt
 
         # Update the output
         self.alpha = curr_alpha

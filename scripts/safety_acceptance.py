@@ -406,8 +406,9 @@ def run_checklist(answers: Optional[dict], server: str, token: str,
 
 # ─────────────────────────── CLI ───────────────────────────
 def main() -> int:
-    if hasattr(sys.stdout, "reconfigure"):  # GBK 控制台防 UnicodeEncodeError
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # GBK 控制台防 UnicodeEncodeError
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         description="实车安全联锁验收清单 + 判定规则（P1）")
     sub = parser.add_subparsers(dest="cmd", required=True)

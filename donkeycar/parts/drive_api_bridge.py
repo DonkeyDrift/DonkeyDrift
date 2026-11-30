@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -889,17 +890,25 @@ class DriveApiBridge:
         if msg.get("type") == "request_car_state":
             self._send_car_state(self.last_num_records)
             return
-        # 数值字段转换带防护（#509）：畸形值只忽略该字段并告警，异常
-        # 穿透会断开车端 WS 连接（3s 重连周期内控制停更）——与后端
-        # routers/drive.py #489 同款纵深防御
-        try:
-            if "angle" in msg:
-                self.angle = float(msg["angle"])
-            if "throttle" in msg:
-                self.throttle = float(msg["throttle"])
-        except (TypeError, ValueError):
-            logger.warning("忽略畸形控制数值: angle=%r throttle=%r",
-                           msg.get("angle"), msg.get("throttle"))
+        # 任一非法字段都归零，避免半提交或断连后旧油门残留。
+        if "angle" in msg or "throttle" in msg:
+            try:
+                values = {}
+                for field in ("angle", "throttle"):
+                    if field not in msg:
+                        continue
+                    value = float(msg[field])
+                    if not math.isfinite(value) or not -1.0 <= value <= 1.0:
+                        raise ValueError(f"{field} outside [-1, 1]")
+                    values[field] = value
+            except (TypeError, ValueError):
+                logger.warning("忽略非法控制数值并归零: angle=%r throttle=%r",
+                               msg.get("angle"), msg.get("throttle"))
+                self.angle = 0.0
+                self.throttle = 0.0
+            else:
+                self.angle = values.get("angle", self.angle)
+                self.throttle = values.get("throttle", self.throttle)
         # 刹车踏板 0..1：独立解析，缺失/畸形一律归 0。与 angle/throttle 的锁存
         # 语义不同——漂移 AUTO 引擎与按钮/录制帧不带 brake，必须释放踏板，
         # 防止刹车卡在旧值

@@ -52,7 +52,7 @@ class RoboHATController:
 
     def shutdown(self):
         try:
-            self.serial.close()
+            self.pwm.close()
         except:
             pass
 
@@ -254,6 +254,6 @@ class RoboHATDriver:
 
     def shutdown(self):
         try:
-            self.serial.close()
+            self.pwm.close()
         except:
             pass

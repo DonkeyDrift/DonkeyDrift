@@ -207,8 +207,11 @@ class Tub(object):
         be saved in a csv.
         """
         json_data = {}
-        self.current_ix += 1
-        
+        # current_ix 由 __init__ 维护为「下一个要写的索引」；put_record 返回
+        # 当前写入索引，写完才推进。原实现每调用先 +1，而 make_file_name()
+        # 默认取 current_ix，重开后 JSON 与图片索引错位并跳号。
+        record_ix = self.current_ix
+
         for key, val in data.items():
             typ = self.get_input_type(key)
 
@@ -248,7 +251,8 @@ class Tub(object):
         json_data['milliseconds'] = int((time.time() - self.start_time) * 1000)
 
         self.write_json_record(json_data)
-        return self.current_ix
+        self.current_ix += 1
+        return record_ix
 
     def erase_last_n_records(self, num_erase):
         """
@@ -508,9 +512,10 @@ class TubTimeStacker(TubImageStacker):
             try:
                 json_data = self.get_json_record(iRec)
             except FileNotFoundError:
-                pass
-            except:
-                pass
+                # 序列越界（如 tub 末尾向前取帧）属正常情况，跳过该帧
+                continue
+            except Exception:
+                continue
 
             for key, val in json_data.items():
                 typ = self.get_input_type(key)

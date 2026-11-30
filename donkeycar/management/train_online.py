@@ -513,7 +513,7 @@ class OnlineTrainer:
         # 3. Train
         console.print(f"正在启动云端训练 (Python: {python_path})...")
         # Fix: Use train.py instead of manage.py train
-        cmd_train = f"cd {remote_dir} && {python_path} train.py --tub ./data --model ./models/{model_name} --type linear"
+        cmd_train = f"cd {remote_dir} && {python_path} train.py --tubs ./data --model ./models/{model_name} --type linear"
         
         # We need to stream output
         stdin, stdout, stderr = self.ssh_client.exec_command(cmd_train, get_pty=True)
@@ -673,6 +673,15 @@ class OnlineTrainer:
         if stderr_buffer:
             progress.console.print(f"[green]{stderr_buffer.strip()}[/green]")
 
+        exit_code = stdout.channel.recv_exit_status()
+        if exit_code != 0:
+            detail = (stderr_buffer.strip() or stdout_buffer.strip())[:500]
+            message = f"远程训练失败（exit code {exit_code}）"
+            if detail:
+                message += f": {detail}"
+            self._log(message, success=False)
+            raise RuntimeError(message)
+
         end_time = time.time()
         duration = end_time - start_time
         minutes = int(duration // 60)
@@ -798,25 +807,34 @@ class OnlineTrainer:
         console.print(f"[DEBUG] Local target path: {local_model_path}")
         
         if os.path.exists(local_model_path):
-            console.print(f"[yellow]检测到本地模型 {local_model_path} 已存在，跳过下载[/yellow]")
-            self._log(f"Local model {local_model_path} exists, skipping download")
+            console.print(f"[yellow]检测到本地模型 {local_model_path} 已存在，校验中[/yellow]")
+            if self._verify_local_model(local_model_path):
+                console.print(f"[bold green][OK] 本地模型校验通过，跳过下载[/bold green]")
+                self._log(f"Local model {local_model_path} exists and is valid, skipping download")
+            else:
+                console.print(f"[bold red][FAIL] 本地模型校验失败，已隔离损坏文件并重新下载[/bold red]")
+                bad_path = local_model_path + ".bad"
+                try:
+                    os.replace(local_model_path, bad_path)
+                except OSError:
+                    try:
+                        os.unlink(local_model_path)
+                    except OSError:
+                        pass
+                # 继续下载分支（不再直接跳过）
+                os.makedirs(local_models_dir, exist_ok=True)
+                console.print(f"正在重新下载模型 {remote_model_path} ...")
+                self.sftp_client.get(remote_model_path, local_model_path)
         else:
             console.print(f"正在下载模型 {remote_model_path} ...")
+            self.sftp_client.get(remote_model_path, local_model_path)
+
+        if not self._verify_local_model(local_model_path):
             try:
-                self.sftp_client.get(remote_model_path, local_model_path)
-                console.print(f"[bold green][OK] 模型已下载至 {local_model_path}[/bold green]")
-                self._log(f"Downloaded model to {local_model_path}")
-                
-                # Verify Model
-                if self._verify_local_model(local_model_path):
-                    console.print(f"[bold green][OK] 模型校验通过[/bold green]")
-                else:
-                    console.print(f"[bold red][FAIL] 模型校验失败，文件可能损坏[/bold red]")
-                
-            except Exception as e:
-                console.print(f"[red]下载模型失败: {e}[/red]")
-                self._log(f"Model download failed: {e}", success=False)
-                raise
+                os.replace(local_model_path, local_model_path + ".bad")
+            except OSError:
+                pass
+            raise RuntimeError("下载模型校验失败，已隔离损坏文件，不继续训练流程")
 
         # Try to download the model plot (.png)
         remote_png_path = f"{remote_dir}/models/{model_name}.png".replace("//", "/")
@@ -926,7 +944,7 @@ class OnlineTrainer:
         except Exception as e:
             console.print(f"[bold red]流程异常终止: {e}[/bold red]")
             self._log(f"Process failed: {e}", success=False)
-            sys.exit(1)
+            raise RuntimeError(reason)
         finally:
             self.cleanup(remote_tar_path)
             # Local tar file is kept as backup in ./data_cache

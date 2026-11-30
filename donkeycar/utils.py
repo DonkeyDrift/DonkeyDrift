@@ -12,6 +12,7 @@ import zipfile
 import sys
 import itertools
 import subprocess
+import threading
 import math
 import random
 import time
@@ -53,7 +54,7 @@ def scale(im, size=128):
     returns: PIL image scaled so sides length == size
     """
     size = (size,size)
-    im.thumbnail(size, Image.ANTIALIAS)
+    im.thumbnail(size, Image.Resampling.LANCZOS)
     return im
 
 
@@ -114,7 +115,7 @@ def binary_to_img(binary):
 
 
 def norm_img(img):
-    return (img - img.mean() / np.std(img)) * ONE_BYTE_SCALE
+    return (img - img.mean()) / np.std(img) * ONE_BYTE_SCALE
 
 
 def rgb2gray(rgb):
@@ -248,7 +249,7 @@ def load_pil_image(filename, cfg):
         return img
 
     except Exception as e:
-        logger.error(f'failed to load image from {filename}: {getattr(e, "message", e)}')
+        logger.error(f'failed to load image from {filename}: {e}')
         return None
 
 
@@ -295,7 +296,7 @@ def load_image_sized(filename, image_width, image_height, image_depth):
         return img_arr
 
     except Exception as e:
-        logger.error(f'failed to load image from {filename}: {getattr(e, "message", e)}')
+        logger.error(f'failed to load image from {filename}: {e}')
         return None
 
 
@@ -309,7 +310,7 @@ def most_recent_file(dir_path, ext=''):
     return the most recent file given a directory path and extension
     '''
     query = dir_path + '/*' + ext
-    newest = min(glob.iglob(query), key=os.path.getctime)
+    newest = max(glob.iglob(query), key=os.path.getctime)
     return newest
 
 
@@ -459,8 +460,11 @@ NETWORKING
 
 def my_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.connect(('192.0.0.8', 1027))
-    return s.getsockname()[0]
+    try:
+        s.connect(('192.0.0.8', 1027))
+        return s.getsockname()[0]
+    finally:
+        s.close()
 
 '''
 THROTTLE
@@ -545,20 +549,35 @@ def param_gen(params):
 
 
 def run_shell_command(cmd, cwd=None, timeout=15):
+    """运行命令并收集 stdout/stderr，返回 (lines, lines, pid)。
+
+    必须在 wait() 前持续排空两路管道——先 wait 后 readlines 会因子进程
+    写满 64KB 管道而永久卡死（超时也只能杀掉进程，不会把已经缓冲的数据
+    读出来）。stderr 与 stdout 统一 decode 为 str。
+    """
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd)
-    out = []
-    err = []
+    out, err = [], []
+
+    def _drain(pipe, lines):
+        try:
+            for raw in iter(pipe.readline, b""):
+                lines.append(raw.decode(errors="replace"))
+        finally:
+            pipe.close()
+
+    out_thread = threading.Thread(target=_drain, args=(proc.stdout, out))
+    err_thread = threading.Thread(target=_drain, args=(proc.stderr, err))
+    out_thread.start()
+    err_thread.start()
 
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         kill(proc.pid)
+        proc.wait()
 
-    for line in proc.stdout.readlines():
-        out.append(line.decode())
-
-    for line in proc.stderr.readlines():
-        err.append(line)
+    out_thread.join(timeout=2)
+    err_thread.join(timeout=2)
     return out, err, proc.pid
 
 
@@ -769,6 +788,9 @@ def train_test_split(data_list: List[Any],
     use the test_size to choose the split percent.
     shuffle is always True, left there to be backwards compatible
     '''
+    # 复制后再 pop/别名：旧实现直接 pop 调用方列表，
+    # dataset.get_records() 的缓存会被清空只剩验证集
+    data_list = list(data_list)
     target_train_size = int(len(data_list) * (1. - test_size))
 
     if shuffle:

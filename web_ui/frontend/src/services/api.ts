@@ -1012,6 +1012,30 @@ export interface HarnessUpdateItem {
   asset_name?: string | null;
   vehicle_ip?: string | null;
   note?: string | null;
+  tag?: string | null;
+  channel?: 'stable' | 'beta' | null;
+}
+
+export type ProjectUpdateState =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'fetching'
+  | 'staged'
+  | 'installing'
+  | 'restarting'
+  | 'error';
+
+export interface ProjectUpdateStatus {
+  channel: 'stable' | 'beta';
+  state: ProjectUpdateState;
+  latest_version: string | null;
+  target_tag: string | null;
+  staged_tag: string | null;
+  installed_version: string | null;
+  error: string | null;
+  head_installed: boolean;
+  updated_at: string;
 }
 
 export interface HarnessCheckResult {
@@ -1029,6 +1053,7 @@ export interface HarnessStatus {
   last_check_ok: boolean | null;
   updateable_count: number | null;
   updates: HarnessUpdateItem[];
+  project_update?: ProjectUpdateStatus;
 }
 
 export const getHarnessCatalog = async (): Promise<HarnessCatalog> => {
@@ -1064,7 +1089,12 @@ export const checkHarnessUpdates = async (): Promise<HarnessCheckResult> => {
 
 export const installHarnessUpdate = async (kind: string, id: string) => {
   const response = await api.post('/harness/install-update', { kind, id });
-  return response.data as { status: string; message: string };
+  return response.data as { status: string; message: string; restarting?: boolean };
+};
+
+export const setProjectUpdateChannel = async (channel: 'stable' | 'beta') => {
+  const response = await api.post('/harness/project/channel', { channel });
+  return response.data as { ok: boolean; channel: 'stable' | 'beta' };
 };
 
 export const flashFirmware = async (ip: string, assetPath?: string) => {

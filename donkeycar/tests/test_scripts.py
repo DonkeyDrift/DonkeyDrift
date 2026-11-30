@@ -8,11 +8,11 @@ import pytest
 
 def is_error(err):
     for e in err:
-        # Catch error if 'Error' is in the stderr output.
-        if 'Error' in e.decode():
+        # run_shell_command 统一返回 str（stdout/stderr 同契约）
+        text = e.decode() if isinstance(e, bytes) else e
+        if 'Error' in text:
             return True
-        # Catch error when the wrong command is used.
-        if 'Usage:' in e.decode():
+        if 'Usage' in text:
             return True
     return False
 

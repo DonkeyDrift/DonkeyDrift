@@ -67,7 +67,10 @@ def test_workflow_installs_tony007_model_and_vision_dependencies():
 
     assert len(install_steps) == 1
     run = install_steps[0]["run"]
-    assert '".[dev]"' in run
+    assert '".[dev,rl]"' in run
+    # rl extra 的 torch 研究链（docs/arch/rl-m3-torch-policy.md）走 PyTorch
+    # CPU 索引预装，避免 Linux 默认解析 SB3 依赖时拉入 CUDA 全家桶
+    assert "download.pytorch.org/whl/cpu" in run
     assert "opencv-python-headless" in run
     assert "matplotlib" in run
     assert "plotly" in run

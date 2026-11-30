@@ -1,4 +1,4 @@
-## 2026-11-26 (289)
+## 2026-11-26 (310)
 
 - fix(drive): 刹车踏板在模拟器上倒不了车——RC 扳机语义统一到模拟器分支 + B4 急停独立 `estop` 字段
   - **现象**：方向盘模拟器踩刹车仍不能倒车。**根因**：模拟器分支把 brake 接到 gym hand brake
@@ -15,7 +15,7 @@
     estop 与 brake「缺失即释放」相反——**显式字段才更新**（漂移 AUTO/按钮帧不解除锁存，
     fail-safe），estop=true 即使全零值也算主动驾驶意图（后台页签可抢占驾驶权急停）。
   - ⚠️ **已有车端项目升级必读**（对照 `donkeycar/templates/complete.py` 手动同步 3 处 + 重启；
-    **本条取代 (287) 升级清单第 ④ 步**——ThrottleBrakeMerge 位置已变）：
+    **本条取代 (308) 升级清单第 ④ 步**——ThrottleBrakeMerge 位置已变）：
     ① `DriveApiBridge` outputs 末位补 `'user/estop'`（10 元组）；② `ThrottleBrakeMerge.run`
     改签名 `(self, throttle, brake, estop=None)` 返回二元组（estop 时 `(0.0, 1.0)`，否则
     `(clamp(t-b), 0.0)`）；③ `V.add(ThrottleBrakeMerge(), inputs=['throttle','brake','user/estop'],
@@ -25,7 +25,7 @@
     10 元组 outputs 字符串）；桥新增 estop 锁存用例（sticky / 显式解除 / fail-safe 真值）；
     后端新增 estop 转发用例；mycar 车端同步打补丁并实测链路数学。
 
-## 2026-11-26 (288)
+## 2026-11-26 (309)
 
 - feat(drive): 方向盘力反馈（MOZA R3 串口振动）+ wheel profile 服务端持久化
   - **车端 FFB**：新增 `donkeycar/parts/moza_serial.py`（rs21 帧构造 + 设备写入层，WheelLink
@@ -58,7 +58,7 @@
     回正力/路感需先逆向 R3 转向扭矩命令族（WheelLink 协议文档 §5.3 未解问题），本条目仅
     覆盖振动类效果。
 
-## 2026-11-25 (287)
+## 2026-11-25 (308)
 
 - feat(drive): 方向盘模拟器输入源——方向盘转向/油门/刹车踏板 + 4 功能按钮 + 交互式校准向导
   - 虚拟摇杆窗口输入源新增「方向盘模拟器」（浏览器按 HID 游戏手柄识别，Gamepad API 读取）；
@@ -80,6 +80,195 @@
     位置配对处被静默截断）。
   - **验证**：前端 582 测试全绿（新增 wheel-sim/向导/面板约 40 项）；车端模板契约测试
     27 项全绿（含新增 ThrottleBrakeMerge 守护断言）；gym wiring 位置对齐测试通过。
+
+## 2026-11-29 (307) — v0.1.3
+
+- feat(web): 上位机一键自动更新（Issue #562）——后台查 GitHub Releases 新版本并自动 `git fetch` 暂存，顶栏版本徽章升级为更新胶囊，用户点一下「重启安装」才 `git checkout` + 重建前端 + 重启后端；直接重启设备时下次启动自动应用 pending 更新；设置面板可选 Stable / Beta 来源
+  - **后端（`web_ui/backend/routers/harness_updater.py` + `main.py`）**：Stable 取 `releases/latest`，Beta 取 semver 最新 prerelease（规避 GitHub created_at 乱序）；项目状态持久化于 `~/.donkeycar/harness_updater.json` 的 `project_update`（idle/checking/available/fetching/staged/installing/restarting/error）。发现新版本自动 `git fetch --tags origin`，只暂存 tag、不改工作树；安装前强制工作树干净，拒绝覆盖未提交改动；checkout 后 `npm run build`，通过 `os.execv` 重启当前 uvicorn 进程并保留实际 host/port。启动 lifespan 检查 pending 状态，自动完成断电重启后的安装。
+  - **API**：`GET /api/harness/status` 增加 `project_update`；新增 `POST /api/harness/project/channel`（stable/beta，持久化并立即触发后台查新）；既有 `POST /api/harness/install-update` 的 `kind=project` 从 manual 提示替换为真实安装。
+  - **前端**：`VersionBadge` 增加 1s/5s 自适应状态轮询；fetching 显示不确定进度（git fetch 无精确字节百分比），staged 显示「重启安装 vX.Y.Z」并弹确认框；`HarnessPanel` 增加 Stable/Beta 分段切换与状态提示；zh/en 文案齐全。
+  - **发布约定**：tag 与 `donkeycar/_version.py` 一致；`publish-pypi.yml` 构建 wheel/sdist 后自动创建 GitHub Release——tag 提交仅在 Tony 时为 prerelease，已进入 main 时为 stable/latest；PyPI 发布保持原逻辑。
+  - **验证**：后端 `test_harness_updater.py` 34 项；前端 `VersionBadge` 6 项 + `HarnessPanel` 渠道切换；TypeScript check 通过；三棵测试树与 Linux 隔离验证按仓库流程执行。
+## 2026-11-29 (306)
+
+- fix(donkeycar): 工具层遗留审计 2 处——run_shell_command 管道死锁与 stderr 类型不一致；legacy Tub 重开索引跳号（Issue #564）
+  - **`utils.run_shell_command`**：先 `proc.wait()` 后读双管道——子进程写满 64KB 后写阻塞、父进程 wait 超时；`kill` 后直接 readlines 可能卡死。改两路 pipe 各自后台 drain、主线程 wait(timeout)，超时 kill 后 wait；stderr 与 stdout 统一 decode str。行为验证：子进程双路各写 200KB，函数正常返回 200001 字符/行。
+  - **`parts/datastore.py legacy Tub.put_record`**：`__init__` 将 `current_ix` 设为「下一条记录索引」，`put_record` 每次先 `+=1` 且返回推进后的索引，而 `make_file_name()` 默认使用 `current_ix`——重开后 JSON 写 N、图片写 N+1，下一记录跳 N+2。改 `record_ix = current_ix`，写完推进并返回本次索引。行为验证：新 tub 返回 0、重开返回 1，record_0/1 与图片 0/1 对应连续。
+  - **验证**：双管道 200KB + legacy Tub 重开行为实测通过；`py_compile`；相关测试随 PR 跑全量。
+
+## 2026-11-29 (304)
+
+- fix(launcher,platform): Issue #578 平台与进程审计一批——Kimi pid 探活与启动锁、就绪进程优先、损坏模型隔离、PTY 短写、跨平台发现与浏览器失败反馈
+  - **Kimi Windows探活**：复用共享 `_pid_alive`（Windows OpenProcess/GetExitCodeProcess），绝不在 Windows 调 `os.kill(pid,0)`（该信号会 terminate）。启动复用检查→spawn→登记统一 `_LAUNCH_LOCK` 串行化。
+  - **就绪判定**：Kimi/DSH 捕获 URL 前先 `proc.poll()`；进程已退出即失败，不再把残余 banner 里的 URL 登记为存活实例。
+  - **损坏模型**：已有本地模型先校验，坏件隔离为 `.bad` 后重新下载；下载后仍坏则隔离并抛 `RuntimeError`，不继续训练流程。
+  - **跨平台发现**：`dc_discovery._local_lan_ip()` 优先 `detect_lan_ip()`，再 UDP route/Powershell，不再依赖 Linux-only `hostname -I`。
+  - **PTY 短写**：`TerminalSession.on_input` 循环写尽，处理 EINTR/EAGAIN/短写，粘贴数据不再静默截断。
+  - **浏览器失败反馈**：`webbrowser.open()` 返回 False 时打印手动 URL，不再误报已打开。
+  - **验证**：Issue #578 平台/进程目标套件 **202 passed**；全量相关 Kimi/DSH/Terminal/发现/模型套件随 PR CI。
+
+## 2026-11-29 (303)
+
+- safety(launcher,tui): 审计修复 6 处——备份失败仍删数据、tar 链接越界、Origin null 信任、DSH 临时凭据、模型名覆盖、备份重复递归（Issue #573）
+  - **Clear Data 备份失败中止**（`management/tui.py`）：用户请求备份后 `make_archive`/备份目录创建失败仍继续移动/删除 data；现失败立即记录并返回，原数据不动。launcher `_clear_data(backup=True)` 原本已正确中止，保持。
+  - **tar 恢复链接/特殊成员拒绝 + staging**（`launcher/server.py` + `management/tui.py`）：原 launcher 只查绝对路径/`..`，`tar.extract` 可跟随 `pivot -> /tmp` + `pivot/file` 越界；TUI 虽拒链接但直接解压到 data，失败回滚会把旧目录嵌进新目录。两边统一仅允许普通文件/目录、校验 resolved 路径，在独立 staging 解压/校验/迁移成功后替换 data；失败只删 staging，原数据不变。
+  - **`Origin: null` 免令牌信任**（`launcher/auth.py`）：sandboxed iframe/file-origin 可带 `Origin: null` 跨源调用本机有状态接口；现 null 视为敌对，仅显式有效 token 放行，Cookie 不免 token。
+  - **DSH 临时补丁/凭据私有化**（`launcher/dsh_web.py`）：共享 `/tmp` 固定补丁文件可被预建 symlink 重定向，token 入口 `.tmp` 未强制 0600；改每用户 `~/.donkeycar/dsh_web` 0700 + `mkstemp`/0600/原子替换，兼容读取旧入口登记，Windows 不用 `fchmod`。
+  - **自动模型分配识别所有产物**（`launcher/server.py` + `management/tui.py`）：原只认 `pilot_N`（TUI 另认 .h5），.keras/.ckpt/.onnx 不计数导致覆盖旧模型族；统一按 `pilot_N.*`/目录 stem 取 max+1。
+  - **备份递归重复归档**（`launcher/server.py` + `management/tui.py`）：`os.walk` 内 `tar.add(dir)` 默认 recursive=True，随后又遍历子目录/文件重复添加；改目录 `recursive=False`，文件逐项添加。
+  - **验证**：相关 launcher/TUI **207 passed**；根 `tests/` **621 passed, 2 skipped**（3 个 gym 环境收集错误为既有基线）；`web_ui/backend/tests` **769 passed, 3 skipped**；`donkeycar/tests` **715 passed**，9 个失败均为既有 terminal/console-script/tui 环境基线 + 1 个 gym 收集错误。新增 Origin null、DSH 0600/0700 与 symlink、tar 越界/原数据不变、备份成员唯一、Clear Data 备份失败保留数据、模型扩展名/目录递增等回归。
+
+## 2026-11-29 (305)
+
+- fix(template,cli): 模板/管理审计 7 处——Arduino 单位、square 模式名、远程训练参数、缺 tub/channel/config 守卫、makemovie salient 无模型
+  - `arduino_drive.py`：标准 `-1..1` steering/throttle 缩放为 ArdPWM 的 `-100..100`（新增 Lambda + 输入名 `arduino/angle/throttle`），主模板已有同款 ScaleToArdPwm，不再回放不同单位。
+  - `square.py`：`pilot_angle` 模式名改为完整模板统一的 `local_angle`。
+  - `train_online.py`：远程训练模板参数改 `--tubs ./data`，与实际 `train.py` docopt 一致。
+  - `base.py`：tubplot/histogram/evaluate/train 缺 `--tub` 时直接拒绝并提示，避免 join/解引用 None；calibrate 的 Arduino/PCA9685 均校验 `--channel`，无效值直接退出。
+  - `makemovie.py`：`--salient` 缺 `--model` 时立即打印帮助并 return，不再继续生成普通视频。
+  - `load_config()` 缺文件/解析异常返回 None 的命令已补守卫，拒绝继续解引用。
+  - 新增源码契约测试：12 passed（模板缩放/模式/远程参数/缺参守卫/salient/config）。
+
+## 2026-11-29 (302)
+
+- fix(tub): 异步写满队只丢记录，换 tub 控制命令不再被后续记录顶掉（Issue #575）
+  - `donkeycar/parts/tub_v2.py`：满队时在 Queue 锁内检查队首；仅 `record` 出队并计数，队首为控制命令时等待队列腾空以保持顺序。普通记录积压仍非阻塞丢旧。
+  - `donkeycar/tests/test_tub_writer_async.py`：新增 `queue_size=1` + 阻塞首写 + `run/new_tub/run` 确定性回归；修复前新 tub 不存在，修复后控制命令保留且后续记录写入新 tub。
+  - 验证：异步 writer、同步 writer、rotator 与 v2 存储相关 **14 passed**。
+
+## 2026-11-29 (301)
+
+- safety(actuator): ArdPWMThrottle 关闭时写标定零油门停车帧（Issue #572）
+  - `donkeycar/parts/actuator.py`：shutdown 先切 user 停更新，同步 `throttle_val/controller.throttleCmd=zero_pulse`，在 `Arduino.ard_lock` 内写 `zero_pulse:当前 steeringCmd`；串口失败 best-effort 告警，不掩盖关闭流程。
+  - `donkeycar/tests/test_actuator.py`：新增非零油门关闭后最后帧必须为标定 `7:30` 的回归；修复前仍为 `62:30`，修复后通过。
+  - 验证：执行器测试 **29 passed, 2 skipped**（非 Raspberry Pi 硬件用例）。
+
+## 2026-11-29 (300)
+
+- safety(drive): 车端控制值校验有限性与量纲，非法消息整条归零（Issue #570）
+  - `donkeycar/parts/drive_api_bridge.py`：angle/throttle 必须为 `[-1,1]` 内有限数，两个字段解析成功后一次性提交；类型错误、NaN/Inf、越界均拒绝并清零，避免满油门与旧值残留。
+  - `donkeycar/tests/test_drive_api_bridge.py`：将原“畸形字段保留旧值”断言改为安全归零，覆盖字符串/对象/None/NaN/±Inf/越界/半更新/合法边界恢复；修复前失败，修复后通过。
+  - 验证：Drive API 控制、遥测与令牌相关 **89 passed**。
+
+## 2026-11-29 (299)
+
+- fix(train): 远程训练读取 SSH 退出码，非零退出禁止继续下载模型（Issue #568）
+  - `donkeycar/management/train_online.py`：训练通道结束后调用 `recv_exit_status()`；非零退出记录含退出码与末尾错误信息的日志并抛 `RuntimeError`，阻止 `run()` 继续下载。退出码为 0 时保留原文本判断行为。
+  - `tests/test_online_trainer_training_exit.py`：新增非零退出抛错且确实读取退出码、零退出保持原行为两类桩通道回归；修复前非零用例不抛异常，修复后通过。
+  - 验证：远程训练退出码与工作区测试 **13 passed**。
+
+## 2026-11-29 (298)
+
+- fix(tui): Drive 监控结束后幂等停止本次启动的车辆进程（Issue #566）
+  - `donkeycar/management/tui.py`：`execute()` 的 `finally` 统一调用 `stop_processes(processes)`，覆盖 Web 正常退出/崩溃、ESC 与异常路径；复用已有 Web 时只停止本次车辆进程，重复调用保持幂等。
+  - `donkeycar/tests/test_tui_drive.py`：新增 Web 正常退出而车辆仍运行时，车辆必须收到停止信号的回归；修复前 `terminated=False`，修复后通过。
+  - 验证：新增回归通过；TUI Drive + 备份恢复共 **32 passed**，另 2 项 Drive URL 测试因当前鉴权 token 环境前置与既有基线一致失败，与本次进程清理 diff 无关。
+
+## 2026-11-29 (297)
+
+- safety(drift): 自动接管中停止相机先交还人工，退出 AUTO 并下发零油门（Issue #553）
+  - `web_ui/backend/drift_engine.py`：`stop_camera_loop()` 在停线程/释放相机前，若 AUTO 活跃则触发看门狗，复用既有 IDLE 迁移与 `car_mode=0/throttle=0` 安全下发；非 AUTO 预览停止不碰车。
+  - `web_ui/backend/tests/test_drift_engine_watchdog.py`：新增 AUTO_ENGAGED 停止循环后状态必须为 IDLE、安全消息必须送达的回归；修复前停留 AUTO_ENGAGED 且无消息，修复后通过。
+  - 验证：漂移引擎/看门狗/路由/控制仲裁相关 **65 passed**。
+## 2026-11-29 (296)
+
+- fix(donkeycar): 遗留审计项 4 处——keras 优化器 Keras 新 API 崩溃、ZMQ/CSI 关闭路径失效、FrequencyLogger 计数丢失与无界增长（Issue #560）
+  - **`parts/keras.py set_optimizer`**：`decay=` 在本仓锁定 TF 2.15/Keras 2.15 的新优化器上直接 `ValueError`（训练前设置优化器即崩，本地实测复现）、`lr=` 弃用告警——改 `learning_rate=rate`；`decay != 0` 显式告警并忽略，签名保持向后兼容。
+  - **`parts/network.py ZMQValuePub.shutdown`**：原实现新建无关 context 并 destroy，自身 PUB socket 从未关闭（fd 泄漏）；`__init__` 保存 context，shutdown 改 `close(linger=0)` + `term()` 自己的 context。本地无 pyzmq，仅编译级验证。
+  - **`parts/camera.py CSICamera.shutdown`**：`del self.camera` 只解除引用不释放设备（GStreamer 管道滞留）；改 `release()` 后置 None。
+  - **`parts/fps.py FrequencyLogger`**：窗口滚动时当前调用未计数（每窗口丢 1 帧），改先计数再滚动；`fps_list` 无界增长改 `deque(maxlen=3600)`（保留最近 1 小时）。行为实测：25 帧 @20Hz → fps=20、列表有界。
+  - **验证**：根 `tests/` + `donkeycar/tests` 全量跑，失败集与既有环境基线一致（console-script ×4 / tui_drive ×2 / launcher_terminal ×2），无新增回归。
+
+## 2026-11-29 (295)
+
+- fix(donkeycar): 核心包审计修复 ~40 处——控制/外围部件失效路径、数据处理、四元数数学、nmcli 注入等
+  - **控制与执行器**：`StepSpeedController.run` 增速分支为死代码（`elif speed > target_speed` 复制粘贴，低于目标速度永不加速）；`RCReceiver.shutdown` 用 `Channel` 对象当 `cbs` 下标（必 TypeError，pigpio 回调每跑一次泄漏一批）；`RC3ChanJoystickController.on_steering/on_throttle` 判内建 `reversed` 而非参数 `reverse`（False 仍反向）；`PWMSteering.shutdown` 注释「回中」实际发 0 脉宽（丢信号，车轮停在偏转位），改为中位脉宽；`PWMSteering/PWMThrottle.update` 热循环无延时（threaded 常驻线程满速重写 I²C/PWM 总线），补 10ms 节拍；`ServoBlaster` 构造器缺 `min/max` 参数（存了内建函数，shutdown 必 TypeError）；`RoboHATDriver.shutdown` 关 `self.serial`（属性是 `self.pwm`，串口句柄泄漏）。
+  - **传感与遥测**：`GpsPosition` 缺 `self.` + 错属性名（部件完全不可用）；`RPLidar2.__init__` 引用未定义 `args`（构造即 NameError）、`run_threaded` 返回 `np.argsort` 的索引排列而非距离值；`RealSense435i` `(height != height)` 恒 False（请求非默认高度时 resize 永不触发，下游形状错）；`MqttTelemetry` 用 numpy 2.x 已移除的 `np.asscalar`（异常被吞，numpy 遥测全部静默丢失），改 `.item()`；`ArduinoEncoder` 用 `__init__` 局部导入的 `OdomDist`（update 线程即死）、`AStarSpeed` 对可为 None 的正则组取 len；`OakD` 自测实例化不存在的 `OakDLite`；`Serial2Test.scan_ports` 的 RTT 恒等于 `timeout*1000`（写帧前记 t0 实测）。
+  - **图像与显示**：`ImgCrop.run` 把 `(H, W)` 当 `(W, H)`，非方图裁错轴；`CvCam.poll` 同类转置（正确尺寸帧也触发逐帧 resize）；`Graph.run` 空载荷 `x` 未定义（车辆循环即崩），预置 `x = self.prev`；`OLEDPart.update` 全帧 I²C 刷新无节拍，补 0.5s；`load_pil_image/load_image_sized` 在异常处理器里用 Python 3 不存在的 `e.message`（损坏图片令处理器自身 AttributeError）。
+  - **数据与生命周期**：`Manifest` 的 `atexit` 钩子强引用闭包且 `close()` 不注销——每个 tub 存活到进程退出、未关闭句柄滞留，并触发误导性「Unexpected closing manifest」错误日志；改为保留 `_exit_hook` 引用并在 `close()` 中 `atexit.unregister`（未关闭 tub 的退出自动保存语义保留）。`TubDataset` 只读打开仍创建 `images/` 目录（只读挂载即 PermissionError）；`delete_last_n_records(0)` 因 `[-0:]` 语义删光整表；`TubTimeStacker.get_record` 吞掉加载失败后仍解引用 `json_data`（UnboundLocalError）；`train_test_split` 直接 `pop` 调用方列表（训练管线缓存的 records 被清空），改复制后操作；`donkey plot` 的 `plot_predictions` 从不 `close()` dataset；`ImageTransformations` 用 `+=` 原地改写 config 共享列表（重复构造 transformer 翻倍）；`load_img_transform_json` `except e:` 触发 NameError 掩盖真实错误。
+  - **数学与协议**：`la.Quat` 三连——`conjugate` 复制粘贴（-y 两次、z 未负）、`inverse` 是整体取负（同一旋转而非逆，改共轭）、`multiply` 乘序颠倒（算成 q2⊗q1，改标准 Hamilton q1⊗q2）；`PIDController` 积分项量纲错误（`Ki·dt·Σe`，改 `Ki·Σ(e·dt)`，现有 PID 整定值如沿用需按新口径复核增益）；`Vehicle.remove` 对 entry-dict 列表直接 `remove(part)` 必 ValueError；`LineFollower.run` None 图分支返回 4 值与正常 3 值不一致（Memory 按位置映射会把 False 写进图像槽）。
+  - **安全**：`provisioning.WifiManager.connect` 把串口来的 SSID/密码字符串插值进 `shell=True` 的 nmcli 命令（合法密码含 `'`/`$()` 即破坏命令或任意执行，进程通常 root）——改 argv 列表 `shell=False`。
+  - **兼容**：`utils.scale` 用 Pillow 10 已移除的 `Image.ANTIALIAS`（repo 锁 pillow 13.0.0，现调用即崩），改 `Image.Resampling.LANCZOS`；`FastAIInterpreter.predict` 多输入路径丢 batch 维；`TensorRT.predict_from_dict` 对 dict 输出取 `.numpy()`（键是字符串）改 `.values()`；`utils.my_ip` 泄漏 socket；`utils.most_recent_file` 用 `min(getctime)` 返回最旧文件；`Memory.__setitem__` 多键赋值时 `value = tuple(key)` 覆盖真值。
+  - 审计记录（本批未修，需另行设计/评估）：`keras.py set_optimizer` 传 Keras 3 已移除的 `lr=/decay=` 参数；`run_shell_command` 返回 bytes err 且可能管道死锁；legacy `Tub.put_record` 重载后索引双跳；`ZMQValuePub.shutdown` 销毁新建 context（无效）；`FrequencyLogger` 每秒丢一次计数且 fps_list 无界；`CSICamera.shutdown` `del` 而非 `release()`。
+  - **测试可靠性（`tests/test_drive_api_bridge.py`）**：时钟同步测试的 RTT 断言容差 1.5ms 在共享 CI runner 上被事件循环调度噪声反复击穿（实测差值 47–58ms，macos 跑道三连挂、本地/ ubuntu 恒绿），已三度阻塞无关合并；样本间距放宽至 ≥40ms、容差放宽到 25ms——错选 min-RTT 样本的误差 ≥40ms，回归检出力不变。
+  - **验证**：根 `tests/` 606 passed（3 个 gym 收集 error 为既有环境基线）；`web_ui/backend/tests` 766 passed；`donkeycar/tests` 全绿（详见 PR）；全部改动文件 `py_compile` 通过。
+
+## 2026-11-29 (293)
+
+- fix(web): 后端审计修复 12 处——事件循环阻塞、停车指令 2s 死等、SSE 互偷、凭据落盘、SSH 线程自旋等
+  - **停车指令 2s 死等（`routers/drift.py` + `drift_engine.py`）**：`POST /session/stop`（async handler）直接调 `drift_engine.stop()`，AUTO 态会同步走 `send_sink` → `run_coroutine_threadsafe`，而该调用正阻塞在同一事件循环里 `fut.result(2.0)`——协程永远排不上，必然空等 2s 超时：后端冻结 2s、停车指令（car_mode=0/零油门）延迟 2s 下发、且误计一次下发失败。改为 `await asyncio.to_thread(drift_engine.stop)`（与同文件 camera start/stop 的 #503 模式一致）。配套：`start()` 补 `_consecutive_send_failures` 复位——上一会话残留计数 + 新会话头几帧偶发失败会立刻凑满看门狗门限（3 次）造成假「连续失败交还人工」。
+  - **事件循环阻塞四处（`routers/harness_updater.py` / `connector.py` / `ai_config.py`）**：`/harness/catalog`（3×15s CLI 版本探测子进程）、connector 的 `/status` `/remote/list` `/remote/tubs` `/remote/models`（SSH 子进程 8–15s）、ai_config 的 device-code/poll/test（urllib 8–30s）都在 async handler 内同步执行，慢主机/不可达目标会冻结全部 API/WS/控制转发；统一改 `await asyncio.to_thread(...)`（与 router 内其余端点既有模式一致）。
+  - **SSE 互偷（`simcollect_engine.py` + `routers/simcollect.py`）**：全部订阅者共享单个 `asyncio.Queue`，多标签页/刷新竞态下事件被先到者偷走，丢失终态 `status` 的那条流永久 keep-alive 泄漏（#502 在 trainer/connector 修过同类，此处漏网）。改 per-subscriber 队列扇出（`subscribers` set + `_publish` 投递，断开 finally 退订）。
+  - **凭据落盘（`frontend/src/store/useStore.ts`）**：`partialize` 把 `trainerOnlineConfig`/`trainerMyPcConfig`（含 SSH `password`）原样写入 localStorage，违反后端「密码只在会话内传递，不落盘」约定；持久化时剥掉 `password`，刷新后需重新输入。
+  - **drive ws 非对象 JSON 崩连接（`routers/drive.py`）**：合法 JSON 但非对象（`[1]`/`"x"`/`null`）令 `msg.get` 抛 `AttributeError`，越过 `(WebSocketDisconnect, RuntimeError)` 清理逻辑，残留死 `client_ws`/`car_ws`；两处消息解析补 `isinstance(msg, dict)` 忽略。
+  - **远程训练停止后线程自旋（`web_online_trainer.py`）**：`abort_remote()` 关闭 SSH 后 `_stream_remote_training` 的 `while not exit_status_ready()` 在已关闭通道上永假，10Hz 空转到底——每次停止泄漏一个自旋线程；循环内补 `_abort_requested / channel.closed` 检查并抛「训练已被用户停止」（与 pre-train 阶段同语义）。
+  - **WebRTC 恢复流漏管（`drift_webrtc.py`）**：`disconnected` 即从 `_pcs` 丢弃（有意防泄漏，注释明示），但断连恢复（ICE 重启/瞬断恢复）后不再被跟踪，`close_all()` 关不到这条 60fps 采集流；补 `connected` 时重新 `add`。
+  - **mDNS 白等 2.5s（`routers/trainer.py`）**：`browse_done` Event 从不被 set，`/mypc/client-info` 每次都白等满超时；首个服务发现后 0.5s（收突发窗口）即提前结束。
+  - **tub 生命周期（`routers/tub.py`）**：`delete_session` / `ai_clean_execute` 直接覆盖全局 `current_tub`（旧实例从不 close，句柄泄漏）；且先 close 后构造，构造失败留下「已关闭的 current_tub」让后续 tub 操作全部 500。改为先构造成功再关旧换新，失败时旧 tub 保持有效。
+  - **myconfig.py 键误伤（`routers/config.py`）**：`startswith(key)` 匹配会把 `LEARNING_RATE_DECAY` 当成 `LEARNING_RATE` 改写/删除；改键边界正则 `re.escape(key)\s*=`（update 两处 + 删除分支）。同文件 myconfig 读写补显式 `encoding="utf-8"`（同批：`drive.py` 的 `selected_model.json` 写入亦补，Windows 非 ASCII 模型名不再 `UnicodeEncodeError`）。
+  - **snapshot TOCTOU（`drift_engine.py`）**：`self.recorder.frames_written if self.recorder` 检查与访问之间 recorder 可被 stop 线程置 None → AttributeError 500；改单次取局部。
+  - **死代码层缺 import（`services/harness_updater.py`）**：`_component_or_404` 引用未导入的 `HTTPException`，首个消费者即 NameError；补导入。
+  - 审计记录（本批未修，需另行设计）：①`routers/config.py` `/select_directory` 在 Starlette 线程池线程建 `tk.Tk()`（macOS 主线程约束，并发请求双 Tk 根已知崩溃源）；②`web_online_trainer.py` 各任务用 `os.chdir` 改进程级 CWD 且靠线程内恢复，双任务并发会互踩相对路径。
+  - **验证**：全量 pytest **611 passed, 2 skipped**（+3 环境性 gym 收集错误为既有基线，与本次改动无关）；改动模块 `py_compile` 全过；前端 `npm run check` 本地 worktree 无 node_modules 未跑，改动为 6 行 TS 对象展开（`password: ''` 覆盖同型字段），构建验证随 CI。
+
+## 2026-11-29 (294)
+
+- fix(scripts): 相机后端平台自适应 + 延迟实测部分范围不再给端到端假判定
+  - **CAP_DSHOW 平台修复（`calibrate_field_homography.py` / `calibrate_overhead_camera.py` / `measure_loop_latency.py`）**：三处 `cv2.VideoCapture(..., cv2.CAP_DSHOW)` 写死 Windows 专用后端，macOS/Linux 上 capture 直接打不开、脚本一律「无法打开相机」退出；改 `sys.platform == "win32" ? CAP_DSHOW : CAP_ANY`（Windows 现场行为零变化，非 Windows 恢复可用）。
+  - **`measure_loop_latency.py` 判定口径（`verdict_for`）**：旧实现在只测部分段时（如仅 `--server`），未测段按 0ms 参与合计后照样打印「端到端 P95 估计 ≈ Xms（预算 ~100ms）✅ 预算内」——用残缺数据给完整回路的假判定（部分求和本身是 `summarize_total_p95` 的既定语义并有测试锁定，问题只在判定行）。抽出 `verdict_for`：三段齐备才给端到端判定与 ✅/❌；部分范围打印「部分范围 P95 估计」并明确列出缺口，退出码 0（测量成功）但不打预算通过标记；nan 段「无有效样本」语义不变。模块 docstring 同步。新增 5 项 `verdict_for` 测试（全范围通过/超标、两种部分范围无判定、nan 段）。
+  - **验证**：`tests/test_measure_loop_latency.py` 16 passed；三个脚本 `py_compile` 通过。
+
+## 2026-11-29 (292)
+
+- security(web): 拒绝 `Origin: null` 免令牌访问，堵住沙箱页调用本机 API（Issue #551）
+  - `web_ui/backend/auth.py`：仅 Origin/Referer 缺失保留兼容；显式 `null` 视为不干净，回环免令牌与 Cookie 路径均拒绝，显式有效令牌仍放行。
+  - `web_ui/backend/tests/test_api_auth.py`：新增 null Origin 判定矩阵与真实 `POST /api/drift/session/stop` 回归；修复前无令牌返回 200，修复后返回 401。
+  - 验证：Web 认证 **24 passed**，launcher 认证 **47 passed**。
+
+## 2026-11-29 (291)
+
+- fix(tub): legacy tub 转 v2 按 Manifest 契约传元数据字符串，修复任何标准 tub 都在转换前崩溃（Issue #549）
+  - `scripts/convert_to_tub_v2.py`：把 `meta.items()` 元组转为 `["key:value", ...]`，保留 inputs/types/start 与用户元数据。
+  - `tests/test_convert_to_tub_v2.py`：新增真实 legacy TubWriter 写盘 → v2 转换 → 元数据/记录数断言的端到端回归；修复前 `AttributeError: 'tuple' object has no attribute 'split'`，修复后通过。
+  - 验证：新增回归 + v2 Tub/Manifest 相关测试 **11 passed**。
+
+## 2026-11-29 (290)
+
+- security(tui): tar 备份恢复拒绝链接与特殊成员，并在解包前校验最终路径 confinement（Issue #546）
+  - `donkeycar/management/tui.py`：`_is_safe_member` 仅允许普通文件/目录，拒绝符号链接、硬链接、字符/块设备与 FIFO；传入恢复根目录时解析最终目标，阻止已有符号链接把文件写出根目录。恢复流程使用带根目录的校验后再解包。
+  - `donkeycar/tests/test_tui_backup_restore.py`：新增链接/特殊成员拒绝、已有 symlink 逃逸拒绝回归；修复前 2 failed，修复后相关备份/恢复/清理 **13 passed**。
+  - 全量 TUI 回归 **57 passed**；另 2 项 Drive 启动测试因本轮新建 8000 正式实例返回带 token 的 URL 而失败，属运行环境前置差异，与本次 tar 安全 diff 无关。
+
+## 2026-11-29 (289)
+
+- fix(drive): 驾驶快捷键过滤系统长按重复事件，避免模式连续切换与录制反复启停（Issue #545）
+  - `web_ui/frontend/src/hooks/useDriveHotkeys.ts`：`keydown` 处理前忽略 `KeyboardEvent.repeat`，首次短按行为、输入框守卫与 `enabled=false` 停用语义不变。
+  - `web_ui/frontend/src/hooks/useDriveHotkeys.test.ts`：新增 R/M/U/S/A 首次按下各触发一次、重复事件不再触发的回归测试。
+  - 验证：修复前新增测试 1 failed；修复后前端全量 **507 passed / 64 files**，TypeScript 检查与生产构建通过；8023 隔离预览浏览器实测 M 短按只切换一次，连续 repeat 事件保持模式不变。
+
+## 2026-11-29 (288)
+
+- fix(scripts,ci): 批量修复工具脚本与 CI 配置缺陷——缺 import 即崩、退出码失真、HSV 红色采样遗漏、GBK 控制台 stderr 崩溃
+  - **`hsv_picker.py`**：① 顶层补 `import sys`，原参数校验失败路径 `sys.exit(1)` 直接 `NameError`；② `help` 变量遮蔽内建，改名 `problems`；③ 区域采样改按「饱和度 > 0」排除消色差像素——原 `hue > 0` 会把全部红色像素（OpenCV H=0）当噪声排除，框选红色目标采不出范围；④ 界面/注释 BGR 误标 RGB 纠正。
+  - **`remote_cam_view_tcp.py`**：补 `os`/`cv2` 导入——原 `--record` 模式首帧即 `NameError`（姊妹脚本 `remote_cam_view.py` 有导入，TCP 变体丢失）。
+  - **`convert_to_tub_v2.py`**：`not previous_index` 把索引 0 当 falsy——索引 0 之后的记录间隙被静默当连续追加、后续索引整体错位；改 `is None` 判断。
+  - **`migrate_model_names.py`**：目录不存在、重命名失败原本都以退出码 0 结束，自动化无法感知失败；增加失败计数、成功才计入 Processed，`sys.exit()` 返回真实退出码。
+  - **GBK 控制台 stderr**：`safety_acceptance` / `measure_loop_latency` / `simulate_drift_controller` / `analyze_throttle_pulses` 原只重配置 stdout，中文 Windows 控制台下 `parser.error`/traceback 写 stderr 仍会 `UnicodeEncodeError`；改为 stdout/stderr 双流重配置（与 `one_click_deploy.py` 一致）。
+  - **`deploy_tony.py`**：模块 docstring 与实现矛盾（写「移除 PYTHONPATH」，实现与部署计划输出均为「重置为目标仓库」），按实现修正文档。
+  - **`profile.py`**：注释与代码矛盾（写 [0,1)，实际 0–255），并补 `dtype=np.uint8` 使性能画像输入贴近产线 uint8。
+  - **CI**：`superlinter.yml` 的 `DEFAULT_BRANCH: master` 指向不存在的分支（默认分支为 main），改为 `main`。
+  - **docs**：`docs/issues/README.md` 索引补漏掉的 010 DonkeySim 崩溃排查档案行。
+  - **验证**：相关单测/集成 60 项通过；`migrate_model_names.py` 缺目录退出码实测为 1；`hsv_picker` 红色区域采样命中、灰色区域仍拒绝，行为实测符合预期；全部改动脚本 `py_compile` 通过。
+
+## 2026-11-20 (287)
+
+- feat(deploy): 增加 Tony 标准部署与 Drive 启动前版本守护——防止部署工作树、运行进程和车辆模板再次静默错配
+  - 新增 `scripts/deploy_tony.py`：脏工作树保护 → fetch `origin/Tony` → ff-only → 前端构建 → `donkey update` 备份同步 → 目标端口 Web 重启 → 健康检查与模板逐字节验收；支持 `--dry-run`，将 `PYTHONPATH` 重置为目标仓库并统一部署解释器 PATH，日志权限 0600。
+  - 新增 `donkeycar/deployment.py`：仅读取本地 Git 元数据，检查源码落后 `origin/Tony`、已登记 Web 进程启动提交与当前源码不一致、车辆 `manage.py` 与当前模板不一致；启动检查不访问网络、不自动改文件。
+  - `webui.json` 新增可选 `source_head`；TUI/launcher 在 Drive 启动前显示上述警告，覆盖「源码已更新但 8000 旧进程未重启」场景。
+  - **验证**：相关 Python 集成回归 132 项通过、1 项跳过；部署命令另覆盖其他端口实例保护、死登记清理、Conda PATH 隔离、失败即停和令牌脱敏。
+
+## 2026-11-16 (286)
 
 - fix(deploy): Windows 优先 pwsh 解释器——runner 三跑确认 powershell 5.1 模块加载问题非 PSModulePath 单因（Issue #531 续二）
   - **现象**：三跑（含 PSModulePath 剥离修复）仍在 prepare-tools 失败 `Set-ExecutionPolicy … CouldNotAutoloadMatchingModule`，环境变量假设不成立。

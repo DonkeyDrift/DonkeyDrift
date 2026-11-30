@@ -98,6 +98,7 @@ class MakeMovie(object):
                 print("ERR>> salient visualization requires a model. Pass "
                       "with the --model arg.")
                 parser.print_help()
+                return
 
             if args.type not in ['linear', 'categorical']:
                 print(f"Model type {args.type} is not supported. Only linear "
@@ -197,7 +198,7 @@ class MakeMovie(object):
         if self.keras_part is None or type(self.keras_part) is not KerasCategorical:
             return        
         pred_img = normalize_image(img)
-        angle_binned, _ = self.keras_part.interpreter.predict(pred_img, other_arr=None)
+        angle_binned, _ = self.keras_part.interpreter.predict(pred_img)
 
         x = 4
         dx = 4
