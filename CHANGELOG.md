@@ -1,3 +1,10 @@
+## 2026-11-30 (317)
+
+- safety(updater): 安装器必须匹配组件身份与摘要（Issue #612）
+  - `web_ui/backend/routers/harness_updater.py`：下载时为组件写入本地元数据（component id、文件名、来源 URL、SHA-256）；安装时优先校验元数据与摘要，旧文件仅接受唯一名称匹配，歧义或无法证明身份时拒绝执行。
+  - `web_ui/backend/tests/test_harness_updater.py`：新增无关最新安装器、同组件多版本歧义、元数据摘要防篡改三类回归；修复前失败，修复后通过。
+  - 验证：Harness 更新器 **37 passed**。
+
 ## 2026-11-30 (316)
 
 - safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
