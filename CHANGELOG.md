@@ -1,3 +1,10 @@
+## 2026-11-30 (309)
+
+- fix(trainer): pending 任务可停止，构造窗口不再 resurrect 远程训练（Issue #589）
+  - `web_ui/backend/trainer_engine.py`：`stop_job()` 接受 pending/running；local/online/mypc/resume/install 启动前检查 stopped；online 与 resume worker 在构造完成后、run 前检查 stop_event。
+  - `web_ui/backend/tests/test_trainer_mypc.py`：新增 pending 停止与阻塞构造器期间停止回归；修复前 pending 被忽略且构造后仍 run，修复后通过。
+  - 验证：mypc/resume/install 相关 **85 passed**。
+
 ## 2026-11-29 (308)
 
 - safety(actuator): PWMThrottle 恢复标准 `[-1,1]` 控制量纲（Issue #587）

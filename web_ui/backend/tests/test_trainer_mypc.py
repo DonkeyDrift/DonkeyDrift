@@ -148,6 +148,52 @@ def test_stop_mypc_job_aborts_remote_trainer():
     assert job.trainer.aborted is True
 
 
+def test_stop_pending_mypc_job_marks_stopped_and_sets_event():
+    import threading
+    from trainer_engine import job_manager
+
+    job = job_manager.create_job("mypc")
+    job.stop_event = threading.Event()
+
+    job_manager.stop_job(job.id)
+
+    assert job.status == "stopped"
+    assert job.stop_event.is_set()
+
+
+def test_stop_online_job_during_constructor_prevents_run(monkeypatch):
+    import asyncio
+    import threading
+    import trainer_engine
+
+    entered = threading.Event()
+    release = threading.Event()
+    ran = threading.Event()
+
+    class BlockingTrainer:
+        def __init__(self, **kwargs):
+            entered.set()
+            release.wait(timeout=2.0)
+
+        def run(self, no_interactive=False):
+            ran.set()
+
+    monkeypatch.setattr(trainer_engine, "WebOnlineTrainer", BlockingTrainer)
+    job = trainer_engine.job_manager.create_job("online")
+
+    async def scenario():
+        task = asyncio.create_task(trainer_engine.job_manager.run_online(job))
+        assert await asyncio.to_thread(entered.wait, 2.0)
+        trainer_engine.job_manager.stop_job(job.id)
+        release.set()
+        await task
+
+    asyncio.run(scenario())
+
+    assert ran.is_set() is False
+    assert job.status == "stopped"
+
+
 def test_config_endpoint_does_not_write_password(tmp_path):
     import configparser
 
