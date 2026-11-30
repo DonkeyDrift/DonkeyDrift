@@ -1,3 +1,10 @@
+## 2026-11-30 (317)
+
+- fix(config): 过期自动加载不再覆盖手动选择的新配置（Issue #610）
+  - `web_ui/frontend/src/hooks/useConfigAutoLoad.ts`：配置加载增加 request generation 与当前 configPath/config 身份校验；旧响应不能 setConfig、加载 tub、写 error 或结束新任务的 loading。
+  - `web_ui/frontend/src/hooks/useConfigAutoLoad.test.tsx`：新增自动加载 A 未返回时手动选择 B 的乱序回归；修复前 A 覆盖 B，修复后通过。
+  - 验证：配置自动加载 **18 passed**，TypeScript 检查通过。
+
 ## 2026-11-30 (316)
 
 - safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
