@@ -240,6 +240,8 @@ def test_run_resume_with_checkpoint_uses_transfer(tmp_path, monkeypatch):
     assert len(train_cmds) == 1
     cmd = train_cmds[0]
     assert "--transfer" in cmd
+    assert "echo $$ > " in cmd
+    assert ".dd_train_" in cmd and cmd.split("echo $$ > ", 1)[1].split(" && ", 1)[0].endswith(".pid")
     # --transfer 指向检查点本体（不是 .tflite/.png/_meta.json 产物）
     assert cmd.endswith(f"--transfer {checkpoint}")
     # 续训脚本已上传到远程工作目录
@@ -389,16 +391,18 @@ def test_mypc_resume_route_passes_params():
 # ------------------------------------------------------------------
 # 停止时杀远程进程（E2E 实测发现：停止只断开监听，远程 train.py 变孤儿）
 # ------------------------------------------------------------------
-def test_abort_remote_kills_remote_training_and_closes(tmp_path, monkeypatch):
-    """abort_remote：置中止标志 + 远程 pkill 训练进程 + 关闭连接。"""
+def test_abort_remote_kills_only_recorded_pid_and_closes(tmp_path, monkeypatch):
     trainer, _ = _make_trainer(tmp_path, monkeypatch)
     ssh = FakeSSH()
     trainer.ssh_client = ssh
+    trainer._remote_pid_path = f"{REMOTE_DIR}/.dd_train_test.pid"
+    trainer._remote_process_name = "train.py"
 
     trainer.abort_remote()
 
     assert trainer._abort_requested is True
-    assert any("pkill" in cmd for cmd in ssh.commands)
+    assert not any("pkill" in cmd for cmd in ssh.commands)
+    assert any("kill -TERM" in cmd and trainer._remote_pid_path in cmd for cmd in ssh.commands)
     assert ssh.closed is True
 
 

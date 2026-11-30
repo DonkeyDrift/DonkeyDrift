@@ -5,7 +5,9 @@ Replaces Rich console output with queue-based logging.
 import os
 import queue
 import re
+import shlex
 import time
+import uuid
 from typing import Optional
 
 from donkeycar.management.train_online import OnlineTrainer
@@ -45,6 +47,8 @@ class WebOnlineTrainer(OnlineTrainer):
         # 用户点「停止」时由 abort_remote() 置位：尚未进入训练命令的执行点
         # （打包/上传阶段）据此在执行训练前自行中止，避免远程留下孤儿进程
         self._abort_requested = False
+        self._remote_pid_path: Optional[str] = None
+        self._remote_process_name: Optional[str] = None
         # Ensure CWD-sensitive operations use the correct directory
         old_cwd = os.getcwd()
         try:
@@ -195,6 +199,24 @@ class WebOnlineTrainer(OnlineTrainer):
     # ------------------------------------------------------------------
     # Core override - replace Rich progress with queue streaming
     # ------------------------------------------------------------------
+    def _track_remote_pid(self, remote_dir, process_name):
+        self._remote_pid_path = f"{remote_dir}/.dd_train_{uuid.uuid4().hex}.pid"
+        self._remote_process_name = process_name
+        return self._remote_pid_path
+
+    def _remove_remote_pid_file(self):
+        if not self._remote_pid_path or not self.ssh_client:
+            return
+        try:
+            self.ssh_client.exec_command(f"rm -f {shlex.quote(self._remote_pid_path)}")
+        except Exception:
+            pass
+        self._remote_pid_path = None
+
+    def cleanup(self, remote_tar_path):
+        self._remove_remote_pid_file()
+        super().cleanup(remote_tar_path)
+
     def run_remote_training(self, remote_tar_path, model_name=None):
         remote_dir = self.remote_work_dir
         if not remote_dir:
@@ -230,7 +252,9 @@ class WebOnlineTrainer(OnlineTrainer):
         # 3. Train
         self._emit(f"Starting remote training (Python: {python_path})...")
         model_type = self.get_config_value("model_type") or "linear"
-        cmd_train = f"cd {remote_dir} && {python_path} train.py --tub ./data --model ./models/{model_name} --type {model_type}"
+        pid_path = self._track_remote_pid(remote_dir, "train.py")
+        cmd_train = (f"cd {remote_dir} && echo $$ > {pid_path} && "
+                     f"{python_path} train.py --tub ./data --model ./models/{model_name} --type {model_type}")
         if self._abort_requested:
             raise RuntimeError("训练已被用户停止")
         self._stream_remote_training(cmd_train)
@@ -426,8 +450,8 @@ class WebOnlineTrainer(OnlineTrainer):
         """用户点击「停止」：杀掉远程训练进程并断开 SSH。
 
         任何失败都不抛出（停止操作必须幂等）：
-        - 训练进行中：显式 pkill 远程训练进程，再关闭连接（关闭 pty 会让
-          远程 sshd 给前台进程组发 SIGHUP，双保险）；流式循环随连接断开退出。
+        - 训练进行中：按本作业 PID 文件终止远程训练进程，再关闭连接
+          （关闭 pty 会让远程 sshd 给前台进程组发 SIGHUP，双保险）；流式循环随连接断开退出。
         - 尚未开始训练（打包/上传中）：_abort_requested 标志让
           run_remote_training / run_resume 在执行训练命令前自行中止；
           正在进行的 sftp 上传随连接关闭而中断。
@@ -437,8 +461,13 @@ class WebOnlineTrainer(OnlineTrainer):
         if not client:
             return
         try:
-            client.exec_command(
-                "pkill -f 'train.py --tub'; pkill -f '_dd_resume_train.py --tub'")
+            if self._remote_pid_path:
+                pid_path = self._remote_pid_path
+                client.exec_command(
+                    f"if [ -f {shlex.quote(pid_path)} ]; then pid=$(cat {shlex.quote(pid_path)}); "
+                    f"case \"$pid\" in ''|*[!0-9]*) ;; "
+                    f"*) if grep -qa {shlex.quote(self._remote_process_name or 'train.py')} /proc/$pid/cmdline; "
+                    f"then kill -TERM \"$pid\"; fi ;; esac; rm -f {shlex.quote(pid_path)}; fi")
         except Exception:
             pass
         try:
@@ -502,7 +531,9 @@ class WebOnlineTrainer(OnlineTrainer):
 
                 python_path = self._resolve_remote_path(self.get_config_value("python_path"))
                 model_type = self.get_config_value("model_type") or "linear"
-                cmd = (f"cd {remote_dir} && {python_path} _dd_resume_train.py "
+                pid_path = self._track_remote_pid(remote_dir, "_dd_resume_train.py")
+                cmd = (f"cd {remote_dir} && echo $$ > {pid_path} && "
+                       f"{python_path} _dd_resume_train.py "
                        f"--tub ./data --model ./models/{new_model} --type {model_type} "
                        f"--transfer {checkpoint}")
                 self._emit(f"正在从上次的最佳权重继续训练（检查点: {os.path.basename(checkpoint)}）...")

@@ -1,3 +1,10 @@
+## 2026-11-30 (310)
+
+- fix(trainer): 远程训练停止改为本作业 PID 精确终止，移除全局 pkill（Issue #590）
+  - `web_ui/backend/web_online_trainer.py`：普通训练/续训启动时写唯一 `.dd_train_<uuid>.pid`；停止时读取该文件、校验 `/proc/<pid>/cmdline` 包含本作业脚本后 `kill -TERM`，不再按命令全局匹配。正常/异常 cleanup 删除 PID 文件。
+  - `web_ui/backend/tests/test_trainer_mypc_resume.py`：续训命令必须记录 PID；停止命令不得含 pkill，必须包含本作业 PID 文件与 `kill -TERM`。修复前 2 failed，修复后通过。
+  - 验证：PID/停止后端回归 **26 passed**；OnlineTrainer 工作区/退出码 **13 passed**。
+
 ## 2026-11-30 (309)
 
 - fix(trainer): pending 任务可停止，构造窗口不再 resurrect 远程训练（Issue #589）
