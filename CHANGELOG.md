@@ -1,3 +1,10 @@
+## 2026-11-30 (311)
+
+- fix(drive): 车端离线时停用驾驶快捷键，避免模式/录制假状态（Issue #593）
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：快捷键启用条件改为 `active && carState.online`，与模式/录制按钮的禁用条件一致。
+  - `web_ui/frontend/src/hooks/useDriveHotkeys.test.ts`：新增 `enabled=false` 时 R/M/U/S/A 全部不触发回归。
+  - 验证：前端全量 **512 passed / 64 files**，生产构建通过；8023 预览已启动，但本会话 Browser 面板未打开，`NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，浏览器按键实测未完成。
+
 ## 2026-11-30 (310)
 
 - fix(trainer): 远程训练停止改为本作业 PID 精确终止，移除全局 pkill（Issue #590）
