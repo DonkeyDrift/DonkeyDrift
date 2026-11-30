@@ -1,3 +1,10 @@
+## 2026-11-30 (317)
+
+- fix(trainer): 训练启动互斥，旧恢复/SSE 不再覆盖新任务（Issue #608）
+  - `web_ui/frontend/src/hooks/useTrainingJob.ts`：启动流程增加同步锁与 generation；rehydrate 应用前校验 active id、当前 job 与挂载状态；SSE 消息按 job id 过滤，停止响应也只结束原任务。
+  - `web_ui/frontend/src/hooks/useTrainingJob.test.ts`：新增双击启动、乱序 rehydrate、旧 SSE 消息三类回归；修复前 3 failed，修复后通过。
+  - 验证：训练 Hook **9 passed**。
+
 ## 2026-11-30 (316)
 
 - safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
