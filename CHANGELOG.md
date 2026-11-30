@@ -1,3 +1,10 @@
+## 2026-11-30 (317)
+
+- fix(arena): 过期模型加载不再覆盖新选择（Issue #611）
+  - `web_ui/frontend/src/pages/PilotArenaPage.tsx`：每个 viewer 增加加载 generation；模型路径/类型变化或移除 viewer 立即使旧加载失效并解除 loading，旧成功响应会卸载过期 pilot，旧失败响应不再写错误。
+  - `web_ui/frontend/src/pages/PilotArenaPage.test.tsx`：新增加载 A 期间切换 B 的乱序回归；修复前选择回退到 A，修复后保留 B 并释放 A。
+  - 验证：竞技场页面 **7 passed**，TypeScript 检查通过。
+
 ## 2026-11-30 (316)
 
 - safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）

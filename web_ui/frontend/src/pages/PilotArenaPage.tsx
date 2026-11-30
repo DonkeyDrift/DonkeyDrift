@@ -100,6 +100,7 @@ export const PilotArenaPage = React.memo(function PilotArenaPage({ active = true
   const autoScanDoneRef = useRef<Set<string>>(new Set());
   const autoLoadDoneRef = useRef<Set<string>>(new Set());
   const viewersRef = useRef(viewers);
+  const viewerLoadGenerationRef = useRef<Record<string, number>>({});
   const predictionRequestRef = useRef<Record<string, number>>({});
   const predictionInFlightRef = useRef<Record<string, boolean>>({});
   const predictionInFlightCountRef = useRef<Record<string, number>>({});
@@ -219,7 +220,15 @@ export const PilotArenaPage = React.memo(function PilotArenaPage({ active = true
   }, []);
 
   const updateViewer = useCallback((localId: string, patch: Partial<ViewerState>) => {
-    setViewers((items) => items.map((item) => (item.localId === localId ? { ...item, ...patch } : item)));
+    if (patch.modelPath !== undefined || patch.modelType !== undefined) {
+      viewerLoadGenerationRef.current[localId] = (viewerLoadGenerationRef.current[localId] ?? 0) + 1;
+    }
+    setViewers((items) => items.map((item) => {
+      if (item.localId !== localId) return item;
+      const identityChanged = (patch.modelPath !== undefined && patch.modelPath !== item.modelPath)
+        || (patch.modelType !== undefined && patch.modelType !== item.modelType);
+      return { ...item, ...patch, ...(identityChanged ? { loading: false } : {}) };
+    }));
   }, []);
 
   const updateFps = useCallback((localId: string, kind: 'playback' | 'inference', frameCount = 1) => {
@@ -616,6 +625,9 @@ export const PilotArenaPage = React.memo(function PilotArenaPage({ active = true
       return;
     }
 
+    const generation = (viewerLoadGenerationRef.current[viewer.localId] ?? 0) + 1;
+    viewerLoadGenerationRef.current[viewer.localId] = generation;
+    const isCurrentLoad = () => viewerLoadGenerationRef.current[viewer.localId] === generation;
     clearViewerPredictionState(viewer.localId);
     updateViewer(viewer.localId, { loading: true, error: undefined });
     try {
@@ -624,10 +636,15 @@ export const PilotArenaPage = React.memo(function PilotArenaPage({ active = true
         model_type: viewer.modelType,
         config_path: configPath,
       });
+      if (!isCurrentLoad()) {
+        void unloadArenaPilot(data.pilot.id).catch(() => {});
+        return;
+      }
       const updated = { ...viewer, pilot: data.pilot, loading: false, error: undefined };
       updateViewer(viewer.localId, updated);
       await refreshPrediction(updated, currentIndex);
     } catch (error) {
+      if (!isCurrentLoad()) return;
       updateViewer(viewer.localId, { loading: false, error: getApiErrorMessage(error) });
     }
   }, [clearViewerPredictionState, configPath, currentIndex, refreshPrediction, t, updateViewer]);
@@ -654,6 +671,7 @@ export const PilotArenaPage = React.memo(function PilotArenaPage({ active = true
   }, [loadViewer, viewers]);
 
   const unloadViewer = useCallback(async (viewer: ViewerState) => {
+    viewerLoadGenerationRef.current[viewer.localId] = (viewerLoadGenerationRef.current[viewer.localId] ?? 0) + 1;
     if (viewer.pilot) {
       try {
         await unloadArenaPilot(viewer.pilot.id);
