@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { render, waitFor, act } from '@testing-library/react';
 import { useConfigAutoLoad, autoLoadTubFor } from './useConfigAutoLoad';
 import { useStore } from '../store/useStore';
 
@@ -87,6 +87,33 @@ describe('useConfigAutoLoad auto-discover (issue #129)', () => {
     await waitFor(() => { expect(mockLoadTub).toHaveBeenCalledWith('/home/x/mycar/data'); });
     expect(useStore.getState().configPath).toBe('/home/x/mycar');
     expect(useStore.getState().config).toEqual({ IMAGE_H: 120 });
+  });
+
+  it('过期自动加载响应不得覆盖用户手动选择的新配置', async () => {
+    const pending = deferred<{ status: boolean; config: { IMAGE_H: number } }>();
+    mockDiscover.mockResolvedValue({
+      status: true,
+      root: '/home/x',
+      projects: ['/home/x/carA'],
+      count: 1,
+      last_project: null,
+    });
+    mockLoadConfig.mockReturnValueOnce(pending.promise as never);
+
+    render(<Harness />);
+    await waitFor(() => expect(mockLoadConfig).toHaveBeenCalledWith('/home/x/carA'));
+
+    act(() => {
+      useStore.getState().setConfig({ IMAGE_H: 240 }, '/home/x/carB');
+    });
+    await act(async () => {
+      pending.resolve({ status: true, config: { IMAGE_H: 120 } });
+      await pending.promise;
+    });
+
+    expect(useStore.getState().configPath).toBe('/home/x/carB');
+    expect(useStore.getState().config).toEqual({ IMAGE_H: 240 });
+    expect(mockLoadTub).not.toHaveBeenCalledWith('/home/x/carA/data');
   });
 
   it('does not auto-load when multiple projects are discovered', async () => {

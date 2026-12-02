@@ -24,6 +24,9 @@ export function useTrainingJob() {
   } = useStore();
 
   const eventSourceRef = useRef<EventSource | null>(null);
+  const startInFlightRef = useRef(false);
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const connectSSE = useCallback((jobId: string, job: TrainingJob) => {
     if (eventSourceRef.current) {
@@ -32,8 +35,10 @@ export function useTrainingJob() {
 
     const es = createLogStream(jobId);
     eventSourceRef.current = es;
+    const isCurrentJob = () => useStore.getState().trainingJob?.id === jobId;
 
     es.onmessage = (event) => {
+      if (!isCurrentJob()) return;
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === 'log') {
@@ -55,7 +60,7 @@ export function useTrainingJob() {
           if (['completed', 'failed', 'stopped'].includes(msg.status)) {
             finishTrainingJob(msg.status, msg.error ?? null);
             es.close();
-            eventSourceRef.current = null;
+            if (eventSourceRef.current === es) eventSourceRef.current = null;
           }
         }
       } catch {
@@ -65,9 +70,9 @@ export function useTrainingJob() {
 
     es.onerror = () => {
       // Auto-reconnect or close on terminal state
-      if (['completed', 'failed', 'stopped'].includes(job.status)) {
+      if (isCurrentJob() && ['completed', 'failed', 'stopped'].includes(job.status)) {
         es.close();
-        eventSourceRef.current = null;
+        if (eventSourceRef.current === es) eventSourceRef.current = null;
       }
     };
   }, [appendTrainingLog, updateTrainingProgress, finishTrainingJob]);
@@ -75,11 +80,16 @@ export function useTrainingJob() {
   // 卸载时关闭 SSE 连接：训练是全局 store 状态、跨页面存活，但连接
   // 本身随页面走——不关会泄漏到训练结束为止（#488；同 useSimCollectJob
   // 的卸载清理模式）。
-  useEffect(() => () => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-      eventSourceRef.current = null;
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+    };
   }, []);
 
   // 刷新页面后恢复训练进度：activeTraining 已持久化（id + 模式），
@@ -93,9 +103,18 @@ export function useTrainingJob() {
     if (!active) return;
     // 已经在跑（例如刚启动后立刻刷新前的残留），避免重复订阅
     if (useStore.getState().trainingJob) return;
+    const generation = generationRef.current;
+    const isCurrentRequest = () => {
+      const state = useStore.getState();
+      return mountedRef.current
+        && generation === generationRef.current
+        && state.activeTraining?.id === active.id
+        && !state.trainingJob;
+    };
 
     getJobStatus(active.id)
       .then((status) => {
+        if (!isCurrentRequest()) return;
         const job: TrainingJob = {
           id: active.id,
           mode: active.mode,
@@ -123,9 +142,18 @@ export function useTrainingJob() {
       })
       .catch(() => {
         // 任务已不存在（后端重启等）：清掉失效 id，回到空闲态
-        clearActiveTraining();
+        if (isCurrentRequest()) clearActiveTraining();
       });
   }, [setTrainingJob, clearActiveTraining, connectSSE]);
+
+  const tryBeginStart = useCallback(() => {
+    if (startInFlightRef.current || useStore.getState().trainingJob?.status === 'running') {
+      return false;
+    }
+    startInFlightRef.current = true;
+    generationRef.current += 1;
+    return true;
+  }, []);
 
   const startLocal = useCallback(async (params: {
     tub: string;
@@ -135,36 +163,38 @@ export function useTrainingJob() {
     session_ids?: string[];
     session_filter?: Record<string, string[]>;
   }) => {
-    if (trainingJob && trainingJob.status === 'running') {
-      return;
+    if (!tryBeginStart()) return;
+
+    try {
+      const { job_id } = await startLocalTrain({
+        ...params,
+        working_dir: configPath,
+      });
+
+      const job: TrainingJob = {
+        id: job_id,
+        mode: 'local',
+        status: 'running',
+        progress: {
+          currentEpoch: 0,
+          totalEpochs: 0,
+          currentStep: 0,
+          totalSteps: 0,
+          loss: null,
+          globalPercent: 0,
+        },
+        logs: [],
+        startedAt: new Date().toISOString(),
+        errorMessage: null,
+      };
+
+      setTrainingJob(job);
+      setActiveTraining(job_id, 'local');
+      if (mountedRef.current) connectSSE(job_id, job);
+    } finally {
+      startInFlightRef.current = false;
     }
-
-    const { job_id } = await startLocalTrain({
-      ...params,
-      working_dir: configPath,
-    });
-
-    const job: TrainingJob = {
-      id: job_id,
-      mode: 'local',
-      status: 'running',
-      progress: {
-        currentEpoch: 0,
-        totalEpochs: 0,
-        currentStep: 0,
-        totalSteps: 0,
-        loss: null,
-        globalPercent: 0,
-      },
-      logs: [],
-      startedAt: new Date().toISOString(),
-      errorMessage: null,
-    };
-
-    setTrainingJob(job);
-    setActiveTraining(job_id, 'local');
-    connectSSE(job_id, job);
-  }, [trainingJob, configPath, setTrainingJob, setActiveTraining, connectSSE]);
+  }, [configPath, setTrainingJob, setActiveTraining, connectSSE, tryBeginStart]);
 
   // Shared pipeline for SSH-based training ('online' = cloud server,
   // 'mypc' = the user's own computer, reached via SSH callback).
@@ -175,53 +205,55 @@ export function useTrainingJob() {
     cfg: TrainerOnlineConfig & { tub?: string },
     start: typeof startOnlineTrain,
   ) => {
-    if (trainingJob && trainingJob.status === 'running') {
-      return;
-    }
+    if (!tryBeginStart()) return;
 
-    // 非敏感设置持久化到 conf；密码只在会话内随请求传递，不落盘。
-    await setTrainerConfig({
-      host: cfg.host,
-      user: cfg.user,
-      remote_dir_base: cfg.remoteDirBase,
-      model_name: cfg.modelName,
-      model_type: cfg.modelType,
-      python_path: cfg.pythonPath,
-      key_path: cfg.keyPath,
-    }, configFile);
-
-    const { job_id } = await start({
-      config_file: configFile,
-      working_dir: configPath,
-      tub: cfg.tub || undefined,
-      ssh: {
+    try {
+      // 非敏感设置持久化到 conf；密码只在会话内随请求传递，不落盘。
+      await setTrainerConfig({
         host: cfg.host,
         user: cfg.user,
-        password: cfg.password,
-      },
-    });
+        remote_dir_base: cfg.remoteDirBase,
+        model_name: cfg.modelName,
+        model_type: cfg.modelType,
+        python_path: cfg.pythonPath,
+        key_path: cfg.keyPath,
+      }, configFile);
 
-    const job: TrainingJob = {
-      id: job_id,
-      mode,
-      status: 'running',
-      progress: {
-        currentEpoch: 0,
-        totalEpochs: 0,
-        currentStep: 0,
-        totalSteps: 0,
-        loss: null,
-        globalPercent: 0,
-      },
-      logs: [],
-      startedAt: new Date().toISOString(),
-      errorMessage: null,
-    };
+      const { job_id } = await start({
+        config_file: configFile,
+        working_dir: configPath,
+        tub: cfg.tub || undefined,
+        ssh: {
+          host: cfg.host,
+          user: cfg.user,
+          password: cfg.password,
+        },
+      });
 
-    setTrainingJob(job);
-    setActiveTraining(job_id, mode);
-    connectSSE(job_id, job);
-  }, [trainingJob, configPath, setTrainingJob, setActiveTraining, connectSSE]);
+      const job: TrainingJob = {
+        id: job_id,
+        mode,
+        status: 'running',
+        progress: {
+          currentEpoch: 0,
+          totalEpochs: 0,
+          currentStep: 0,
+          totalSteps: 0,
+          loss: null,
+          globalPercent: 0,
+        },
+        logs: [],
+        startedAt: new Date().toISOString(),
+        errorMessage: null,
+      };
+
+      setTrainingJob(job);
+      setActiveTraining(job_id, mode);
+      if (mountedRef.current) connectSSE(job_id, job);
+    } finally {
+      startInFlightRef.current = false;
+    }
+  }, [configPath, setTrainingJob, setActiveTraining, connectSSE, tryBeginStart]);
 
   const startOnline = useCallback(async (cfg: TrainerOnlineConfig) =>
     startSshTraining('online', 'train_online.conf', cfg, startOnlineTrain),
@@ -239,7 +271,9 @@ export function useTrainingJob() {
     if (!trainingJob || trainingJob.status !== 'running') {
       return;
     }
-    await stopTrain(trainingJob.id);
+    const jobId = trainingJob.id;
+    await stopTrain(jobId);
+    if (useStore.getState().trainingJob?.id !== jobId) return;
     finishTrainingJob('stopped');
     if (eventSourceRef.current) {
       eventSourceRef.current.close();

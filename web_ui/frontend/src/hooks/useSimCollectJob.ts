@@ -51,12 +51,20 @@ export const useSimCollectJob = () => {
   const eventSourceRef = useRef<EventSource | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const jobRef = useRef<SimCollectJobView | null>(null);
+  const startInFlightRef = useRef(false);
+  const generationRef = useRef(0);
+  const subscriptionGenerationRef = useRef(0);
 
-  useEffect(() => {
-    jobRef.current = job;
-  }, [job]);
+  const updateJob = useCallback((
+    update: SimCollectJobView | null | ((prev: SimCollectJobView | null) => SimCollectJobView | null),
+  ) => {
+    const next = typeof update === 'function' ? update(jobRef.current) : update;
+    jobRef.current = next;
+    setJob(next);
+  }, []);
 
   const clearSubscriptions = useCallback(() => {
+    subscriptionGenerationRef.current += 1;
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
       eventSourceRef.current = null;
@@ -68,7 +76,10 @@ export const useSimCollectJob = () => {
   }, []);
 
   const applyStatus = useCallback((status: SimCollectStatus) => {
-    setJob({
+    const current = jobRef.current;
+    if (!current || current.jobId !== status.job_id) return;
+    if (isTerminal(current.status) && !isTerminal(status.status)) return;
+    updateJob({
       jobId: status.job_id,
       status: status.status,
       step: status.step ?? 0,
@@ -79,19 +90,29 @@ export const useSimCollectJob = () => {
       error: status.error ?? null,
       logs: status.logs ?? [],
     });
-  }, []);
+  }, [updateJob]);
 
   const pollStatus = useCallback((jobId: string) => {
+    if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    const generation = subscriptionGenerationRef.current;
+    let inFlight = false;
+
     const loadStatus = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const status = await getSimCollectStatus(jobId);
+        if (generation !== subscriptionGenerationRef.current || jobRef.current?.jobId !== jobId) return;
         applyStatus(status);
         if (isTerminal(status.status)) {
           clearSubscriptions();
         }
       } catch (error) {
-        setJob((prev) => (prev ? { ...prev, error: getApiErrorMessage(error) } : prev));
+        if (generation !== subscriptionGenerationRef.current || jobRef.current?.jobId !== jobId) return;
+        updateJob((prev) => (prev ? { ...prev, error: getApiErrorMessage(error) } : prev));
         clearSubscriptions();
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -99,7 +120,7 @@ export const useSimCollectJob = () => {
     pollTimerRef.current = setInterval(() => {
       void loadStatus();
     }, 2000);
-  }, [applyStatus, clearSubscriptions]);
+  }, [applyStatus, clearSubscriptions, updateJob]);
 
   const subscribeEvents = useCallback((jobId: string) => {
     clearSubscriptions();
@@ -107,12 +128,14 @@ export const useSimCollectJob = () => {
     eventSourceRef.current = eventSource;
 
     eventSource.onmessage = (event) => {
+      const current = jobRef.current;
+      if (!current || current.jobId !== jobId || isTerminal(current.status)) return;
       try {
         const data = JSON.parse(event.data) as SimCollectEvent;
         if (data.type === 'log' && data.line != null) {
-          setJob((prev) => (prev ? { ...prev, logs: [...prev.logs.slice(-199), data.line ?? ''] } : prev));
+          updateJob((prev) => (prev ? { ...prev, logs: [...prev.logs.slice(-199), data.line ?? ''] } : prev));
         } else if (data.type === 'progress') {
-          setJob((prev) => (prev
+          updateJob((prev) => (prev
             ? {
                 ...prev,
                 step: typeof data.step === 'number' ? data.step : prev.step,
@@ -123,7 +146,8 @@ export const useSimCollectJob = () => {
             : prev));
         } else if (data.type === 'status' && data.status) {
           const nextStatus = data.status;
-          setJob((prev) => (prev
+          if (isTerminal(current.status) && !isTerminal(nextStatus)) return;
+          updateJob((prev) => (prev
             ? {
                 ...prev,
                 status: nextStatus,
@@ -152,10 +176,15 @@ export const useSimCollectJob = () => {
   }, [applyStatus, clearSubscriptions, pollStatus]);
 
   const start = useCallback(async (params: SimCollectStartParams = {}) => {
-    clearSubscriptions();
+    const current = jobRef.current;
+    if (startInFlightRef.current || (current && !isTerminal(current.status))) return;
+    startInFlightRef.current = true;
+    const generation = ++generationRef.current;
     try {
       const result = await startSimCollect(params);
-      setJob({
+      if (generation !== generationRef.current) return;
+      clearSubscriptions();
+      updateJob({
         jobId: result.job_id,
         status: result.status,
         step: 0,
@@ -168,10 +197,13 @@ export const useSimCollectJob = () => {
       });
       subscribeEvents(result.job_id);
     } catch (error) {
+      if (generation !== generationRef.current) return;
+      const latest = jobRef.current;
+      if (latest && latest.jobId !== null) return;
       const message = axios.isAxiosError(error) && error.response?.status === 409
         ? t('drive.simCollectAlreadyRunning')
         : getApiErrorMessage(error);
-      setJob({
+      updateJob({
         jobId: null,
         status: 'error',
         step: 0,
@@ -182,8 +214,10 @@ export const useSimCollectJob = () => {
         error: message,
         logs: [],
       });
+    } finally {
+      startInFlightRef.current = false;
     }
-  }, [clearSubscriptions, subscribeEvents, t]);
+  }, [clearSubscriptions, subscribeEvents, t, updateJob]);
 
   const stop = useCallback(async () => {
     const jobId = jobRef.current?.jobId;
@@ -192,16 +226,21 @@ export const useSimCollectJob = () => {
       await stopSimCollect(jobId);
       // 终态由 SSE status 事件（或轮询兜底）推送，这里不本地改状态
     } catch (error) {
-      setJob((prev) => (prev ? { ...prev, error: getApiErrorMessage(error) } : prev));
+      if (jobRef.current?.jobId !== jobId) return;
+      updateJob((prev) => (prev ? { ...prev, error: getApiErrorMessage(error) } : prev));
     }
-  }, []);
+  }, [updateJob]);
 
   const reset = useCallback(() => {
+    generationRef.current += 1;
     clearSubscriptions();
-    setJob(null);
-  }, [clearSubscriptions]);
+    updateJob(null);
+  }, [clearSubscriptions, updateJob]);
 
-  useEffect(() => clearSubscriptions, [clearSubscriptions]);
+  useEffect(() => () => {
+    generationRef.current += 1;
+    clearSubscriptions();
+  }, [clearSubscriptions]);
 
   return { job, start, stop, reset };
 };
