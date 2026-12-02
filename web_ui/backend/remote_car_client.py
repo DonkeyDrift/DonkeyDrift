@@ -70,6 +70,15 @@ def validate_remote_name(name: str) -> str:
     return validate_remote_path(value)
 
 
+def quote_remote_path(path: str) -> str:
+    value = validate_remote_path(path)
+    if value == "~":
+        return '"$HOME"'
+    if value.startswith("~/"):
+        return '"$HOME"/' + shlex.quote(value[2:])
+    return shlex.quote(value)
+
+
 def remote_join(*parts: str) -> str:
     cleaned = [validate_remote_path(part).rstrip("/") for part in parts if part]
     if not cleaned:
@@ -162,10 +171,10 @@ def build_remote_drive_start_command(
         model_name = validate_remote_name(pilot)
         if not model_type:
             raise ValueError("选择 pilot 时必须提供模型类型")
-        parts.extend(["--type", shlex.quote(model_type), "--model", shlex.quote(remote_join(car_dir, "models", model_name))])
+        parts.extend(["--type", shlex.quote(model_type), "--model", f"./models/{shlex.quote(model_name)}"])
     drive_command = " ".join(parts)
     remote_command = (
-        f"cd {shlex.quote(car_dir)} && "
+        f"cd {quote_remote_path(car_dir)} || exit 1; "
         f"nohup {drive_command} > .donkeycar_drive.log 2>&1 & "
         "pid=$!; "
         "echo \"$pid\" > .donkeycar_drive.pid; "
@@ -179,7 +188,7 @@ def build_remote_drive_stop_command(config: ConnectorConfig, pid: int) -> list[s
         raise ValueError("PID 无效")
     car_dir = validate_remote_path(config.car_dir)
     remote_command = " && ".join([
-        f"cd {shlex.quote(car_dir)}",
+        f"cd {quote_remote_path(car_dir)} || exit 1",
         "car_dir=$(pwd -P)",
         f"pid={pid}",
         "if [ -f .donkeycar_drive.pid ]; then file_pid=$(cat .donkeycar_drive.pid); if [ \"$file_pid\" != \"$pid\" ]; then echo 'PID 与 .donkeycar_drive.pid 不匹配，已拒绝停止'; exit 1; fi; fi",
@@ -253,7 +262,7 @@ class RemoteCarClient:
 
     def list_remote_dir(self, path: str) -> list[str]:
         remote_path = validate_remote_path(path)
-        command = [*build_ssh_base(self.config), f"ls -1 {shlex.quote(remote_path)}"]
+        command = [*build_ssh_base(self.config), f"ls -1 {quote_remote_path(remote_path)}"]
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
         except FileNotFoundError as exc:
