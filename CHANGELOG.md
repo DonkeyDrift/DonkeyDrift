@@ -1,5 +1,9 @@
 ## 2026-11-30 (317)
 
+- fix(trainer): 训练启动互斥，旧恢复/SSE 不再覆盖新任务（Issue #608）
+  - `web_ui/frontend/src/hooks/useTrainingJob.ts`：启动流程增加同步锁与 generation；rehydrate 应用前校验 active id、当前 job 与挂载状态；SSE 消息按 job id 过滤，停止响应也只结束原任务。
+  - `web_ui/frontend/src/hooks/useTrainingJob.test.ts`：新增双击启动、乱序 rehydrate、旧 SSE 消息三类回归；修复前 3 failed，修复后通过。
+  - 验证：训练 Hook **9 passed**。
 - safety(drive): 键盘驾驶禁用或卸载时立即回零（Issue #607）
   - `web_ui/frontend/src/hooks/useKeyboardDrive.ts`：effect cleanup 取消 RAF、清除四键与舵角/油门引用，并发送一次 `(0, 0)`；重新启用从零开始，不再残留旧油门。
   - `web_ui/frontend/src/hooks/useKeyboardDrive.test.tsx`：新增加用中禁用、卸载两条回归；修复前均保留非零油门，修复后通过。
