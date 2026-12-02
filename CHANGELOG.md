@@ -5,6 +5,30 @@
   - `web_ui/frontend/src/pages/PilotArenaPage.test.tsx`：新增加载 A 期间切换 B 的乱序回归；修复前选择回退到 A，修复后保留 B 并释放 A。
   - 验证：竞技场页面 **7 passed**，TypeScript 检查通过。
 
+- fix(config): 过期自动加载不再覆盖手动选择的新配置（Issue #610）
+  - `web_ui/frontend/src/hooks/useConfigAutoLoad.ts`：配置加载增加 request generation 与当前 configPath/config 身份校验；旧响应不能 setConfig、加载 tub、写 error 或结束新任务的 loading。
+  - `web_ui/frontend/src/hooks/useConfigAutoLoad.test.tsx`：新增自动加载 A 未返回时手动选择 B 的乱序回归；修复前 A 覆盖 B，修复后通过。
+  - 验证：配置自动加载 **18 passed**，TypeScript 检查通过。
+
+- fix(sim-collect): 启动/轮询串行化并保持终态单调（Issue #609）
+  - `web_ui/frontend/src/hooks/useSimCollectJob.ts`：启动增加同步锁与 generation；轮询同一时间只允许一个在途请求，订阅清理使旧响应失效；按 job id 过滤更新，终态不再被旧 running/409 回退。
+  - `web_ui/frontend/src/hooks/useSimCollectJob.test.ts`：新增双击启动、旧轮询覆盖终态、终态后 409、轮询叠加四类回归；修复前 4 failed，修复后通过。
+  - 验证：模拟采集 Hook **4 passed**，TypeScript 检查通过。
+
+- fix(trainer): 训练启动互斥，旧恢复/SSE 不再覆盖新任务（Issue #608）
+  - `web_ui/frontend/src/hooks/useTrainingJob.ts`：启动流程增加同步锁与 generation；rehydrate 应用前校验 active id、当前 job 与挂载状态；SSE 消息按 job id 过滤，停止响应也只结束原任务。
+  - `web_ui/frontend/src/hooks/useTrainingJob.test.ts`：新增双击启动、乱序 rehydrate、旧 SSE 消息三类回归；修复前 3 failed，修复后通过。
+  - 验证：训练 Hook **9 passed**。
+- safety(drive): 键盘驾驶禁用或卸载时立即回零（Issue #607）
+  - `web_ui/frontend/src/hooks/useKeyboardDrive.ts`：effect cleanup 取消 RAF、清除四键与舵角/油门引用，并发送一次 `(0, 0)`；重新启用从零开始，不再残留旧油门。
+  - `web_ui/frontend/src/hooks/useKeyboardDrive.test.tsx`：新增加用中禁用、卸载两条回归；修复前均保留非零油门，修复后通过。
+  - 验证：键盘驾驶 **8 passed**。
+- fix(connector): 远程车辆默认家目录正确展开，启动失败不再伪装成功（Issue #605）
+  - `web_ui/backend/remote_car_client.py`：远端 shell 路径引用将 `~`/`~/...` 展开为 `"$HOME"`；启动命令改为 `cd ... || exit 1`，避免 `cd` 失败被 `&& ... &` 后台化后仍写入并回显 PID；启动、停止与目录列表统一使用安全路径引用。
+  - `web_ui/backend/remote_car_client.py`：选择 pilot 后因已进入车辆目录，改用相对路径 `./models/<name>`，不再依赖远端对带引号的 `~` 路径二次展开。
+  - `web_ui/backend/tests/test_connector.py`：新增默认家目录展开与 `cd` 失败不被背景化回归，更新启动/停止路径断言；修复前 3 failed，修复后通过。
+  - 验证：连接器 **37 passed**。
+
 ## 2026-11-30 (316)
 
 - safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
