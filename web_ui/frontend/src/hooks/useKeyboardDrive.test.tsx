@@ -3,8 +3,8 @@ import { act, render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useKeyboardDrive } from './useKeyboardDrive';
 
-const HookProbe: React.FC<{ onChange: (a: number, t: number) => void }> = ({ onChange }) => {
-  useKeyboardDrive({ enabled: true, onChange });
+const HookProbe: React.FC<{ onChange: (a: number, t: number) => void; enabled?: boolean }> = ({ onChange, enabled = true }) => {
+  useKeyboardDrive({ enabled, onChange });
   return null;
 };
 
@@ -55,6 +55,36 @@ describe('useKeyboardDrive', () => {
       window.dispatchEvent(new Event('blur'));
     });
     await waitFor(() => expect(lastCall(onChange)[1]).toBe(0), { timeout: 2000 });
+  });
+
+  it('禁用时立即回零，重新启用不残留旧油门', async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<HookProbe onChange={onChange} />);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i' }));
+    });
+    await waitFor(() => expect(lastCall(onChange)[1]).toBeGreaterThan(0.1));
+
+    rerender(<HookProbe onChange={onChange} enabled={false} />);
+    expect(lastCall(onChange)).toEqual([0, 0]);
+
+    rerender(<HookProbe onChange={onChange} enabled />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(lastCall(onChange)).toEqual([0, 0]);
+  });
+
+  it('卸载时立即回零，避免最后命令残留', async () => {
+    const onChange = vi.fn();
+    const { unmount } = render(<HookProbe onChange={onChange} />);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i' }));
+    });
+    await waitFor(() => expect(lastCall(onChange)[1]).toBeGreaterThan(0.1));
+
+    unmount();
+    expect(lastCall(onChange)).toEqual([0, 0]);
   });
 
   it.each(['input', 'textarea', 'contenteditable'] as const)(
