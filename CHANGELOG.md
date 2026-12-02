@@ -1,3 +1,11 @@
+## 2026-11-30 (317)
+
+- fix(connector): 远程车辆默认家目录正确展开，启动失败不再伪装成功（Issue #605）
+  - `web_ui/backend/remote_car_client.py`：远端 shell 路径引用将 `~`/`~/...` 展开为 `"$HOME"`；启动命令改为 `cd ... || exit 1`，避免 `cd` 失败被 `&& ... &` 后台化后仍写入并回显 PID；启动、停止与目录列表统一使用安全路径引用。
+  - `web_ui/backend/remote_car_client.py`：选择 pilot 后因已进入车辆目录，改用相对路径 `./models/<name>`，不再依赖远端对带引号的 `~` 路径二次展开。
+  - `web_ui/backend/tests/test_connector.py`：新增默认家目录展开与 `cd` 失败不被背景化回归，更新启动/停止路径断言；修复前 3 failed，修复后通过。
+  - 验证：连接器 **37 passed**。
+
 ## 2026-11-30 (316)
 
 - safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
