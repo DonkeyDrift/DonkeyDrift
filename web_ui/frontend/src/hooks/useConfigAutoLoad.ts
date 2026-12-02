@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n';
  */
 
 let latestTubLoadRequest = 0;
+let latestConfigLoadRequest = 0;
 
 /**
  * 尝试加载 tubPath 下最新的子 tub（新版滚动录制按 tub_序号_日期 把真实录制
@@ -114,16 +115,25 @@ export async function autoLoadTubFor(carPath: string) {
 }
 
 async function loadProject(path: string, t: (key: string) => string) {
+  const requestId = ++latestConfigLoadRequest;
+  const isCurrentRequest = () => {
+    if (requestId !== latestConfigLoadRequest) return false;
+    const state = useStore.getState();
+    return state.configPath === path || (!state.configPath && !state.config);
+  };
   const { setConfig, setError, setLoading } = useStore.getState();
   setLoading(true);
   try {
     const data = await loadConfig(path);
+    if (!isCurrentRequest()) return;
     setConfig(data.config, path);
+    if (!isCurrentRequest()) return;
     await autoLoadTubFor(path);
   } catch (err: unknown) {
+    if (!isCurrentRequest()) return;
     setError(getApiErrorMessage(err, t('common.configLoader.failedToLoad')));
   } finally {
-    setLoading(false);
+    if (isCurrentRequest()) setLoading(false);
   }
 }
 

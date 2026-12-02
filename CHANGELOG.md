@@ -1,5 +1,10 @@
 ## 2026-11-30 (317)
 
+- fix(config): 过期自动加载不再覆盖手动选择的新配置（Issue #610）
+  - `web_ui/frontend/src/hooks/useConfigAutoLoad.ts`：配置加载增加 request generation 与当前 configPath/config 身份校验；旧响应不能 setConfig、加载 tub、写 error 或结束新任务的 loading。
+  - `web_ui/frontend/src/hooks/useConfigAutoLoad.test.tsx`：新增自动加载 A 未返回时手动选择 B 的乱序回归；修复前 A 覆盖 B，修复后通过。
+  - 验证：配置自动加载 **18 passed**，TypeScript 检查通过。
+
 - fix(sim-collect): 启动/轮询串行化并保持终态单调（Issue #609）
   - `web_ui/frontend/src/hooks/useSimCollectJob.ts`：启动增加同步锁与 generation；轮询同一时间只允许一个在途请求，订阅清理使旧响应失效；按 job id 过滤更新，终态不再被旧 running/409 回退。
   - `web_ui/frontend/src/hooks/useSimCollectJob.test.ts`：新增双击启动、旧轮询覆盖终态、终态后 409、轮询叠加四类回归；修复前 4 failed，修复后通过。
