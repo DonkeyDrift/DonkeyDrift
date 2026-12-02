@@ -193,9 +193,21 @@ def test_build_remote_drive_start_command_injects_bridge_url_safely():
     assert "nohup env DRIVE_API_SERVER_URL=" in remote_command
     assert "nohup DRIVE_API_SERVER_URL=" not in remote_command
     assert "--type tflite_linear" in remote_command
-    assert "--model '~/mycar/models/pilot.tflite'" in remote_command
+    assert "--model ./models/pilot.tflite" in remote_command
     assert ".donkeycar_drive.pid" in remote_command
     assert "echo \"$pid\"" in remote_command
+
+
+def test_default_home_path_is_expanded_before_backgrounding():
+    from remote_car_client import ConnectorConfig, build_remote_drive_start_command
+
+    command = build_remote_drive_start_command(
+        ConnectorConfig(host="car.local", user="pi", car_dir="~/mycar")
+    )
+    remote_command = command[-1]
+    assert 'cd "$HOME"/mycar || exit 1;' in remote_command
+    assert "cd '~/mycar'" not in remote_command
+    assert "&& nohup" not in remote_command
 
 
 def test_build_remote_drive_stop_command_validates_process_before_kill():
@@ -207,6 +219,7 @@ def test_build_remote_drive_stop_command_validates_process_before_kill():
     remote_command = command[-1]
 
     assert ".donkeycar_drive.pid" in remote_command
+    assert 'cd "$HOME"/mycar' in remote_command
     assert "ps -p \"$pid\" -o args=" in remote_command
     assert "manage.py drive" in remote_command
     assert "/proc/$pid/cwd" in remote_command
