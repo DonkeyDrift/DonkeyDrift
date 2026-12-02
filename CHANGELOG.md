@@ -1,3 +1,12 @@
+## 2026-12-03 (319)
+
+- fix(mypc): 局域网主机训练支持 Windows 原生 SSH，全链路在 GitHub Windows runner 实测（Issue #375）
+  - `donkeycar/management/train_online.py` / `web_ui/backend/web_online_trainer.py`：连接后探测远端 shell，Windows 远端（cmd）自动改用 PowerShell 执行命令——`~` 展开走 `$HOME`、目录检查 `Test-Path`、列目录 `Get-ChildItem`、建车 `python -m donkeycar.management.base`、tar 解包与 `cd` 分号串接、资源检查 `Get-PSDrive`/`Win32_OperatingSystem`、清理 `Remove-Item`、停止训练按命令行过滤终止 python 进程。
+  - `web_ui/backend/mypc_probe.py`：Windows 提示更新为原生支持（PowerShell 可用性检查）；donkey CLI 探测改模块入口，规避 conda/venv Scripts 布局差异。
+  - `setup.cfg`：`[pc]` extra 按平台拆分——Linux 保持 TF 2.19 + [and-cuda]，macOS 裸 TF 2.19；Windows 锁 tensorflow==2.10.1（TF ≥2.11 无 Windows 原生轮）+ 不加 tf-keras、pandas<3（numpy<2 兼容）。
+  - 新增 `.github/workflows/mypc-windows-e2e.yml` 与 `web_ui/backend/tests/test_mypc_windows_e2e.py`：windows-latest 开本机 OpenSSH Server，用真实后端代码对 127.0.0.1 跑探测 → 连接 → tub 上传 → 远程训练 → 模型回收。
+  - 验证：mypc 相关单测 141 passed；Windows 全链路由新增 workflow 实测。
+
 ## 2026-11-30 (317)
 
 - safety(updater): 安装器必须匹配组件身份与摘要（Issue #612）

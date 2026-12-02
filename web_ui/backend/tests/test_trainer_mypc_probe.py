@@ -310,7 +310,9 @@ def test_probe_windows_without_wsl():
     assert result.shell == "windows"
     assert result.ok is False
     names = {c.name: c.status for c in result.checks}
-    assert names.get("wsl") == "warn"
+    assert names.get("wsl") == "info"
+    # 原生路径依赖 PowerShell，默认可用
+    assert names.get("powershell") == "ok"
     # python detection still attempts, but all candidates fail
     assert names["python"] == "fail"
 
@@ -443,7 +445,10 @@ def test_windows_probe_uses_shared_venv_and_safe_donkey_exe_commands():
     assert "$HOME" in python_commands[0]
     assert "projects\\DonkeyDrift\\.venv\\Scripts\\python.exe" in python_commands[0]
     cli = next(c for c in decoded if "--help" in c)
-    assert "& 'C:\\Users\\u\\projects\\DonkeyDrift\\.venv\\Scripts\\donkey.exe' --help" in cli
+    # Windows 下用模块入口验证 donkey CLI（不推导 Scripts\donkey.exe，
+    # conda/venv 布局差异不会误判）
+    assert "-m donkeycar.management.base --help" in cli
+    assert "C:\\Users\\u\\projects\\DonkeyDrift\\.venv\\Scripts\\python.exe" in cli
 
 
 def test_posix_python_probe_executes_space_and_substitution_path_literally(tmp_path):

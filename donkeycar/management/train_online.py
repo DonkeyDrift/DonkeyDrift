@@ -61,6 +61,7 @@ class OnlineTrainer:
         self.remote_work_dir = None  # 用于存储动态生成的远程工作目录
         self.log_file = os.path.join("logs", "train_online.log")
         self.data_dir = "./data"  # 训练数据目录，子类可覆盖为指定 tub 路径
+        self._remote_windows = False  # 远端默认 shell 是否为 Windows（连接后探测）
 
     def _log(self, message, success=True):
         timestamp = datetime.now().isoformat()
@@ -274,6 +275,7 @@ class OnlineTrainer:
                 console.print(f"[bold green][OK] SSH 连接到 {host}:22 成功[/bold green]")
                 self._log(f"SSH connected to {host}")
                 self.sftp_client = self.ssh_client.open_sftp()
+                self._detect_remote_shell()
                 return
             except Exception as e:
                 console.print(f"[yellow]连接尝试 {attempt+1}/{retries} 失败: {e}[/yellow]")
@@ -282,13 +284,49 @@ class OnlineTrainer:
         self._log("SSH connection failed after retries", success=False)
         raise ConnectionError(f"Failed to connect to {host} after {retries} attempts")
 
+    def _detect_remote_shell(self):
+        """连接后探测远端默认 shell：POSIX（有 uname）还是 Windows（cmd）。
+
+        结果存到 ``self._remote_windows``；后续所有远端命令经 ``_remote_cmd``
+        包装，在 Windows 远端自动改用 PowerShell 语法，使 mypc 训练管线
+        在 Windows 原生 OpenSSH（默认 cmd shell）下可用（Issue #375）。
+        """
+        self._remote_windows = False
+        try:
+            stdin, stdout, stderr = self.ssh_client.exec_command("uname -s")
+            if stdout.channel.recv_exit_status() != 0:
+                self._remote_windows = True
+        except Exception:
+            self._remote_windows = False
+        if self._remote_windows:
+            console.print("[yellow]检测到 Windows 远端（默认 shell 为 cmd），远端命令将改用 PowerShell。[/yellow]")
+
+    def _remote_cmd(self, cmd: str) -> str:
+        """把 POSIX 命令包装成远端可执行形式（Windows 走 PowerShell）。"""
+        if not self._remote_windows:
+            return cmd
+        return f'powershell -NoProfile -NonInteractive -Command "{cmd}"'
+
+    def _ps_quote(self, path: str) -> str:
+        """PowerShell 单引号引用（字面量，安全处理空格与反斜杠）。"""
+        return "'" + path.replace("'", "''") + "'"
+
     def _resolve_remote_path(self, path):
         """
         Resolve remote path (especially ~ expansion) using SSH shell.
         """
         if not path.startswith("~"):
             return path
-        
+
+        if self._remote_windows:
+            # Windows cmd 不展开 ~；PowerShell 的 $HOME 即用户主目录
+            stdin, stdout, stderr = self.ssh_client.exec_command(
+                'powershell -NoProfile -NonInteractive -Command "$HOME"')
+            home = stdout.read().decode().strip()
+            if home:
+                return path.replace("~", home, 1)
+            return path
+
         # Execute echo expansion on remote
         stdin, stdout, stderr = self.ssh_client.exec_command(f"echo {path}")
         resolved_path = stdout.read().decode().strip()
@@ -351,38 +389,57 @@ class OnlineTrainer:
 
         parent_dir_raw = self.get_config_value("remote_dir_base")
         parent_dir = self._resolve_remote_path(parent_dir_raw)
+        if self._remote_windows:
+            # 统一成正斜杠：SFTP（OpenSSH）只认 /，PowerShell 两者都接受
+            parent_dir = parent_dir.replace("\\", "/")
 
         # 1. 检查父级目录是否存在且可写
-        check_cmd = f"test -d {parent_dir} && test -w {parent_dir}"
-        stdin, stdout, stderr = self.ssh_client.exec_command(check_cmd)
+        if self._remote_windows:
+            check_cmd = (
+                f'if (Test-Path {self._ps_quote(parent_dir)}) {{ exit 0 }} else {{ exit 1 }}'
+            )
+        else:
+            check_cmd = f"test -d {parent_dir} && test -w {parent_dir}"
+        stdin, stdout, stderr = self.ssh_client.exec_command(self._remote_cmd(check_cmd))
         if stdout.channel.recv_exit_status() != 0:
             self._log(f"Parent directory {parent_dir} not writable or does not exist", success=False)
             raise PermissionError(f"远程父目录 {parent_dir} 不存在或不可写")
 
         # 2. 获取现有的子目录列表
-        ls_cmd = f"ls -1 {parent_dir}"
-        stdin, stdout, stderr = self.ssh_client.exec_command(ls_cmd)
+        if self._remote_windows:
+            ls_cmd = f"Get-ChildItem -Name {self._ps_quote(parent_dir)}"
+        else:
+            ls_cmd = f"ls -1 {parent_dir}"
+        stdin, stdout, stderr = self.ssh_client.exec_command(self._remote_cmd(ls_cmd))
         existing_names = stdout.read().decode().strip().split('\n')
         
         # 3. 尝试生成并创建目录（带重试机制）
         retries = 3
         python_path = self.get_config_value("python_path")
         python_path_resolved = self._resolve_remote_path(python_path)
-        # 假设 donkey 命令在 python 同级目录
-        if "/" in python_path_resolved:
-            donkey_bin = python_path_resolved.rsplit('/', 1)[0] + "/donkey"
-        else:
-            donkey_bin = "donkey" # Fallback
 
         for attempt in range(retries):
             new_name = self._generate_workspace_name(existing_names)
             full_path = f"{parent_dir}/{new_name}".replace("//", "/")
-            
+
             console.print(f"尝试创建远程工作目录: {full_path} (尝试 {attempt+1}/{retries})...")
-            
-            create_cmd = f"{donkey_bin} createcar --path {full_path}"
-            
-            stdin, stdout, stderr = self.ssh_client.exec_command(create_cmd)
+
+            if self._remote_windows:
+                # Windows：直接用探测到的解释器跑 createcar 模块，避免推导
+                # Scripts\donkey.exe 在不同环境（conda/venv）布局不同
+                create_cmd = (
+                    f"& {self._ps_quote(python_path_resolved)} -m donkeycar.management.base "
+                    f"createcar --path {self._ps_quote(full_path)}"
+                )
+            else:
+                # 假设 donkey 命令在 python 同级目录
+                if "/" in python_path_resolved:
+                    donkey_bin = python_path_resolved.rsplit('/', 1)[0] + "/donkey"
+                else:
+                    donkey_bin = "donkey"  # Fallback
+                create_cmd = f"{donkey_bin} createcar --path {full_path}"
+
+            stdin, stdout, stderr = self.ssh_client.exec_command(self._remote_cmd(create_cmd))
             exit_status = stdout.channel.recv_exit_status()
             
             if exit_status == 0:
@@ -503,8 +560,13 @@ class OnlineTrainer:
 
         # 2. Extract
         console.print("正在远程解压数据...")
-        cmd_extract = f"tar -xzf {remote_dir}/{filename} -C {remote_dir}"
-        stdin, stdout, stderr = self.ssh_client.exec_command(cmd_extract)
+        if self._remote_windows:
+            # Windows 10+ 自带 bsdtar，PowerShell 下同样可用
+            cmd_extract = (f"tar -xzf {self._ps_quote(remote_dir + '/' + filename)} "
+                           f"-C {self._ps_quote(remote_dir)}")
+        else:
+            cmd_extract = f"tar -xzf {remote_dir}/{filename} -C {remote_dir}"
+        stdin, stdout, stderr = self.ssh_client.exec_command(self._remote_cmd(cmd_extract))
         if stdout.channel.recv_exit_status() != 0:
              err = stderr.read().decode()
              self._log(f"Remote extraction failed: {err}", success=False)
@@ -513,10 +575,16 @@ class OnlineTrainer:
         # 3. Train
         console.print(f"正在启动云端训练 (Python: {python_path})...")
         # Fix: Use train.py instead of manage.py train
-        cmd_train = f"cd {remote_dir} && {python_path} train.py --tubs ./data --model ./models/{model_name} --type linear"
+        if self._remote_windows:
+            # PowerShell 没有 &&（5.1），用分号串接；python 路径加引号防空格
+            cmd_train = (f"cd {self._ps_quote(remote_dir)}; "
+                         f"& {self._ps_quote(python_path)} train.py --tubs ./data "
+                         f"--model ./models/{model_name} --type linear")
+        else:
+            cmd_train = f"cd {remote_dir} && {python_path} train.py --tubs ./data --model ./models/{model_name} --type linear"
         
         # We need to stream output
-        stdin, stdout, stderr = self.ssh_client.exec_command(cmd_train, get_pty=True)
+        stdin, stdout, stderr = self.ssh_client.exec_command(self._remote_cmd(cmd_train), get_pty=True)
         
         start_time = time.time()
         training_finished = False
@@ -696,6 +764,35 @@ class OnlineTrainer:
 
     def _check_remote_resources(self, remote_dir):
         console.print("正在检查远程资源...")
+        if self._remote_windows:
+            # Windows 远端：用 PowerShell 查 C 盘剩余空间与可用物理内存
+            try:
+                stdin, stdout, stderr = self.ssh_client.exec_command(
+                    self._remote_cmd("(Get-PSDrive C | Select-Object -ExpandProperty Free)"))
+                free_bytes = stdout.read().decode().strip()
+                if free_bytes and free_bytes.isdigit():
+                    available_mb = int(free_bytes) / 1024 / 1024
+                    if available_mb < 500:
+                        console.print(f"[bold yellow]警告: 远程磁盘空间不足 ({available_mb:.1f} MB)[/bold yellow]")
+                    else:
+                        console.print(f"[green]磁盘空间充足 ({available_mb:.1f} MB)[/green]")
+            except Exception:
+                pass
+            try:
+                stdin, stdout, stderr = self.ssh_client.exec_command(
+                    self._remote_cmd(
+                        "(Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty FreePhysicalMemory)"))
+                free_kb = stdout.read().decode().strip()
+                if free_kb and free_kb.isdigit():
+                    available_mb = int(free_kb) / 1024
+                    if available_mb < 500:
+                        console.print(f"[bold yellow]警告: 远程可用内存较低 ({available_mb:.0f} MB)[/bold yellow]")
+                    else:
+                        console.print(f"[green]内存状态良好 (可用 {available_mb:.0f} MB)[/green]")
+            except Exception:
+                pass
+            return
+
         # Check Disk Space
         stdin, stdout, stderr = self.ssh_client.exec_command(f"df -k {remote_dir} | tail -1 | awk '{{print $4}}'")
         available_kb = stdout.read().decode().strip()
@@ -899,7 +996,11 @@ class OnlineTrainer:
         if self.ssh_client:
             try:
                 if remote_tar_path:
-                    self.ssh_client.exec_command(f"rm {remote_tar_path}")
+                    if self._remote_windows:
+                        self.ssh_client.exec_command(
+                            self._remote_cmd(f"Remove-Item -Force {self._ps_quote(remote_tar_path)}"))
+                    else:
+                        self.ssh_client.exec_command(f"rm {remote_tar_path}")
                 self.ssh_client.close()
                 self._log("Cleanup successful")
             except Exception as e:

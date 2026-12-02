@@ -303,10 +303,11 @@ def _donkey_cli_probe(python_cmd: str, resolved_python: str,
                       shell: str = "posix") -> str:
     """Check the ``donkey`` console script sitting next to the interpreter."""
     if shell == "windows":
-        resolved = ntpath.normpath(resolved_python.replace("/", "\\"))
-        directory = ntpath.dirname(resolved)
-        donkey_bin = ntpath.join(directory, "donkey.exe") if directory else "donkey.exe"
-        return _powershell_probe(f"& {_ps_quote(donkey_bin)} --help")
+        # 不推导 Scripts\donkey.exe：conda（envs\<name>\Scripts）与 venv
+        # （Scripts\）布局不同，推导易错；模块入口在任何布局下都成立。
+        script = (f"{_windows_python_invocation(python_cmd)} "
+                  f"-m donkeycar.management.base --help")
+        return _powershell_probe(script)
     if "/" in resolved_python:
         donkey_bin = resolved_python.rsplit("/", 1)[0] + "/donkey"
     else:
@@ -432,24 +433,39 @@ def _detect_platform(ssh, result: ProbeResult):
         status="warn",
         message="检测到 Windows 目标机（SSH 默认 shell 为 cmd）。",
         hint=(
-            "推荐在 WSL 内安装 donkeycar 并通过 WSL 的 SSH 使用局域网主机训练，"
-            "以兼容训练管线的 POSIX 命令（tar / cd / bash）。"
+            "训练管线现已支持 Windows 原生 SSH（自动改用 PowerShell 执行远端命令，"
+            "Windows 10 1809+ 自带 OpenSSH 与 tar）。"
+            "也可选择在 WSL 内安装 donkeycar 并通过 WSL 的 SSH 训练。"
         ),
     ))
+    # 原生路径依赖 PowerShell：确认可用（Windows 10+ 默认自带 5.1）
+    code, out, _ = _run_remote(ssh, 'powershell -NoProfile -NonInteractive -Command "exit 0"')
+    if code == 0:
+        result.checks.append(ProbeCheck(
+            name="powershell",
+            status="ok",
+            message="检测到可用的 PowerShell，Windows 原生训练命令可用。",
+        ))
+    else:
+        result.checks.append(ProbeCheck(
+            name="powershell",
+            status="warn",
+            message="未检测到可用的 PowerShell。",
+            hint="Windows 原生 SSH 训练需要 PowerShell，请确认系统组件完整。",
+        ))
     # Best-effort WSL detection (available on Windows 10/11)
     code, out, _ = _run_remote(ssh, "wsl.exe -e uname -s")
     if code == 0 and "linux" in out.strip().lower():
         result.checks.append(ProbeCheck(
             name="wsl",
             status="ok",
-            message="检测到可用的 WSL，可在其中训练。",
+            message="检测到可用的 WSL，也可在其中训练。",
         ))
     else:
         result.checks.append(ProbeCheck(
             name="wsl",
-            status="warn",
-            message="未检测到 WSL（或 WSL 未安装）。",
-            hint="Windows 原生 SSH 下训练管线暂不支持，请安装 WSL 并在其中安装 donkeycar。",
+            status="info",
+            message="未检测到 WSL（或 WSL 未安装），将使用 Windows 原生方式。",
         ))
 
 
