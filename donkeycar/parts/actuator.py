@@ -521,15 +521,16 @@ class Adafruit_DCMotor_Hat:
         import atexit
 
         from Adafruit_MotorHAT import Adafruit_DCMotor, Adafruit_MotorHAT
-        
+
         self.FORWARD = Adafruit_MotorHAT.FORWARD
         self.BACKWARD = Adafruit_MotorHAT.BACKWARD
+        self._Adafruit_MotorHAT = Adafruit_MotorHAT
         self.mh = Adafruit_MotorHAT(addr=0x60) 
         
         self.motor = self.mh.getMotor(motor_num)
         self.motor_num = motor_num
         
-        atexit.register(self.turn_off_motors)
+        atexit.register(self.shutdown)
         self.speed = 0
         self.throttle = 0
     
@@ -554,7 +555,7 @@ class Adafruit_DCMotor_Hat:
         
 
     def shutdown(self):
-        self.mh.getMotor(self.motor_num).run(Adafruit_MotorHAT.RELEASE)
+        self.mh.getMotor(self.motor_num).run(self._Adafruit_MotorHAT.RELEASE)
 
 
 #

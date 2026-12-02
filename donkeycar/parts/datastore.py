@@ -376,14 +376,16 @@ class TubWriter(Tub):
 
 class TubReader(Tub):
     def __init__(self, path, *args, **kwargs):
-        super(TubReader, self).__init__(*args, **kwargs)
+        super(TubReader, self).__init__(path, *args, **kwargs)
+        self.ix = 0
 
     def run(self, *args):
         """
         API function needed to use as a Donkey part.
         Accepts keys to read from the tub and retrieves them sequentially.
         """
-        record_dict = self.get_record()
+        record_dict = self.get_record(self.ix)
+        self.ix += 1
         record = [record_dict[key] for key in args]
         return record
 
