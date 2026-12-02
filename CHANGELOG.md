@@ -1,5 +1,10 @@
 ## 2026-11-30 (317)
 
+- safety(updater): 安装器必须匹配组件身份与摘要（Issue #612）
+  - `web_ui/backend/routers/harness_updater.py`：下载时为组件写入本地元数据（component id、文件名、来源 URL、SHA-256）；安装时优先校验元数据与摘要，旧文件仅接受唯一名称匹配，歧义或无法证明身份时拒绝执行。
+  - `web_ui/backend/tests/test_harness_updater.py`：新增无关最新安装器、同组件多版本歧义、元数据摘要防篡改三类回归；修复前失败，修复后通过。
+  - 验证：Harness 更新器 **37 passed**。
+
 - fix(arena): 过期模型加载不再覆盖新选择（Issue #611）
   - `web_ui/frontend/src/pages/PilotArenaPage.tsx`：每个 viewer 增加加载 generation；模型路径/类型变化或移除 viewer 立即使旧加载失效并解除 loading，旧成功响应会卸载过期 pilot，旧失败响应不再写错误。
   - `web_ui/frontend/src/pages/PilotArenaPage.test.tsx`：新增加载 A 期间切换 B 的乱序回归；修复前选择回退到 A，修复后保留 B 并释放 A。
