@@ -1,5 +1,9 @@
 ## 2026-11-30 (317)
 
+- safety(drive): 键盘驾驶禁用或卸载时立即回零（Issue #607）
+  - `web_ui/frontend/src/hooks/useKeyboardDrive.ts`：effect cleanup 取消 RAF、清除四键与舵角/油门引用，并发送一次 `(0, 0)`；重新启用从零开始，不再残留旧油门。
+  - `web_ui/frontend/src/hooks/useKeyboardDrive.test.tsx`：新增加用中禁用、卸载两条回归；修复前均保留非零油门，修复后通过。
+  - 验证：键盘驾驶 **8 passed**。
 - fix(connector): 远程车辆默认家目录正确展开，启动失败不再伪装成功（Issue #605）
   - `web_ui/backend/remote_car_client.py`：远端 shell 路径引用将 `~`/`~/...` 展开为 `"$HOME"`；启动命令改为 `cd ... || exit 1`，避免 `cd` 失败被 `&& ... &` 后台化后仍写入并回显 PID；启动、停止与目录列表统一使用安全路径引用。
   - `web_ui/backend/remote_car_client.py`：选择 pilot 后因已进入车辆目录，改用相对路径 `./models/<name>`，不再依赖远端对带引号的 `~` 路径二次展开。
