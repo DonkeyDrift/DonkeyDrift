@@ -43,7 +43,7 @@ jobs:
 
       - name: 开启本机 OpenSSH Server（密码登录）
         run: |
-          Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.1 | Out-Null
+          Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
           Set-Service -Name sshd -StartupType Automatic
           $pw = ConvertTo-SecureString 'DdMyPcE2e!2026' -AsPlainText -Force
           Set-LocalUser -Name $env:USERNAME -Password $pw
