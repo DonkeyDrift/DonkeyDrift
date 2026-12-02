@@ -1,5 +1,10 @@
 ## 2026-11-30 (317)
 
+- fix(arena): 过期模型加载不再覆盖新选择（Issue #611）
+  - `web_ui/frontend/src/pages/PilotArenaPage.tsx`：每个 viewer 增加加载 generation；模型路径/类型变化或移除 viewer 立即使旧加载失效并解除 loading，旧成功响应会卸载过期 pilot，旧失败响应不再写错误。
+  - `web_ui/frontend/src/pages/PilotArenaPage.test.tsx`：新增加载 A 期间切换 B 的乱序回归；修复前选择回退到 A，修复后保留 B 并释放 A。
+  - 验证：竞技场页面 **7 passed**，TypeScript 检查通过。
+
 - fix(config): 过期自动加载不再覆盖手动选择的新配置（Issue #610）
   - `web_ui/frontend/src/hooks/useConfigAutoLoad.ts`：配置加载增加 request generation 与当前 configPath/config 身份校验；旧响应不能 setConfig、加载 tub、写 error 或结束新任务的 loading。
   - `web_ui/frontend/src/hooks/useConfigAutoLoad.test.tsx`：新增自动加载 A 未返回时手动选择 B 的乱序回归；修复前 A 覆盖 B，修复后通过。
