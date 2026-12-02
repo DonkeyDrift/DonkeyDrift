@@ -81,6 +81,30 @@ class TestTub(unittest.TestCase):
         self.assertEqual(start_len - 5, len(self.tub),
                          "error in deleting 3 last records")
 
+    def test_gray16_png_write(self):
+        """16 位灰度图必须真正落盘为 PNG（修复前 ext= 参数名不符直接 TypeError）。"""
+        import os
+
+        import numpy as np
+        from PIL import Image
+
+        path = tempfile.mkdtemp()
+        try:
+            tub = Tub(path, ['img'], ['gray16_array'])
+            img = np.arange(24, dtype=np.uint16).reshape((4, 6))
+            tub.write_record({'img': img})
+            records = list(tub)
+            assert len(records) == 1
+            name = records[0]['img']
+            image_path = os.path.join(tub.images_base_path, name)
+            assert os.path.exists(image_path)
+            with Image.open(image_path) as saved:
+                assert saved.size == (6, 4)
+                assert np.asarray(saved).dtype == np.uint16
+            tub.close()
+        finally:
+            shutil.rmtree(path)
+
     @classmethod
     def tearDownClass(cls) -> None:
         shutil.rmtree(cls._path)

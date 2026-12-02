@@ -376,14 +376,17 @@ class TubWriter(Tub):
 
 class TubReader(Tub):
     def __init__(self, path, *args, **kwargs):
-        super(TubReader, self).__init__(*args, **kwargs)
+        super(TubReader, self).__init__(path, *args, **kwargs)
+        indexes = self.get_index(shuffled=False)
+        self._read_ix = indexes[0] if indexes else 0
 
     def run(self, *args):
         """
         API function needed to use as a Donkey part.
         Accepts keys to read from the tub and retrieves them sequentially.
         """
-        record_dict = self.get_record()
+        record_dict = self.get_record(self._read_ix)
+        self._read_ix += 1
         record = [record_dict[key] for key in args]
         return record
 
@@ -442,17 +445,17 @@ class TubImageStacker(Tub):
         convert 3 rgb images into grayscale and put them into the 3 channels of
         a single output image
         '''
-        width, height, _ = img_a.shape
+        height, width, _ = img_a.shape
 
         gray_a = self.rgb2gray(img_a)
         gray_b = self.rgb2gray(img_b)
         gray_c = self.rgb2gray(img_c)
         
-        img_arr = np.zeros([width, height, 3], dtype=np.dtype('B'))
+        img_arr = np.zeros([height, width, 3], dtype=np.dtype('B'))
 
-        img_arr[...,0] = np.reshape(gray_a, (width, height))
-        img_arr[...,1] = np.reshape(gray_b, (width, height))
-        img_arr[...,2] = np.reshape(gray_c, (width, height))
+        img_arr[...,0] = np.reshape(gray_a, (height, width))
+        img_arr[...,1] = np.reshape(gray_b, (height, width))
+        img_arr[...,2] = np.reshape(gray_c, (height, width))
 
         return img_arr
 
@@ -477,7 +480,7 @@ class TubImageStacker(Tub):
                     data[key] = val
                 elif typ == 'image_array':
                     img = self.stack3Images(data_ch0[key], data_ch1[key], data[key])
-                    val = np.array(img)
+                    data[key] = np.array(img)
 
         return data
 

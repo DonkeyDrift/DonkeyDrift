@@ -1,3 +1,15 @@
+## 2026-12-02 (318)
+
+- fix(donkeycar): 核心部件审计修复 8 项——Tub gray16 写盘、StereoPair/ImgStack、TubReader、RS_T265、MotorHAT 关机、robohat 与局域网发现（Issue #586）
+  - `donkeycar/parts/tub_v2.py`：gray16 落盘改用 `_image_file_name(..., extension='.png')`，修复 ext 参数名不符导致的 TypeError。
+  - `donkeycar/parts/image.py`：StereoPair 导入 `rgb2gray`、修正宽高互换、灰度差先转有符号再取绝对值防回绕、缺图返回 None；ImgStack 修正宽高互换。
+  - `donkeycar/parts/datastore.py`：TubReader 把 path 传给基类并按读游标顺序读取；TubImageStacker 的 stack3Images 修正宽高互换、image_array 堆叠结果写回 data。
+  - `donkeycar/parts/realsense2.py`：RS_T265.run 把 enc_vel_ms 传给 run_threaded。
+  - `donkeycar/parts/actuator.py`：Adafruit_DCMotor_Hat 在 __init__ 保存 RELEASE 常量，shutdown 不再 NameError；atexit 改注册 shutdown。
+  - `donkeycar/contrib/robohat/`：6 处 `bytearray('')` 改为 `bytearray()`，py_compile 通过。
+  - `donkeycar/launcher/dc_discovery.py`：补 `import socket`，UDP 选路探测不再恒抛 NameError。
+  - 验证：新增/扩展 6 个测试文件（gray16 落盘、StereoPair/ImgStack、TubReader、RS_T265 mock、MotorHAT 关机、dc_discovery UDP 探测），相关子集 60 passed。
+
 ## 2026-11-30 (317)
 
 - safety(updater): 安装器必须匹配组件身份与摘要（Issue #612）

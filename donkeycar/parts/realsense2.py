@@ -113,7 +113,7 @@ class RS_T265(object):
     def run(self, enc_vel_ms):
         self.enc_vel_ms = enc_vel_ms
         self.poll()
-        return self.run_threaded()
+        return self.run_threaded(enc_vel_ms)
 
     def shutdown(self):
         self.running = False

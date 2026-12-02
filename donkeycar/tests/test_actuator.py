@@ -1,5 +1,9 @@
 from .setup import on_pi
 
+import sys
+import types
+from unittest.mock import MagicMock
+
 from donkeycar.parts.actuator import (
     Arduino, ArdImu, PCA9685, PWMSteering, PWMThrottle,
     ArdPWMSteering, ArdPWMThrottle, ArdModeCmd,
@@ -490,3 +494,21 @@ def test_ard_mode_cmd_requires_controller():
     with pytest.raises(ValueError):
         ArdModeCmd(controller=None)
 
+
+
+def test_dcmotor_hat_shutdown_uses_saved_release(monkeypatch):
+    """关机必须走实例保存的 RELEASE 常量，不得引用仅在 __init__ 局部导入的类名。"""
+    fake = types.ModuleType('Adafruit_MotorHAT')
+    hat = MagicMock()
+    hat.FORWARD = 1
+    hat.BACKWARD = 2
+    hat.RELEASE = 3
+    hat.return_value = hat
+    fake.Adafruit_DCMotor = MagicMock()
+    fake.Adafruit_MotorHAT = hat
+    monkeypatch.setitem(sys.modules, 'Adafruit_MotorHAT', fake)
+
+    from donkeycar.parts.actuator import Adafruit_DCMotor_Hat
+    motor = Adafruit_DCMotor_Hat(motor_num=1)
+    motor.shutdown()
+    motor.mh.getMotor.return_value.run.assert_called_once_with(3)

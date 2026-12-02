@@ -207,3 +207,23 @@ class TestFindDrifterConsole:
 
         assert dc_discovery.find_drifter_console() is None
         assert dc_discovery._cache["url"] is None
+
+
+def test_local_lan_ip_has_socket_import():
+    """修复前模块未 import socket，UDP 选路探测恒抛 NameError 被吞。"""
+    assert hasattr(dc_discovery, 'socket')
+
+
+def test_local_lan_ip_udp_probe_returns_ip(monkeypatch):
+    from donkeycar.parts import provisioning
+
+    fake_sock = MagicMock()
+    fake_sock.getsockname.return_value = ('192.168.5.7', 0)
+    fake_socket_module = MagicMock()
+    fake_socket_module.AF_INET = 2
+    fake_socket_module.SOCK_DGRAM = 2
+    fake_socket_module.socket.return_value = fake_sock
+    monkeypatch.setattr(dc_discovery, 'socket', fake_socket_module)
+    monkeypatch.setattr(provisioning, 'detect_lan_ip', lambda: None)
+
+    assert dc_discovery._local_lan_ip() == '192.168.5.7'
