@@ -532,3 +532,21 @@ def test_probe_reports_connection_loss_not_windows():
     assert result.shell == "unknown"
     assert any(c.status == "error" and "中断" in c.message for c in result.checks), \
         "必须是连接中断诊断，而不是 Windows 建议"
+
+
+def test_probe_windows_with_git_for_windows_uname():
+    """Git for Windows 的 uname 返回 MSYS_NT 且退出码 0，必须按 Windows 处理。"""
+    cmds = {
+        "uname -s": (0, "MSYS_NT-10.0-26100\n", ""),
+        "wsl.exe -e uname -s": (1, "", ""),
+        "import sys; print(sys.executable)": (
+            0, "C:\\Users\\u\\AppData\\Local\\Programs\\Python\\Python310\\python.exe\n", ""),
+        "find_spec('donkeycar')": (0, "", ""),
+        "--help": (0, "usage: donkey", ""),
+    }
+    result = _probe(cmds)
+
+    assert result.platform == "windows"
+    assert result.shell == "windows"
+    assert result.ok is True
+    assert result.python_path.endswith("python.exe")

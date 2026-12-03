@@ -145,7 +145,12 @@ class WebOnlineTrainer(OnlineTrainer):
         self._emit("正在定位远程 Python 环境（可能需数十秒）...")
         configured = (self.get_config_value("python_path") or "").strip()
         try:
-            found = find_donkeycar_python(self.ssh_client, configured)
+            found = find_donkeycar_python(
+                self.ssh_client,
+                configured,
+                remote_dir_base=self.get_config_value("remote_dir_base") or "~/projects",
+                shell="windows" if self._remote_windows else "posix",
+            )
         except Exception as e:  # noqa: BLE001 - 自动探测失败不得中断训练
             self._emit(f"Remote python auto-detection failed: {e}", level="warning")
             return

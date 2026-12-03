@@ -411,20 +411,25 @@ def _detect_platform(ssh, result: ProbeResult):
             version = version.strip()
             if version:
                 display = f"macOS {version}"
-        elif "linux" in system:
+            result.shell = "posix"
+            result.checks.append(ProbeCheck(
+                name="platform",
+                status="ok",
+                message=f"检测到远程系统: {display}",
+            ))
+            return
+        if "linux" in system:
             result.platform = "linux"
-            display = "Linux"
-        else:
-            result.platform = system or "unknown"
-            display = result.platform
-        result.shell = "posix"
-        result.checks.append(ProbeCheck(
-            name="platform",
-            status="ok",
-            message=f"检测到远程系统: {display}",
-        ))
-        return
-
+            result.shell = "posix"
+            result.checks.append(ProbeCheck(
+                name="platform",
+                status="ok",
+                message=f"检测到远程系统: Linux",
+            ))
+            return
+        # 其余 uname 输出（MSYS_NT/MINGW/CYGWIN 等）说明 Windows 主机上装了
+        # Git for Windows 之类的环境，uname 抢占了 cmd 的命令名——默认 SSH
+        # shell 仍是 cmd，必须按 Windows 原生处理（Issue #375 实测发现）
     # uname failed -> likely a Windows native SSH shell (cmd.exe)
     result.platform = "windows"
     result.shell = "windows"

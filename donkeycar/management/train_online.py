@@ -285,17 +285,22 @@ class OnlineTrainer:
         raise ConnectionError(f"Failed to connect to {host} after {retries} attempts")
 
     def _detect_remote_shell(self):
-        """连接后探测远端默认 shell：POSIX（有 uname）还是 Windows（cmd）。
+        """连接后探测远端默认 shell：POSIX（真 Linux/macOS uname）还是 Windows。
 
         结果存到 ``self._remote_windows``；后续所有远端命令经 ``_remote_cmd``
         包装，在 Windows 远端自动改用 PowerShell 语法，使 mypc 训练管线
         在 Windows 原生 OpenSSH（默认 cmd shell）下可用（Issue #375）。
+
+        注意：装了 Git for Windows 的 Windows 机器上 ``uname -s`` 会返回
+        MSYS_NT/MINGW 字符串且退出码 0——只有 linux/darwin 才按 POSIX 处理。
         """
         self._remote_windows = False
         try:
             stdin, stdout, stderr = self.ssh_client.exec_command("uname -s")
-            if stdout.channel.recv_exit_status() != 0:
-                self._remote_windows = True
+            system = stdout.read().decode("utf-8", errors="ignore").strip().lower()
+            posix = (stdout.channel.recv_exit_status() == 0
+                     and (system.startswith("linux") or system.startswith("darwin")))
+            self._remote_windows = not posix
         except Exception:
             self._remote_windows = False
         if self._remote_windows:
