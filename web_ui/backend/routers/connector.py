@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from connector_engine import connector_job_manager
 from network_utils import get_local_ips, discover_hosts
-from remote_car_client import ConnectorConfig, RemoteCarClient, validate_remote_path
+from remote_car_client import ConnectorConfig, RemoteCarClient, validate_remote_path, validate_ssh_target
 
 
 router = APIRouter()
@@ -98,6 +98,7 @@ def _to_config(payload: ConnectorConfigPayload, car_dir: Optional[str] = None) -
     directory = car_dir or payload.car_dir
     try:
         validate_remote_path(directory)
+        validate_ssh_target(payload.user.strip(), payload.host.strip())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ConnectorConfig(
@@ -143,6 +144,7 @@ async def get_config():
 async def set_config(payload: ConnectorConfigPayload):
     try:
         validate_remote_path(payload.car_dir)
+        validate_ssh_target(payload.user.strip(), payload.host.strip())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     _save_payload(payload)

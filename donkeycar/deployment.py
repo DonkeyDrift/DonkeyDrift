@@ -141,6 +141,8 @@ def _behind_count(repo_root=None):
     非 Git 仓库等）返回 None，表示无法判断，调用方不告警。
     """
     root = _resolve_repo_root(repo_root)
+    if _resolve_git_dir(root) is None:
+        return None
     try:
         result = subprocess.run(
             ["git", "-C", str(root), "rev-list", "--count",

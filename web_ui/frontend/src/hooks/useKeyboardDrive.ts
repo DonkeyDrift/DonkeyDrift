@@ -111,9 +111,14 @@ export const useKeyboardDrive = ({
 
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
+      keysRef.current = { i: false, k: false, j: false, l: false };
+      angleRef.current = 0;
+      throttleRef.current = 0;
+      onChangeRef.current?.(0, 0);
     };
   }, [enabled]);
 
