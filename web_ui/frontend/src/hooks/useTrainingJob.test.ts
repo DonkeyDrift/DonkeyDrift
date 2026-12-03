@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, waitFor, act } from '@testing-library/react';
 import { useStore } from '../store/useStore';
 import { useTrainingJob } from './useTrainingJob';
 
@@ -14,10 +14,11 @@ vi.mock('../services/api', () => ({
   setTrainerConfig: vi.fn(),
 }));
 
-import { getJobStatus, createLogStream } from '../services/api';
+import { getJobStatus, createLogStream, startLocalTrain } from '../services/api';
 
 const mockGetJobStatus = vi.mocked(getJobStatus);
 const mockCreateLogStream = vi.mocked(createLogStream);
+const mockStartLocalTrain = vi.mocked(startLocalTrain);
 
 function fakeEventSource() {
   return {
@@ -25,6 +26,16 @@ function fakeEventSource() {
     onerror: null as ((event: Event) => void) | null,
     close: vi.fn(),
   };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 const runningStatus = {
@@ -100,6 +111,80 @@ describe('useTrainingJob 刷新后恢复训练进度', () => {
     renderHook(() => useTrainingJob());
     expect(mockGetJobStatus).not.toHaveBeenCalled();
     expect(mockCreateLogStream).not.toHaveBeenCalled();
+  });
+});
+
+describe('useTrainingJob 启动与恢复竞态', () => {
+  it('双击启动只发送一个请求', async () => {
+    const pending = deferred<{ job_id: string }>();
+    mockStartLocalTrain.mockReturnValue(pending.promise as never);
+    mockCreateLogStream.mockReturnValue(fakeEventSource() as never);
+    const { result } = renderHook(() => useTrainingJob());
+
+    const params = { tub: '/tmp/tub', model: 'pilot', model_type: 'tflite_linear' };
+    let first!: Promise<void>;
+    act(() => {
+      first = result.current.startLocal(params);
+      void result.current.startLocal(params);
+    });
+
+    expect(mockStartLocalTrain).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve({ job_id: 'new-job' });
+      await first;
+    });
+    expect(useStore.getState().trainingJob?.id).toBe('new-job');
+  });
+
+  it('旧 rehydrate 响应不得覆盖启动的新任务', async () => {
+    const pendingStatus = deferred<typeof runningStatus>();
+    useStore.setState({ activeTraining: { id: 'old-job', mode: 'local' } });
+    mockGetJobStatus.mockReturnValue(pendingStatus.promise);
+    mockStartLocalTrain.mockResolvedValue({ job_id: 'new-job' } as never);
+    mockCreateLogStream.mockReturnValue(fakeEventSource() as never);
+    const { result } = renderHook(() => useTrainingJob());
+
+    await waitFor(() => expect(mockGetJobStatus).toHaveBeenCalledWith('old-job'));
+    await act(async () => {
+      await result.current.startLocal({ tub: '/tmp/tub', model: 'pilot', model_type: 'tflite_linear' });
+    });
+    expect(useStore.getState().trainingJob?.id).toBe('new-job');
+
+    await act(async () => {
+      pendingStatus.resolve({ ...runningStatus, job_id: 'old-job' });
+      await pendingStatus.promise;
+    });
+    expect(useStore.getState().trainingJob?.id).toBe('new-job');
+    expect(useStore.getState().activeTraining?.id).toBe('new-job');
+    expect(mockCreateLogStream).toHaveBeenCalledTimes(1);
+    expect(mockCreateLogStream).toHaveBeenCalledWith('new-job');
+  });
+
+  it('旧 SSE 消息不得修改新任务', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const oldEs = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(oldEs as never);
+    renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    const newJob = {
+      ...useStore.getState().trainingJob!,
+      id: 'job2',
+      logs: [],
+    };
+    act(() => {
+      useStore.setState({ trainingJob: newJob, activeTraining: { id: 'job2', mode: 'local' } });
+    });
+    act(() => {
+      oldEs.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'log', line: 'stale' }) }));
+      oldEs.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'status', status: 'completed' }) }));
+    });
+
+    expect(useStore.getState().trainingJob?.id).toBe('job2');
+    expect(useStore.getState().trainingJob?.logs).toEqual([]);
+    expect(useStore.getState().trainingJob?.status).toBe('running');
+    expect(oldEs.close).not.toHaveBeenCalled();
   });
 });
 

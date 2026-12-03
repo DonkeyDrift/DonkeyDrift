@@ -53,6 +53,31 @@ def test_config_round_trip(monkeypatch, tmp_path):
     assert loaded.json()["config"]["user"] == "pi"
 
 
+def test_config_rejects_ssh_option_injection(monkeypatch, tmp_path):
+    client, _ = make_client(monkeypatch, tmp_path)
+    response = client.post(
+        "/api/connector/config",
+        json={"host": "car.local", "user": "-oProxyCommand=touch /tmp/pwn #"},
+    )
+    assert response.status_code == 400
+
+
+def test_build_ssh_base_rejects_option_like_user_and_host():
+    from remote_car_client import ConnectorConfig, build_ssh_base
+
+    with pytest.raises(ValueError):
+        ConnectorConfig(host="car.local", user="-oProxyCommand=touch /tmp/pwn #")
+    with pytest.raises(ValueError):
+        ConnectorConfig(host="-oProxyCommand=touch /tmp/pwn", user="pi")
+
+
+def test_build_ssh_base_separates_user_and_host_from_options():
+    from remote_car_client import ConnectorConfig, build_ssh_base
+
+    command = build_ssh_base(ConnectorConfig(host="car.local", user="pi"))
+    assert command[-4:] == ["-l", "pi", "--", "car.local"]
+
+
 def test_rejects_dangerous_remote_path():
     from remote_car_client import validate_remote_path
 
@@ -168,9 +193,21 @@ def test_build_remote_drive_start_command_injects_bridge_url_safely():
     assert "nohup env DRIVE_API_SERVER_URL=" in remote_command
     assert "nohup DRIVE_API_SERVER_URL=" not in remote_command
     assert "--type tflite_linear" in remote_command
-    assert "--model '~/mycar/models/pilot.tflite'" in remote_command
+    assert "--model ./models/pilot.tflite" in remote_command
     assert ".donkeycar_drive.pid" in remote_command
     assert "echo \"$pid\"" in remote_command
+
+
+def test_default_home_path_is_expanded_before_backgrounding():
+    from remote_car_client import ConnectorConfig, build_remote_drive_start_command
+
+    command = build_remote_drive_start_command(
+        ConnectorConfig(host="car.local", user="pi", car_dir="~/mycar")
+    )
+    remote_command = command[-1]
+    assert 'cd "$HOME"/mycar || exit 1;' in remote_command
+    assert "cd '~/mycar'" not in remote_command
+    assert "&& nohup" not in remote_command
 
 
 def test_build_remote_drive_stop_command_validates_process_before_kill():
@@ -182,6 +219,7 @@ def test_build_remote_drive_stop_command_validates_process_before_kill():
     remote_command = command[-1]
 
     assert ".donkeycar_drive.pid" in remote_command
+    assert 'cd "$HOME"/mycar' in remote_command
     assert "ps -p \"$pid\" -o args=" in remote_command
     assert "manage.py drive" in remote_command
     assert "/proc/$pid/cwd" in remote_command

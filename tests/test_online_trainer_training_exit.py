@@ -35,6 +35,7 @@ def _trainer(training_exit_code):
     trainer = object.__new__(OnlineTrainer)
     trainer.remote_work_dir = "/remote/workspace"
     trainer.ssh_client = _SSH(training_exit_code)
+    trainer._remote_windows = False
     trainer.get_config_value = lambda key: {
         "model_name": "pilot",
         "python_path": "python3",

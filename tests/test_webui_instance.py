@@ -49,6 +49,22 @@ def instance_file(tmp_path):
         yield inst
 
 
+def test_pid_alive_windows_uses_psutil_without_signal_zero():
+    with mock.patch.object(webui_instance.sys, "platform", "win32"), \
+         mock.patch.object(webui_instance.psutil, "pid_exists", return_value=True) as pid_exists, \
+         mock.patch.object(webui_instance.os, "kill") as kill:
+        assert webui_instance._pid_alive(123) is True
+    pid_exists.assert_called_once_with(123)
+    kill.assert_not_called()
+
+
+def test_pid_alive_posix_keeps_signal_zero():
+    with mock.patch.object(webui_instance.sys, "platform", "darwin"), \
+         mock.patch.object(webui_instance.os, "kill") as kill:
+        assert webui_instance._pid_alive(123) is True
+    kill.assert_called_once_with(123, 0)
+
+
 # ===========================================================================
 # 实例登记读写
 # ===========================================================================

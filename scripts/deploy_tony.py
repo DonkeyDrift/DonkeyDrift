@@ -210,14 +210,31 @@ def _terminate_pids(pids):
                 pass
 
 
-def _stop_registered_web(port):
-    """终止目标端口的存活登记实例；无登记或登记失效时返回 False。"""
+def _registered_web_matches(pid, repo):
+    """登记 PID 必须属于目标 checkout 的 Web 后端进程。"""
+    backend_dir = os.path.realpath(str(Path(repo) / "web_ui" / "backend"))
+    try:
+        process = wui.psutil.Process(pid)
+        cwd = os.path.realpath(process.cwd())
+        cmdline = " ".join(process.cmdline())
+    except (wui.psutil.Error, OSError):
+        return False
+    return cwd == backend_dir and any(
+        marker in cmdline for marker in ("uvicorn", "main:app", "main.py", "donkeycar.management")
+    )
+
+
+def _stop_registered_web(port, repo):
+    """终止目标端口且身份匹配的登记实例；否则返回 False。"""
     inst = wui.read_instance()
     if not inst or int(inst["backend_port"]) != int(port):
         return False
     pid = int(inst["pid"])
     if not wui._pid_alive(pid):
         wui.remove_instance(only_pid=pid)
+        return False
+    if not _registered_web_matches(pid, repo):
+        print(f"登记 PID {pid} 不属于目标 Web 后端，拒绝停止")
         return False
     print(f"发现实例登记（pid={pid} backend=:{inst['backend_port']}），停止旧 Web …")
     _terminate_pids([pid])
@@ -246,7 +263,7 @@ def _web_env(repo):
 
 def _restart_web(repo, port):
     print("重启 Web UI：优先终止 webui.json 登记的旧实例 …")
-    if not _stop_registered_web(port):
+    if not _stop_registered_web(port, repo):
         strays = _find_stray_uvicorn_pids(repo, port)
         if strays:
             print(f"无实例登记，按 cwd+端口 匹配到旧 uvicorn 进程 {strays}，停止中 …")

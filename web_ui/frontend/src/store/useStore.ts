@@ -118,6 +118,8 @@ interface AppState {
   // 默认连接（配置加载后指向 <car>/data）：只落输入框路径并标记「已处理」，
   // 让 TubManagerPage 不再重复拉取；data 缺失时保持默认路径、清掉旧 tub 残留
   setDefaultTubPath: (path: string) => void;
+  // 清空全部 Tub 数据（自动 Tub 全链路失败时清除上一配置残留，Tony 线 #514）
+  clearTub: () => void;
   requestTubRefresh: () => void;
   setRecords: (records: TubRecord[]) => void;
   setAllRecords: (records: TubRecord[], totalPhysicalRecords?: number, deletedIndexes?: number[]) => void;
@@ -249,6 +251,29 @@ export const useStore = create<AppState>()(
           activeSessionIds: [],
           activeSessionCrossTub: false,
           isPlaying: false,
+        }),
+      clearTub: () =>
+        set({
+          tubPath: '',
+          loadedTubPath: null,
+          records: [],
+          originalRecords: [],
+          totalRecords: 0,
+          tubTotalRecords: 0,
+          totalPhysicalRecords: 0,
+          deletedIndexes: [],
+          fields: [],
+          currentIndex: 0,
+          activeSessionId: null,
+          activeSessionRecords: [],
+          activeSessionIds: [],
+          activeSessionCrossTub: false,
+          isPlaying: false,
+          isDragging: false,
+          selectionStartIndex: null,
+          selectionEndIndex: null,
+          selectionHistory: [],
+          selectionHistoryIndex: -1,
         }),
       setTub: (path, records, fields, totalPhysicalRecords, deletedIndexes) =>
         set({

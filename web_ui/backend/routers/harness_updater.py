@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -578,7 +579,7 @@ def download_component(component: dict) -> dict:
             "url": info.get("doc_url") or info.get("download_url"),
             "message": "无稳定直链，请前往官网下载",
         }
-    return _download_url_to_dir(direct, info)
+    return _download_url_to_dir(direct, info, component)
 
 
 def _find_newest_tgz(directory: Path, package: str) -> Path:
@@ -589,7 +590,12 @@ def _find_newest_tgz(directory: Path, package: str) -> Path:
     return candidates[0] if candidates else directory / f"{prefix}.tgz"
 
 
-def _download_url_to_dir(url: str, info: dict) -> dict:
+def _installer_metadata_path(component_id: str) -> Path:
+    key = hashlib.sha256(component_id.encode("utf-8")).hexdigest()[:16]
+    return DOWNLOAD_DIR / f".installer-{key}.json"
+
+
+def _download_url_to_dir(url: str, info: dict, component: dict | None = None) -> dict:
     """把 URL 下载到本地-only 目录（文件名从 URL/Content-Disposition 推导）。"""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "DonkeyDrifter-harness-updater"})
@@ -599,6 +605,17 @@ def _download_url_to_dir(url: str, info: dict) -> dict:
         DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
         target = DOWNLOAD_DIR / filename
         target.write_bytes(data)
+        component_id = (component or {}).get("id")
+        if component_id:
+            metadata = {
+                "component_id": component_id,
+                "filename": filename,
+                "source_url": url,
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+            _installer_metadata_path(str(component_id)).write_text(
+                json.dumps(metadata, ensure_ascii=False), encoding="utf-8"
+            )
         return {"status": "ok", "path": str(target), "message": "已下载到本地目录"}
     except Exception as e:
         return {
@@ -631,7 +648,7 @@ def install_component(component: dict) -> dict:
         return {"status": "ok", "message": f"已安装 {info['package']}"}
 
     # url 类型：定位本地已下载的安装器并运行（按扩展名 / 平台）。
-    installer = _find_downloaded_installer(info)
+    installer = _find_downloaded_installer(info, component)
     if not installer:
         return {
             "status": "open_url",
@@ -641,17 +658,52 @@ def install_component(component: dict) -> dict:
     return _run_installer(installer, info)
 
 
-def _find_downloaded_installer(info: dict) -> Path | None:
-    """在本地-only 目录找与 install 信息匹配的安装器（按扩展名，best-effort）。"""
+def _find_downloaded_installer(info: dict, component: dict | None = None) -> Path | None:
+    """只选择能证明属于当前组件的安装器；缺失或歧义时交回官网。"""
     if not DOWNLOAD_DIR.is_dir():
         return None
-    exts = (".deb", ".rpm", ".tar.gz", ".tgz", ".dmg", ".exe", ".AppImage", ".msi")
-    candidates = sorted(
-        (p for p in DOWNLOAD_DIR.iterdir() if p.is_file() and p.name.lower().endswith(exts)),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
+    component_id = str((component or {}).get("id") or "")
+    if component_id:
+        metadata_path = _installer_metadata_path(component_id)
+        if metadata_path.exists():
+            try:
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                if metadata.get("component_id") != component_id:
+                    return None
+                filename = metadata.get("filename")
+                if not isinstance(filename, str) or Path(filename).name != filename:
+                    return None
+                candidate = DOWNLOAD_DIR / filename
+                if not candidate.is_file() or candidate.is_symlink():
+                    return None
+                if candidate.parent.resolve() != DOWNLOAD_DIR.resolve():
+                    return None
+                digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                return candidate if digest == metadata.get("sha256") else None
+            except (OSError, ValueError, TypeError):
+                return None
+
+    exts = tuple(ext.lower() for ext in (".deb", ".rpm", ".tar.gz", ".tgz", ".dmg", ".exe", ".appimage", ".msi"))
+    ignored = {
+        "app", "cli", "desktop", "setup", "install", "installer", "download",
+        "linux", "mac", "macos", "windows", "win", "x86", "x86_64", "arm64",
+        "deb", "rpm", "dmg", "exe", "msi", "pkg", "tgz", "gz",
+    }
+    tokens = {
+        token
+        for token in re.findall(r"[a-z0-9]+", f"{component_id} {(component or {}).get('name', '')}".lower())
+        if len(token) >= 3 and token not in ignored
+    }
+    if not tokens:
+        return None
+    matches = []
+    for path in DOWNLOAD_DIR.iterdir():
+        if not path.is_file() or path.is_symlink() or not path.name.lower().endswith(exts):
+            continue
+        normalized = re.sub(r"[^a-z0-9]+", " ", path.name.lower())
+        if any(token in normalized for token in tokens):
+            matches.append(path)
+    return matches[0] if len(matches) == 1 else None
 
 
 def _run_installer(installer: Path, info: dict) -> dict:

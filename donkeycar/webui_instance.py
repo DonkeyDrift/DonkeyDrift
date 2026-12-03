@@ -30,6 +30,8 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+import psutil
+
 # 实例登记文件与车进程 PID 文件（与 base.py / tui.py / launcher 既有约定一致）
 WEBUI_INSTANCE_FILE = Path.home() / ".donkeycar" / "webui.json"
 DRIVE_PID_FILE = Path.home() / ".donkeycar" / "drive.pid"
@@ -168,13 +170,14 @@ def _pid_alive_windows(pid):
 def _pid_alive(pid):
     """pid 是否有存活进程（无权限视为存活，交给端口探测裁决）。
 
-    Windows 走 ``_pid_alive_windows``（OpenProcess），**不得**用
+    Windows 用 ``psutil.pid_exists``（Issue #601），**不得**用
     ``os.kill(pid, 0)``——Windows 上那是 TerminateProcess，会把目标进程杀掉
-    （见 ``_pid_alive_windows`` docstring）。POSIX 才用 ``os.kill(pid, 0)``，
-    其中不存在抛 ``ProcessLookupError``、无权限抛 ``PermissionError``。
+    （历史实现见 ``_pid_alive_windows`` docstring）。POSIX 才用
+    ``os.kill(pid, 0)``，其中不存在抛 ``ProcessLookupError``、无权限抛
+    ``PermissionError``。
     """
-    if os.name == "nt":
-        return _pid_alive_windows(pid)
+    if sys.platform == "win32":
+        return psutil.pid_exists(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

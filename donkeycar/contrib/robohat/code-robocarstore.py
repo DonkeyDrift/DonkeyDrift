@@ -107,7 +107,7 @@ last_update = time.monotonic()
 def main():
     global last_update
 
-    data = bytearray('')
+    data = bytearray()
     datastr = ''
     last_input = 0
     steering_val = steering.value
@@ -145,7 +145,7 @@ def main():
 
             # if data is recieved, check if it is the end of a stream
             if(byte == b'\r'):
-                data = bytearray('')
+                data = bytearray()
                 # datastr = ''
                 break
 
@@ -164,7 +164,7 @@ def main():
             except ValueError:
                 None
 
-            data = bytearray('')
+            data = bytearray()
             datastr = ''
             last_input = time.monotonic()
             logger.info("Set: steering=%i, throttle=%i" % (steering_val, throttle_val))
