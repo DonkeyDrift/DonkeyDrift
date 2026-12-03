@@ -208,6 +208,7 @@ def test_pc_and_macos_extras_match_uv_training_course():
     assert 'tensorflow[and-cuda]>=2.19,<2.20 ; platform_system == "Linux"' in pc
     assert 'tensorflow>=2.19,<2.20 ; platform_system == "Darwin"' in pc
     assert 'tensorflow==2.10.1 ; platform_system == "Windows"' in pc
+    assert 'numpy<2 ; platform_system == "Windows"' in pc
     assert 'tf-keras ; platform_system != "Windows"' in pc
     assert "tensorflow==2.15.*" not in pc
     assert "tensorflow==2.15.*" in macos
