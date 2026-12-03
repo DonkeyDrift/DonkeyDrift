@@ -87,7 +87,16 @@ def test_probe_windows_mypc_environment(mypc_env):
 
 def test_mypc_full_chain_probe_upload_train_download(mypc_env, tmp_path):
     """第二~六步：连接 → 工作区 → 上传 → 训练 → 模型回收，全真实链路。"""
+    import queue
+
     from web_online_trainer import WebOnlineTrainer
+
+    log_queue = queue.Queue()
+
+    def _drain():
+        while not log_queue.empty():
+            msg = log_queue.get_nowait()
+            print(f"  [trainer] {msg.get('level')}: {msg.get('line')}", flush=True)
 
     working_dir = str(tmp_path)
     tub_path = os.path.join(working_dir, "data")
@@ -108,6 +117,7 @@ def test_mypc_full_chain_probe_upload_train_download(mypc_env, tmp_path):
     trainer = WebOnlineTrainer(
         config_file=conf_path,
         working_dir=working_dir,
+        log_queue=log_queue,
         ssh_credentials={
             "host": mypc_env["host"],
             "user": mypc_env["user"],
@@ -120,18 +130,23 @@ def test_mypc_full_chain_probe_upload_train_download(mypc_env, tmp_path):
     trainer.connect_ssh()
     assert trainer.ssh_client is not None
     assert trainer._remote_windows, "远端应为 Windows（cmd shell）"
+    _drain()
 
     # 3. 打包 + 工作区 + 上传
     tar_path, _ = trainer.package_data()
     trainer.setup_remote_workspace()
     assert trainer.remote_work_dir, "远程工作目录未创建"
     remote_tar_path = trainer.upload_data(tar_path, os.path.basename(tar_path))
+    _drain()
 
     # 压低远程训练轮数（真实训练链路，但 1 epoch 足够验证）
     _patch_remote_epochs(trainer, epochs=1)
 
     # 4. 远程训练（tar 解包 + train.py，流式解析）
-    trainer.run_remote_training(remote_tar_path, "mypc_e2e")
+    try:
+        trainer.run_remote_training(remote_tar_path, "mypc_e2e")
+    finally:
+        _drain()
 
     # 5. 模型回收
     local_model_path = trainer.download_model("mypc_e2e")
