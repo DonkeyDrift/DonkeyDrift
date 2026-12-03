@@ -49,6 +49,24 @@ def instance_file(tmp_path):
         yield inst
 
 
+def test_pid_alive_windows_uses_openprocess_probe_without_signal_zero():
+    # 合并语义：Windows 探活走 ctypes OpenProcess（_pid_alive_windows），
+    # 绝不使用 os.kill（Windows 上信号零会 TerminateProcess 杀掉目标进程）
+    with mock.patch.object(webui_instance, "_pid_alive_windows", return_value=True) as probe, \
+         mock.patch.object(webui_instance.os, "name", "nt"), \
+         mock.patch.object(webui_instance.os, "kill") as kill:
+        assert webui_instance._pid_alive(123) is True
+    probe.assert_called_once_with(123)
+    kill.assert_not_called()
+
+
+def test_pid_alive_posix_keeps_signal_zero():
+    with mock.patch.object(webui_instance.sys, "platform", "darwin"), \
+         mock.patch.object(webui_instance.os, "kill") as kill:
+        assert webui_instance._pid_alive(123) is True
+    kill.assert_called_once_with(123, 0)
+
+
 # ===========================================================================
 # 实例登记读写
 # ===========================================================================

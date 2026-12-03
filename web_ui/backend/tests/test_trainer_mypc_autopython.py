@@ -134,7 +134,7 @@ def test_ensure_remote_python_corrects_config(tmp_path, monkeypatch):
     monkeypatch.setattr(trainer, "_resolve_remote_path", lambda p: p.replace("~", "/home/u"))
     monkeypatch.setattr(
         mypc_probe, "find_donkeycar_python",
-        lambda ssh, configured="": "/opt/miniconda3/envs/donkey/bin/python3")
+        lambda ssh, configured="", **kw: "/opt/miniconda3/envs/donkey/bin/python3")
 
     trainer._ensure_remote_python()
 
@@ -147,7 +147,7 @@ def test_ensure_remote_python_keeps_config_when_not_found(tmp_path, monkeypatch)
     log_queue = queue.Queue()
     trainer = _make_trainer(tmp_path, monkeypatch, log_queue)
     before = trainer.get_config_value("python_path")
-    monkeypatch.setattr(mypc_probe, "find_donkeycar_python", lambda ssh, configured="": "")
+    monkeypatch.setattr(mypc_probe, "find_donkeycar_python", lambda ssh, configured="", **kw: "")
 
     trainer._ensure_remote_python()
 
@@ -161,7 +161,7 @@ def test_ensure_remote_python_swallows_exceptions(tmp_path, monkeypatch):
     trainer = _make_trainer(tmp_path, monkeypatch, log_queue)
     before = trainer.get_config_value("python_path")
 
-    def _boom(ssh, configured=""):
+    def _boom(ssh, configured="", **kw):
         raise RuntimeError("ssh exploded")
 
     monkeypatch.setattr(mypc_probe, "find_donkeycar_python", _boom)

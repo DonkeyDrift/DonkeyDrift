@@ -137,7 +137,7 @@ class TrainingJobManager:
         job = self.jobs.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
-        if job.status != 'running':
+        if job.status not in ('pending', 'running'):
             return
 
         job.status = 'stopped'
@@ -178,6 +178,8 @@ class TrainingJobManager:
                         working_dir: Optional[str] = None,
                         session_ids: Optional[list] = None,
                         session_filter: Optional[dict] = None):
+        if job.status == 'stopped':
+            return
         job.status = 'running'
         cwd = working_dir or os.getcwd()
         # 用后端自身解释器经模块入口拉起训练（不依赖 PATH 里的 donkey 指向哪个
@@ -325,6 +327,8 @@ class TrainingJobManager:
         key never passes through here — the tool reads it from the
         environment / key file on the backend machine itself.
         """
+        if job.status == 'stopped':
+            return
         job.status = 'running'
         cwd = working_dir or os.getcwd()
         cmd = [sys.executable, "-m", "donkeycar.tools.aimo_npu_convert",
@@ -396,11 +400,15 @@ class TrainingJobManager:
                          working_dir: Optional[str] = None,
                          ssh_credentials: Optional[dict] = None,
                          tub: Optional[str] = None):
+        if job.status == 'stopped':
+            return
         job.status = 'running'
         cwd = working_dir or os.getcwd()
 
         thread_queue: queue.Queue = queue.Queue()
         job.stop_event = threading.Event()
+        if job.status == 'stopped':
+            return
 
         def run_trainer():
             try:
@@ -412,6 +420,8 @@ class TrainingJobManager:
                     tub=tub,
                 )
                 job.trainer = trainer  # stop_job 据此杀远程进程
+                if job.stop_event.is_set():
+                    return
                 trainer.run(no_interactive=True)
             except SystemExit as e:
                 # SystemExit 不是 Exception 的子类：OnlineTrainer.run() 失败时会
@@ -491,6 +501,8 @@ class TrainingJobManager:
                               ssh_credentials: Optional[dict] = None,
                               tub: Optional[str] = None):
         """mypc 断点续训：有历史会话则从上次最佳权重继续训练，否则回退全新训练。"""
+        if job.status == 'stopped':
+            return
         cwd = working_dir or os.getcwd()
         session = load_session(cwd, config_file)
         if not session or session.get("tub") != tub:
@@ -506,10 +518,14 @@ class TrainingJobManager:
                                   ssh_credentials=ssh_credentials, tub=tub)
             return
 
+        if job.status == 'stopped':
+            return
         job.status = 'running'
 
         thread_queue: queue.Queue = queue.Queue()
         job.stop_event = threading.Event()
+        if job.status == 'stopped':
+            return
 
         def run_trainer():
             try:
@@ -521,6 +537,8 @@ class TrainingJobManager:
                     tub=tub,
                 )
                 job.trainer = trainer  # stop_job 据此杀远程进程
+                if job.stop_event.is_set():
+                    return
                 trainer.run_resume(session)
             except SystemExit as e:
                 # SystemExit 不是 Exception 的子类，必须单独捕获，
@@ -543,10 +561,14 @@ class TrainingJobManager:
                                python_path: str = "", port: int = 22,
                                key_path: str = ""):
         """Run the phase-based installer and bridge its logs into the job queue."""
+        if job.status == 'stopped':
+            return
         job.status = 'running'
 
         thread_queue: queue.Queue = queue.Queue()
         job.stop_event = threading.Event()
+        if job.status == 'stopped':
+            return
 
         def run_installer():
             try:

@@ -514,9 +514,9 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
     onButtonPress: handleWheelButtonPress,
   });
 
-  // 快捷键（仅在 drive section 可见时启用，避免流程页其它区域误触 #178）
+  // 快捷键仅在 drive section 可见且车端在线时启用，与禁用控件保持一致。
   useDriveHotkeys({
-    enabled: active,
+    enabled: active && carState.online,
     onToggleRecording: toggleRecording,
     onCycleMode: cycleMode,
     onSetModeUser: () => handleModeChange('user'),

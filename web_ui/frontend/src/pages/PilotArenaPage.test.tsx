@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within, act } from '@testing-library/react';
 import { PilotArenaPage } from './PilotArenaPage';
 
 // mock chart.js 的 Chart 构造器：只记录 config，不真正渲染 canvas
@@ -78,6 +78,12 @@ const summaryFixture = {
   throttle: { count: 1, mae: 0.3, rmse: 0.3, bias: 0.3, max_abs_error: 0.3 },
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal(
@@ -142,6 +148,49 @@ async function loadPilotAndGeneratePlot() {
   fireEvent.click(screen.getByRole('button', { name: 'arena.generatePlot' }));
   await waitFor(() => expect(api.getArenaPredictions).toHaveBeenCalled());
 }
+
+describe('PilotArenaPage 模型加载竞态', () => {
+  it('切换模型后旧加载响应不得覆盖新选择，并释放过期 pilot', async () => {
+    vi.mocked(api.listArenaModels).mockResolvedValue({
+      models: [
+        { path: '/tmp/DKG-1.tflite', name: 'DKG-1.tflite' },
+        { path: '/tmp/DKG-2.tflite', name: 'DKG-2.tflite' },
+      ],
+    } as unknown as Awaited<ReturnType<typeof api.listArenaModels>>);
+    const pending = deferred<Awaited<ReturnType<typeof api.loadArenaPilot>>>();
+    vi.mocked(api.loadArenaPilot).mockReturnValueOnce(pending.promise);
+
+    render(<PilotArenaPage />);
+    const loadButton = await screen.findByRole('button', { name: 'arena.loadAndPredict' });
+    await waitFor(() => expect(loadButton).toBeEnabled());
+    fireEvent.click(loadButton);
+    await waitFor(() => expect(api.loadArenaPilot).toHaveBeenCalledTimes(1));
+
+    const modelSelect = screen.getAllByRole('combobox').find((select) =>
+      within(select).queryByText('arena.selectModel'),
+    );
+    if (!modelSelect) throw new Error('未找到模型文件选择器');
+    fireEvent.change(modelSelect, { target: { value: '/tmp/DKG-2.tflite' } });
+
+    await act(async () => {
+      pending.resolve({
+        status: true,
+        pilot: {
+          id: 'pilot-stale',
+          name: 'DKG-1.tflite',
+          model_path: '/tmp/DKG-1.tflite',
+          model_type: 'tflite_linear',
+          loaded_at: '2026-09-04T00:00:00Z',
+        },
+      } as Awaited<ReturnType<typeof api.loadArenaPilot>>);
+      await pending.promise;
+    });
+
+    expect(modelSelect).toHaveValue('/tmp/DKG-2.tflite');
+    expect(loadButton).toBeEnabled();
+    expect(api.unloadArenaPilot).toHaveBeenCalledWith('pilot-stale');
+  });
+});
 
 describe('PilotArenaPage 模型贴合摘要', () => {
   it('生成曲线后渲染 angle/throttle 两侧误差指标', async () => {

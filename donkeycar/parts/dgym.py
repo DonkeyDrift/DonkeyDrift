@@ -354,7 +354,7 @@ class DonkeyGymEnv(object):
         → 客户端收到」的真实链路等待(时延徽标不虚低)。取用路径与
         _is_env_connected 一致(raw.viewer.handler)。
         """
-        env = self.env
+        env = getattr(self, "env", None)
         if env is not None:
             raw = env.unwrapped if isinstance(env, gym.Wrapper) else env
             handler = getattr(getattr(raw, "viewer", None), "handler", None)

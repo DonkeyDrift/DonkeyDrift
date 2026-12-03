@@ -1,3 +1,112 @@
+## 2026-12-03 (319)
+
+- fix(mypc): 局域网主机训练支持 Windows 原生 SSH，全链路在 GitHub Windows runner 实测（Issue #375）
+  - `donkeycar/management/train_online.py` / `web_ui/backend/web_online_trainer.py`：连接后探测远端 shell，Windows 远端（cmd）自动改用 PowerShell 执行命令——`~` 展开走 `$HOME`、目录检查 `Test-Path`、列目录 `Get-ChildItem`、建车 `python -m donkeycar.management.base`、tar 解包与 `cd` 分号串接、资源检查 `Get-PSDrive`/`Win32_OperatingSystem`、清理 `Remove-Item`、停止训练按命令行过滤终止 python 进程。
+  - `web_ui/backend/mypc_probe.py`：Windows 提示更新为原生支持（PowerShell 可用性检查）；donkey CLI 探测改模块入口，规避 conda/venv Scripts 布局差异。
+  - `setup.cfg`：`[pc]` extra 按平台拆分——Linux 保持 TF 2.19 + [and-cuda]，macOS 裸 TF 2.19；Windows 锁 tensorflow==2.10.1（TF ≥2.11 无 Windows 原生轮）+ 不加 tf-keras、pandas<3（numpy<2 兼容）。
+  - 新增 `.github/workflows/mypc-windows-e2e.yml` 与 `web_ui/backend/tests/test_mypc_windows_e2e.py`：windows-latest 开本机 OpenSSH Server，用真实后端代码对 127.0.0.1 跑探测 → 连接 → tub 上传 → 远程训练 → 模型回收。
+  - 验证：mypc 相关单测 141 passed；Windows 全链路由新增 workflow 实测。
+
+## 2026-11-30 (317)
+
+- safety(updater): 安装器必须匹配组件身份与摘要（Issue #612）
+  - `web_ui/backend/routers/harness_updater.py`：下载时为组件写入本地元数据（component id、文件名、来源 URL、SHA-256）；安装时优先校验元数据与摘要，旧文件仅接受唯一名称匹配，歧义或无法证明身份时拒绝执行。
+  - `web_ui/backend/tests/test_harness_updater.py`：新增无关最新安装器、同组件多版本歧义、元数据摘要防篡改三类回归；修复前失败，修复后通过。
+  - 验证：Harness 更新器 **37 passed**。
+
+- fix(arena): 过期模型加载不再覆盖新选择（Issue #611）
+  - `web_ui/frontend/src/pages/PilotArenaPage.tsx`：每个 viewer 增加加载 generation；模型路径/类型变化或移除 viewer 立即使旧加载失效并解除 loading，旧成功响应会卸载过期 pilot，旧失败响应不再写错误。
+  - `web_ui/frontend/src/pages/PilotArenaPage.test.tsx`：新增加载 A 期间切换 B 的乱序回归；修复前选择回退到 A，修复后保留 B 并释放 A。
+  - 验证：竞技场页面 **7 passed**，TypeScript 检查通过。
+
+- fix(config): 过期自动加载不再覆盖手动选择的新配置（Issue #610）
+  - `web_ui/frontend/src/hooks/useConfigAutoLoad.ts`：配置加载增加 request generation 与当前 configPath/config 身份校验；旧响应不能 setConfig、加载 tub、写 error 或结束新任务的 loading。
+  - `web_ui/frontend/src/hooks/useConfigAutoLoad.test.tsx`：新增自动加载 A 未返回时手动选择 B 的乱序回归；修复前 A 覆盖 B，修复后通过。
+  - 验证：配置自动加载 **18 passed**，TypeScript 检查通过。
+
+- fix(sim-collect): 启动/轮询串行化并保持终态单调（Issue #609）
+  - `web_ui/frontend/src/hooks/useSimCollectJob.ts`：启动增加同步锁与 generation；轮询同一时间只允许一个在途请求，订阅清理使旧响应失效；按 job id 过滤更新，终态不再被旧 running/409 回退。
+  - `web_ui/frontend/src/hooks/useSimCollectJob.test.ts`：新增双击启动、旧轮询覆盖终态、终态后 409、轮询叠加四类回归；修复前 4 failed，修复后通过。
+  - 验证：模拟采集 Hook **4 passed**，TypeScript 检查通过。
+
+- fix(trainer): 训练启动互斥，旧恢复/SSE 不再覆盖新任务（Issue #608）
+  - `web_ui/frontend/src/hooks/useTrainingJob.ts`：启动流程增加同步锁与 generation；rehydrate 应用前校验 active id、当前 job 与挂载状态；SSE 消息按 job id 过滤，停止响应也只结束原任务。
+  - `web_ui/frontend/src/hooks/useTrainingJob.test.ts`：新增双击启动、乱序 rehydrate、旧 SSE 消息三类回归；修复前 3 failed，修复后通过。
+  - 验证：训练 Hook **9 passed**。
+- safety(drive): 键盘驾驶禁用或卸载时立即回零（Issue #607）
+  - `web_ui/frontend/src/hooks/useKeyboardDrive.ts`：effect cleanup 取消 RAF、清除四键与舵角/油门引用，并发送一次 `(0, 0)`；重新启用从零开始，不再残留旧油门。
+  - `web_ui/frontend/src/hooks/useKeyboardDrive.test.tsx`：新增加用中禁用、卸载两条回归；修复前均保留非零油门，修复后通过。
+  - 验证：键盘驾驶 **8 passed**。
+- fix(connector): 远程车辆默认家目录正确展开，启动失败不再伪装成功（Issue #605）
+  - `web_ui/backend/remote_car_client.py`：远端 shell 路径引用将 `~`/`~/...` 展开为 `"$HOME"`；启动命令改为 `cd ... || exit 1`，避免 `cd` 失败被 `&& ... &` 后台化后仍写入并回显 PID；启动、停止与目录列表统一使用安全路径引用。
+  - `web_ui/backend/remote_car_client.py`：选择 pilot 后因已进入车辆目录，改用相对路径 `./models/<name>`，不再依赖远端对带引号的 `~` 路径二次展开。
+  - `web_ui/backend/tests/test_connector.py`：新增默认家目录展开与 `cd` 失败不被背景化回归，更新启动/停止路径断言；修复前 3 failed，修复后通过。
+  - 验证：连接器 **37 passed**。
+
+## 2026-11-30 (316)
+
+- safety(deploy): 停止登记 Web 前核验 PID 所属 checkout 与进程身份（Issue #603）
+  - `scripts/deploy_tony.py`：新增 `_registered_web_matches()`，用 psutil 校验 cwd 为目标 `web_ui/backend` 且命令行属于 Web 入口；`_stop_registered_web(port, repo)` 身份不符时拒绝终止且不清除他人登记。
+  - `tests/test_deploy_tony.py`：新增无关 PID/cwd 拒绝停止与身份匹配回归；修复前登记路径无身份校验，修复后通过。
+  - 验证：部署脚本 **26 passed**。
+
+## 2026-11-30 (315)
+
+- safety(process): Windows 进程探活改用 psutil，避免 `os.kill(pid, 0)` 终止目标（Issue #601）
+  - `donkeycar/webui_instance.py`：Windows 分支使用 `psutil.pid_exists()`，POSIX 保留 signal 0 与无权限视为存活语义。
+  - `tests/test_webui_instance.py`：新增 Windows 不调用 os.kill、POSIX 仍调用 signal 0 回归；修复前 Windows 用例失败，修复后通过。
+  - 验证：实例复用/车辆进程守护 **41 passed, 2 skipped**。
+
+## 2026-11-30 (314)
+
+- security(connector): 校验 SSH 用户/主机并隔离目标参数，阻止本地选项注入（Issue #599）
+  - `web_ui/backend/remote_car_client.py`：新增严格 user/host 格式校验，`ConnectorConfig` 构造即验证；ssh 使用 `-l <user> -- <host>`，rsync 仍使用已验证的 `user@host`。
+  - `web_ui/backend/routers/connector.py`：配置保存与连接转换均执行校验，非法输入返回 400。
+  - `web_ui/backend/tests/test_connector.py`：新增恶意 user/host、配置 400 与参数隔离回归；修复前 3 failed，修复后通过。
+  - 验证：连接器 **36 passed**。
+
+## 2026-11-30 (313)
+
+- fix(deploy): 非 Git 目录不再继承父仓库的落后提交告警（Issue #597）
+  - `donkeycar/deployment.py`：`_behind_count()` 先检查指定根目录自身 Git 元数据，无 `.git` 直接返回 None，避免 `git -C` 向上发现父仓库。
+  - `tests/test_deployment.py`：既有非 Git 目录回归由失败转为通过；普通仓库、linked worktree、packed/detached ref 行为不变。
+  - 验证：部署诊断 **18 passed**。
+
+## 2026-11-30 (312)
+
+- fix(drive): 参数加载与保存增加 revision/串行队列，避免竞态回退（Issue #595）
+  - `web_ui/frontend/src/store/useDriveStore.ts`：本地修改递增 revision，加载期间发生修改则丢弃过期 GET；保存按调用顺序串行，旧慢请求不能后到覆盖新参数。
+  - `web_ui/frontend/src/store/useDriveStore.test.ts`：新增加载期间改参、保存响应乱序两类回归；修复前分别会被旧 GET 覆盖、第二个 POST 过早并发，修复后通过。
+  - 验证：前端全量 **514 passed / 65 files**，TypeScript 检查与生产构建通过。
+
+## 2026-11-30 (311)
+
+- fix(drive): 车端离线时停用驾驶快捷键，避免模式/录制假状态（Issue #593）
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：快捷键启用条件改为 `active && carState.online`，与模式/录制按钮的禁用条件一致。
+  - `web_ui/frontend/src/hooks/useDriveHotkeys.test.ts`：新增 `enabled=false` 时 R/M/U/S/A 全部不触发回归。
+  - 验证：前端全量 **512 passed / 64 files**，生产构建通过；8023 预览已启动，但本会话 Browser 面板未打开，`NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，浏览器按键实测未完成。
+
+## 2026-11-30 (310)
+
+- fix(trainer): 远程训练停止改为本作业 PID 精确终止，移除全局 pkill（Issue #590）
+  - `web_ui/backend/web_online_trainer.py`：普通训练/续训启动时写唯一 `.dd_train_<uuid>.pid`；停止时读取该文件、校验 `/proc/<pid>/cmdline` 包含本作业脚本后 `kill -TERM`，不再按命令全局匹配。正常/异常 cleanup 删除 PID 文件。
+  - `web_ui/backend/tests/test_trainer_mypc_resume.py`：续训命令必须记录 PID；停止命令不得含 pkill，必须包含本作业 PID 文件与 `kill -TERM`。修复前 2 failed，修复后通过。
+  - 验证：PID/停止后端回归 **26 passed**；OnlineTrainer 工作区/退出码 **13 passed**。
+
+## 2026-11-30 (309)
+
+- fix(trainer): pending 任务可停止，构造窗口不再 resurrect 远程训练（Issue #589）
+  - `web_ui/backend/trainer_engine.py`：`stop_job()` 接受 pending/running；local/online/mypc/resume/install 启动前检查 stopped；online 与 resume worker 在构造完成后、run 前检查 stop_event。
+  - `web_ui/backend/tests/test_trainer_mypc.py`：新增 pending 停止与阻塞构造器期间停止回归；修复前 pending 被忽略且构造后仍 run，修复后通过。
+  - 验证：mypc/resume/install 相关 **85 passed**。
+
+## 2026-11-29 (308)
+
+- safety(actuator): PWMThrottle 恢复标准 `[-1,1]` 控制量纲（Issue #587）
+  - `donkeycar/parts/actuator.py`：`MIN_THROTTLE/MAX_THROTTLE` 从 ±100 改为 ±1，满量程正确映射到标定 max/min pulse，越界仍钳制。
+  - `donkeycar/tests/test_actuator.py`：新增满量程、半量程、越界与 shutdown 回中回归；修复前 `run(1)` 仅输出 371，修复后输出 500。
+  - 验证：执行器 **30 passed, 2 skipped**（非 Raspberry Pi 硬件用例）。
+
 ## 2026-11-26 (310)
 
 - fix(drive): 刹车踏板在模拟器上倒不了车——RC 扳机语义统一到模拟器分支 + B4 急停独立 `estop` 字段
@@ -80,6 +189,7 @@
     位置配对处被静默截断）。
   - **验证**：前端 582 测试全绿（新增 wheel-sim/向导/面板约 40 项）；车端模板契约测试
     27 项全绿（含新增 ThrottleBrakeMerge 守护断言）；gym wiring 位置对齐测试通过。
+
 
 ## 2026-11-29 (307) — v0.1.3
 

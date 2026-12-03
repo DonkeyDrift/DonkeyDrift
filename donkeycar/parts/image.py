@@ -2,7 +2,7 @@
 from PIL import Image
 import numpy as np
 from donkeycar.utils import img_to_binary, binary_to_img, arr_to_img, \
-    img_to_arr, normalize_image
+    img_to_arr, normalize_image, rgb2gray
 
 
 class ImgArrToJpg():
@@ -37,20 +37,21 @@ class StereoPair:
         This will take the two images and combine them into a single image
         One in red, the other in green, and diff in blue channel.
         '''
-        if image_a is not None and image_b is not None:
-            width, height, _ = image_a.shape
-            grey_a = dk.utils.rgb2gray(image_a)
-            grey_b = dk.utils.rgb2gray(image_b)
-            grey_c = grey_a - grey_b
-            
-            stereo_image = np.zeros([width, height, 3], dtype=np.dtype('B'))
-            stereo_image[...,0] = np.reshape(grey_a, (width, height))
-            stereo_image[...,1] = np.reshape(grey_b, (width, height))
-            stereo_image[...,2] = np.reshape(grey_c, (width, height))
-        else:
-            stereo_image = []
+        if image_a is None or image_b is None:
+            return np.zeros((0, 0, 3), dtype=np.uint8)
 
-        return np.array(stereo_image)
+        height, width, _ = image_a.shape
+        grey_a = rgb2gray(image_a).astype(np.uint8)
+        grey_b = rgb2gray(image_b).astype(np.uint8)
+        # signed difference saturating at 0: negatives must not wrap to 255
+        grey_c = np.clip(grey_a.astype(np.int16) - grey_b.astype(np.int16), 0, 255).astype(np.uint8)
+
+        stereo_image = np.zeros([height, width, 3], dtype=np.uint8)
+        stereo_image[...,0] = np.reshape(grey_a, (height, width))
+        stereo_image[...,1] = np.reshape(grey_b, (height, width))
+        stereo_image[...,2] = np.reshape(grey_c, (height, width))
+
+        return stereo_image
 
 
 class ImgCrop:
@@ -93,16 +94,16 @@ class ImgStack:
         return np.dot(rgb[...,:3], [0.299, 0.587, 0.114])
         
     def run(self, img_arr):
-        width, height, _ = img_arr.shape        
+        height, width, _ = img_arr.shape
         gray = self.rgb2gray(img_arr)
         
         if self.img_arr is None:
-            self.img_arr = np.zeros([width, height, self.num_channels], dtype=np.dtype('B'))
+            self.img_arr = np.zeros([height, width, self.num_channels], dtype=np.dtype('B'))
 
         for ch in range(self.num_channels - 1):
             self.img_arr[...,ch] = self.img_arr[...,ch+1]
 
-        self.img_arr[...,self.num_channels - 1:] = np.reshape(gray, (width, height, 1))
+        self.img_arr[...,self.num_channels - 1:] = np.reshape(gray, (height, width, 1))
 
         return self.img_arr
 

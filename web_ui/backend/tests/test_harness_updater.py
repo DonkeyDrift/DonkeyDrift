@@ -7,6 +7,7 @@ masked 存储、更新检查逻辑（mock gh/pip/npm）、安装路由分发、O
 
 import importlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -206,6 +207,57 @@ def test_download_url_to_dir(hu, monkeypatch, tmp_path):
     assert result["path"].endswith("pkg.deb")
     assert captured["url"] == "https://example.com/pkg.deb"
     assert Path(result["path"]).read_bytes() == b"fake-deb-bytes"
+
+
+def test_find_downloaded_installer_requires_component_identity(hu):
+    hu.DOWNLOAD_DIR.mkdir(parents=True)
+    matching = hu.DOWNLOAD_DIR / "Claude-linux-x86_64.deb"
+    matching.write_bytes(b"claude")
+    unrelated = hu.DOWNLOAD_DIR / "unrelated-newer.deb"
+    unrelated.write_bytes(b"other")
+    os.utime(matching, (100, 100))
+    os.utime(unrelated, (200, 200))
+
+    installer = hu._find_downloaded_installer(
+        {"type": "url"},
+        {"id": "claude-desktop", "name": "Claude Desktop"},
+    )
+    assert installer == matching
+
+
+def test_find_downloaded_installer_rejects_ambiguous_matches(hu):
+    hu.DOWNLOAD_DIR.mkdir(parents=True)
+    (hu.DOWNLOAD_DIR / "Claude-old.deb").write_bytes(b"old")
+    (hu.DOWNLOAD_DIR / "Claude-new.deb").write_bytes(b"new")
+
+    assert hu._find_downloaded_installer(
+        {"type": "url"},
+        {"id": "claude-desktop", "name": "Claude Desktop"},
+    ) is None
+
+
+def test_downloaded_installer_metadata_pins_component_and_hash(hu, monkeypatch):
+    component = {"id": "claude-desktop", "name": "Claude Desktop"}
+    monkeypatch.setattr(
+        hu.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: _FakeResp(
+            b"claude-deb",
+            {"Content-Disposition": 'attachment; filename="Claude-linux-x86_64.deb"'},
+        ),
+    )
+    result = hu._download_url_to_dir(
+        "https://example.com/Claude-linux-x86_64.deb",
+        {"type": "url"},
+        component,
+    )
+    downloaded = Path(result["path"])
+    (hu.DOWNLOAD_DIR / "unrelated-newer.deb").write_bytes(b"other")
+
+    assert hu._find_downloaded_installer({"type": "url"}, component) == downloaded
+
+    downloaded.write_bytes(b"tampered")
+    assert hu._find_downloaded_installer({"type": "url"}, component) is None
 
 
 # ─────────────────────────────────────────────────────────────────────────
