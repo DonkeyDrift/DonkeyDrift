@@ -41,10 +41,10 @@ def mypc_env():
 
 
 def _build_tub(tub_path, records=48):
-    """在本地造一个最小 tub：随机 120x160 图 + 角度/油门，供上传训练。"""
+    """在本地造一个最小 tub（tub_v2/manifest 格式）：随机 120x160 图 + 角度/油门。"""
     import numpy as np
 
-    from donkeycar.parts.datastore import Tub
+    from donkeycar.parts.tub_v2 import Tub
 
     tub = Tub(
         tub_path,
@@ -54,11 +54,12 @@ def _build_tub(tub_path, records=48):
     rng = np.random.default_rng(375)
     for i in range(records):
         img = rng.integers(0, 255, size=(120, 160, 3), dtype=np.uint8)
-        tub.put_record({
+        tub.write_record({
             "cam/image_array": img,
             "user/angle": float(np.sin(i / 10.0)),
             "user/throttle": 0.5,
         })
+    tub.close()
     return tub
 
 
