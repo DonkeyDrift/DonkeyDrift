@@ -28,18 +28,45 @@ def test_complete_template_always_uses_hot_loadable_pilot_holder():
 
 
 def test_complete_template_drive_api_bridge_outputs_include_car_mode_cmd():
-    """complete 模板的 DriveApiBridge 输出须按 8 元组顺序对齐，car/mode_cmd 落到第 7 位、reset_car 第 8 位。
+    """complete 模板的 DriveApiBridge 输出须按 10 元组顺序对齐，car/mode_cmd 落到第 7 位、reset_car 第 8 位、user/brake 第 9 位、user/estop 第 10 位。
 
     run_threaded 返回 (angle, throttle, mode, recording, buttons,
-    reconnect_simulator, car_mode_cmd, reset_car)。outputs 若少写 reconnect_simulator，
-    car/mode_cmd 会错接到 reconnect_simulator 布尔值，导致车控模式命令失效。
+    reconnect_simulator, car_mode_cmd, reset_car, brake, estop)。outputs 若少写
+    reconnect_simulator，car/mode_cmd 会错接到 reconnect_simulator 布尔值，
+    导致车控模式命令失效；少写 user/estop 则 B4 急停锁存永远到不了车端。
     """
     source = (_TEMPLATES_DIR / "complete.py").read_text(encoding="utf-8")
     expected = (
         "outputs=['user/steering', 'user/throttle', 'user/mode', "
-        "'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car']"
+        "'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', "
+        "'reset_car', 'user/brake', 'user/estop']"
     )
     assert expected in source
+
+
+def test_complete_template_merges_brake_into_throttle_unconditionally():
+    """ThrottleBrakeMerge 必须无条件注册（模拟器/真车统一 RC 扳机语义）。
+
+    brake 踏板 = 从 throttle 扣除（负油门=刹车/倒车），并把 'brake' 归零——
+    gym hand brake 只保留给急停（estop 时输出 0/1 覆盖），否则踏板刹车会与
+    负油门倒车力互相拉扯，模拟器永远倒不了车。合成件必须注册在真车分支守卫
+    之前（即两条分支都生效），且消费 user/estop 做急停覆盖。
+    """
+    source = (_TEMPLATES_DIR / "complete.py").read_text(encoding="utf-8")
+
+    assert "class ThrottleBrakeMerge" in source
+    assert "def run(self, throttle, brake, estop=None):" in source
+    assert "outputs=['steering', 'throttle', 'brake']" in source, "DriveMode 需输出 brake"
+
+    merge = ("V.add(ThrottleBrakeMerge(), inputs=['throttle', 'brake', 'user/estop'], "
+             "outputs=['throttle', 'brake'])")
+    flat = re.sub(r"\s+", " ", source)  # 归一化换行，接线断言对单行/折行写法都成立
+    assert merge in flat, "ThrottleBrakeMerge 接线缺失或参数不符"
+    guard = 'if (not cfg.DONKEY_GYM) and cfg.DRIVE_TRAIN_TYPE != "MOCK":'
+    assert guard in source
+    assert flat.index(merge) < flat.index(guard), (
+        "ThrottleBrakeMerge 必须注册在真车分支守卫之前（模拟器分支也要 t-b 合成才能倒车）"
+    )
 
 
 def test_complete_template_wires_rc_telemetry_into_bridge():

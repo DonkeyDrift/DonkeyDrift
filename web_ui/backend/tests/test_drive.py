@@ -584,6 +584,29 @@ def test_client_car_mode_command_forwards_to_car(monkeypatch):
     assert {"car_mode": 2} in sent_to_car
 
 
+def test_client_estop_control_forwards_to_car(monkeypatch):
+    """estop（B4 急停锁存）字段随控制帧转发给车端（全量 msg 原样转发）。
+
+    estop=true 即使角/油门/刹车全零也算主动驾驶意图（challenge 判据），
+    保证后台页签也能靠急停抢占驾驶权把车刹住。
+    """
+    client, drive = make_online_client()
+    sent_to_car = []
+
+    async def fake_send_to_car(payload):
+        sent_to_car.append(payload)
+        return True
+
+    monkeypatch.setattr(drive.drive_state, "send_to_car", fake_send_to_car)
+
+    with client.websocket_connect("/api/drive/ws?role=client&client_id=browser-1") as ws:
+        ws.send_json({"angle": 0.0, "throttle": 0.0, "brake": 0.0, "estop": True,
+                      "drive_mode": "user"})
+        time.sleep(0.1)
+
+    assert any(m.get("estop") is True for m in sent_to_car)
+
+
 async def _first_frame_part(drive):
     gen = drive._frame_generator()
     try:

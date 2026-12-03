@@ -531,8 +531,8 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None,
     #
     V.add(DriveMode(cfg.AI_THROTTLE_MULT),
           inputs=['user/mode', 'user/angle', 'user/throttle',
-                  'pilot/angle', 'pilot/throttle'],
-          outputs=['steering', 'throttle'])
+                  'pilot/angle', 'pilot/throttle', 'user/brake', 'pilot/brake'],
+          outputs=['steering', 'throttle', 'brake'])
 
     # 转向平滑：滤掉上游瞬时跳变（虚拟摇杆微释放拍零、控制链路抖动），
     # 避免转向阶跃直达模拟器/执行器引发车身弹跳。
@@ -548,6 +548,15 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None,
     V.add(EmaSmoother(getattr(cfg, 'THROTTLE_SMOOTHER_ALPHA', 0.5),
                       getattr(cfg, 'THROTTLE_SMOOTHER_SLEW_PER_SEC', 6.0)),
           inputs=['throttle'], outputs=['throttle'])
+
+    # 刹车踏板合成 + 急停覆盖（模拟器/真车统一注册）：brake 从 throttle 扣除
+    # 后覆盖 'throttle'（RC 扳机语义，负油门=刹车/倒车，与键盘 K 一致），并把
+    # 'brake' 归零——gym hand brake 只保留给急停用，否则踏板刹车会与负油门
+    # 倒车力互相拉扯（hand brake 把车按在原地，倒不了车）。estop（B4 锁存）
+    # 覆盖在最前：油门归零 + brake=1（模拟器 hand brake 刹停保持；真车无独立
+    # 刹车通道，仅切断动力）。
+    V.add(ThrottleBrakeMerge(), inputs=['throttle', 'brake', 'user/estop'],
+          outputs=['throttle', 'brake'])
 
 
     if (cfg.CONTROLLER_TYPE != "pigpio_rc") and (cfg.CONTROLLER_TYPE != "MM1"):
@@ -768,7 +777,8 @@ class DriveMode:
 
     def run(self, mode,
             user_steering, user_throttle,
-            pilot_steering, pilot_throttle):
+            pilot_steering, pilot_throttle,
+            user_brake=None, pilot_brake=None):
         """
         Main final steering and throttle values based on user mode
         :param mode: 'user'|'local_angle'|'local_pilot'
@@ -776,15 +786,19 @@ class DriveMode:
         :param user_throttle: throttle value in user (manual) mode
         :param pilot_steering: steering value in autopilot mode
         :param pilot_throttle: throttle value in autopilot mode
-        :return: tuple of (steering, throttle) where throttle is
+        :param user_brake: brake pedal 0..1 in user (manual) mode
+        :param pilot_brake: brake value in autopilot mode
+        :return: tuple of (steering, throttle, brake) where throttle is
                  scaled by ai_throttle_mult in autopilot mode
         """
         if mode == 'user':
-            return user_steering, user_throttle
+            return user_steering, user_throttle, user_brake if user_brake else 0.0
         elif mode == 'local_angle':
-            return pilot_steering if pilot_steering else 0.0, user_throttle
+            return (pilot_steering if pilot_steering else 0.0, user_throttle,
+                    user_brake if user_brake else 0.0)
         return (pilot_steering if pilot_steering else 0.0,
-               pilot_throttle * self.ai_throttle_mult if pilot_throttle else 0.0)
+               pilot_throttle * self.ai_throttle_mult if pilot_throttle else 0.0,
+               pilot_brake if pilot_brake else 0.0)
 
 
 class ScaleToArdPwm:
@@ -797,6 +811,26 @@ class ScaleToArdPwm:
 
     def run(self, steering: float, throttle: float) -> tuple[float, float]:
         return steering * 100.0, throttle * 100.0
+
+
+class ThrottleBrakeMerge:
+    """刹车踏板合成 + 急停覆盖（模拟器/真车统一注册）。
+
+    RC 扳机语义：brake 从 throttle 中扣除后覆盖 'throttle'（负油门=刹车/倒车，
+    与键盘 K「刹车/倒车」一致），同时把 'brake' 归零——模拟器 hand brake 只
+    保留给急停用，否则踏板刹车会与负油门倒车力互相拉扯（hand brake 把车按在
+    原地，倒不了车）。
+
+    estop（B4 急停锁存）覆盖在最前：油门归零 + brake=1（模拟器 hand brake
+    刹停保持；真车无独立刹车通道，仅切断动力）。
+    """
+
+    def run(self, throttle, brake, estop=None):
+        if estop:
+            return 0.0, 1.0
+        t = throttle if throttle else 0.0
+        b = brake if brake else 0.0
+        return max(-1.0, min(1.0, t - b)), 0.0
 
 
 class UserPilotCondition:
@@ -868,9 +902,12 @@ def add_user_controller(V, cfg, use_joystick, input_image='ui/image_array',
                   'rc/steering', 'rc/throttle', 'rc/mode', 'rc/park',
                   'drift/yaw_error', 'drift/steering_correction', 'drift/throttle_mode',
                   'sim/connected']
+    # outputs 顺序与 DriveApiBridge.run_threaded 的 10 元组返回值严格一致
+    # (Vehicle/Memory 按位置配对)：brake/estop 在末位，user/brake 经 DriveMode
+    # 落到 'brake' 后由 ThrottleBrakeMerge 合成，user/estop 供急停覆盖。
     V.add(ctr,
           inputs=ctr_inputs,
-          outputs=['user/steering', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car'],
+          outputs=['user/steering', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car', 'user/brake', 'user/estop'],
           threaded=True)
 
     #
@@ -981,6 +1018,16 @@ def add_simulator(V, cfg):
                 return bool(getattr(self._cam, "connected", False))
 
         V.add(SimConnectionState(gym), outputs=['sim/connected'])
+
+        # 方向盘力反馈（MOZA R3 串口振动图案流）：gym 遥测（速度/碰撞）→ 效果映射
+        # → 30Hz 图案帧。无 inputs/outputs，不参与 Memory 元组契约（MEMORY 教训 1/5）；
+        # 配置在 <car>/wheel_profile.json（Web 校准向导写 / 本 Part 热更新读，
+        # schema v2 见 docs/spec/wheel-profile.schema.json）。禁用时惰性空转，
+        # 串口被 Pit House 占用自动降级——FFB 不可用绝不影响控制回路。
+        from donkeydrifter.parts.wheel_ffb import GymTelemetryAdapter, WheelFfb
+        profile_path = getattr(cfg, 'WHEEL_PROFILE_PATH', 'wheel_profile.json')
+        V.add(WheelFfb(telemetry=GymTelemetryAdapter(gym), profile_path=profile_path),
+              threaded=True)
         return gym
 
 

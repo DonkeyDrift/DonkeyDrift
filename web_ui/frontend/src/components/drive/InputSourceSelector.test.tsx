@@ -103,4 +103,35 @@ describe('InputSourceSelector', () => {
 
     expect(screen.queryByText('键盘')).not.toBeInTheDocument();
   });
+
+  it('展开后显示方向盘模拟器选项，可选择', () => {
+    const onChange = vi.fn();
+    render(<InputSourceSelector value="joystick" onChange={onChange} gamepadConnected />);
+
+    fireEvent.click(screen.getByText('摇杆'));
+    fireEvent.click(screen.getByText('方向盘模拟器'));
+
+    expect(onChange).toHaveBeenCalledWith('wheel-sim');
+  });
+
+  it('未连接手柄时方向盘模拟器选项不可选', () => {
+    const onChange = vi.fn();
+    render(<InputSourceSelector value="joystick" onChange={onChange} gamepadConnected={false} />);
+
+    fireEvent.click(screen.getByText('摇杆'));
+
+    const wheelButton = screen.getByRole('button', { name: '方向盘模拟器' });
+    expect(wheelButton).toBeDisabled();
+
+    fireEvent.click(wheelButton);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('选中方向盘模拟器且手柄已连接时显示绿色指示灯', () => {
+    render(<InputSourceSelector value="wheel-sim" onChange={vi.fn()} gamepadConnected />);
+
+    const indicator = document.querySelector('.bg-emerald-400');
+    expect(indicator).toBeInTheDocument();
+    expect(screen.getByText('方向盘模拟器')).toBeInTheDocument();
+  });
 });

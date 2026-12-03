@@ -27,10 +27,14 @@ import requests
 # 「帧到达→唤醒→提交编码→回包发送」链路上被整车循环长切片耽搁——
 # 实测编码 await 19ms 而编码本体仅 1.6ms(52fps vs 60fps 的差距全在这里)。
 # 调小量子换唤醒时延;实车推理吞吐敏感,默认仅在不启用推理的模拟器链路生效
-# 由 manage.py drive 注入,此处只读 env。
-_GIL_SWITCH_MS = float(os.environ.get("DRIVE_GIL_SWITCH_MS", "0") or 0)
-if _GIL_SWITCH_MS > 0:
-    sys.setswitchinterval(_GIL_SWITCH_MS / 1000.0)
+# 由 manage.py drive 注入,此处只读 env。import 时先读一次;manage.py 的注入
+# 晚于 import,故 DriveApiBridge 构造时再读一次(幂等,谁后设谁生效)。
+def _apply_gil_switch_interval():
+    ms = float(os.environ.get("DRIVE_GIL_SWITCH_MS", "0") or 0)
+    if ms > 0:
+        sys.setswitchinterval(ms / 1000.0)
+
+_apply_gil_switch_interval()
 
 from .video_timestamp import draw_timestamp
 from .frame_freshness import get_source_arrival
@@ -629,6 +633,8 @@ class DriveApiBridge:
                  model_loader=None, latency_probe: bool = False,
                  webrtc_video_bitrate=None, webrtc_encoder_tune=None,
                  webrtc_preview_max_width=None, webrtc_preview_max_height=None):
+        # manage.py drive 注入 DRIVE_GIL_SWITCH_MS 晚于本模块 import,构造时补读一次
+        _apply_gil_switch_interval()
         self.api_token = self._load_api_token()
         self.server_url = self._with_token(
             self._with_role(server_url, role), self.api_token)
@@ -663,6 +669,8 @@ class DriveApiBridge:
 
         self.angle = 0.0
         self.throttle = 0.0
+        self.brake = 0.0
+        self.estop = False
         self.mode = "user"
         self.mode_latch = None
         self.recording = False
@@ -901,6 +909,20 @@ class DriveApiBridge:
             else:
                 self.angle = values.get("angle", self.angle)
                 self.throttle = values.get("throttle", self.throttle)
+        # 刹车踏板 0..1：独立解析，缺失/畸形一律归 0。与 angle/throttle 的锁存
+        # 语义不同——漂移 AUTO 引擎与按钮/录制帧不带 brake，必须释放踏板，
+        # 防止刹车卡在旧值
+        try:
+            self.brake = min(1.0, max(0.0, float(msg.get("brake") or 0.0)))
+        except (TypeError, ValueError):
+            logger.warning("忽略畸形 brake 数值: %r，按 0 处理", msg.get("brake"))
+            self.brake = 0.0
+        # B4 急停锁存：与 brake「缺失即释放」相反——漂移 AUTO 引擎与按钮/录制
+        # 帧不带 estop，绝不能因此解除急停保持；只有显式字段才更新（前端 60Hz
+        # 控制帧总带该字段，解除由前端显式发 false）。任意真值都视为按下
+        # （fail-safe：畸形输入朝「刹停」方向失效）
+        if "estop" in msg:
+            self.estop = bool(msg["estop"])
         if "drive_mode" in msg:
             self.mode_latch = msg["drive_mode"]
         if "recording" in msg:
@@ -1426,7 +1448,11 @@ class DriveApiBridge:
         self.reconnect_simulator = False
         reset_car = self.reset_car
         self.reset_car = False
-        return self.angle, self.throttle, self.mode, self.recording, buttons, reconnect, car_mode_cmd, reset_car
+        # 返回元组（10 元组，位置与模板 outputs 严格一致）：
+        # (angle, throttle, mode, recording, buttons, reconnect_simulator,
+        #  car_mode_cmd, reset_car, brake, estop)。brake/estop 追加在末位，
+        # 前 8 位语义不变。
+        return self.angle, self.throttle, self.mode, self.recording, buttons, reconnect, car_mode_cmd, reset_car, self.brake, self.estop
 
     def run(self, img_arr=None, num_records=0, mode=None, recording=None,
             imu_gz=None, imu_gx=None, imu_gy=None,

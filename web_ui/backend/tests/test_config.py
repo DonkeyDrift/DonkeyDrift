@@ -160,3 +160,61 @@ def test_find_car_projects_skips_hidden_and_no_descent(tmp_path):
 
     projects = find_car_projects(str(tmp_path))
     assert projects == [str(car)]
+
+
+def _wheel_client():
+    from routers import config
+
+    app = FastAPI()
+    app.include_router(config.router, prefix="/api/config")
+    return TestClient(app)
+
+
+def test_wheel_profile_get_missing_file_returns_schema_v2_defaults(tmp_path):
+    client = _wheel_client()
+    response = client.get("/api/config/wheel_profile", params={"path": str(tmp_path)})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["exists"] is False
+    profile = payload["profile"]
+    assert profile["version"] == 2
+    assert profile["ffb"]["enabled"] is False
+    assert profile["throttle"]["center"] == -1.0
+    assert profile["buttons"] == [0, 1, 2, 3]
+
+
+def test_wheel_profile_save_normalizes_and_roundtrips(tmp_path):
+    client = _wheel_client()
+    raw = {
+        "steering": {"axis": 2, "deadzone": 0.9},
+        "buttons": ["x", 5],
+        "ffb": {"enabled": 1, "port": " COM7 ", "gainMaster": 9,
+                "effects": {"roadTexture": {"gain": -3}}},
+    }
+    response = client.post("/api/config/wheel_profile",
+                           json={"path": str(tmp_path), "profile": raw})
+    assert response.status_code == 200
+    saved = response.json()["profile"]
+    assert saved["steering"]["axis"] == 2
+    assert saved["steering"]["deadzone"] == 0.5      # 钳制
+    assert saved["buttons"] == [-1, 5, -1, -1]       # 部分数组按位解析：非法/缺位 → -1
+    assert saved["ffb"]["enabled"] is True
+    assert saved["ffb"]["port"] == "COM7"
+    assert saved["ffb"]["gainMaster"] == 2.0
+    assert saved["ffb"]["effects"]["roadTexture"]["gain"] == 0.0
+
+    # 落盘文件 = 规范化形状，可被车端 load_wheel_profile 直接消费
+    import json as _json
+    on_disk = _json.loads((tmp_path / "wheel_profile.json").read_text(encoding="utf-8"))
+    assert on_disk == saved
+
+    response = client.get("/api/config/wheel_profile", params={"path": str(tmp_path)})
+    assert response.json()["exists"] is True
+    assert response.json()["profile"] == saved
+
+
+def test_wheel_profile_rejects_blank_path(tmp_path):
+    client = _wheel_client()
+    assert client.get("/api/config/wheel_profile", params={"path": "  "}).status_code == 400
+    assert client.post("/api/config/wheel_profile",
+                       json={"path": "", "profile": {}}).status_code == 400

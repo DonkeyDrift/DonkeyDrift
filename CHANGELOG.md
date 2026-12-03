@@ -107,6 +107,89 @@
   - `donkeycar/tests/test_actuator.py`：新增满量程、半量程、越界与 shutdown 回中回归；修复前 `run(1)` 仅输出 371，修复后输出 500。
   - 验证：执行器 **30 passed, 2 skipped**（非 Raspberry Pi 硬件用例）。
 
+## 2026-11-26 (320)
+
+- fix(drive): 刹车踏板在模拟器上倒不了车——RC 扳机语义统一到模拟器分支 + B4 急停独立 `estop` 字段
+  - **现象**：方向盘模拟器踩刹车仍不能倒车。**根因**：模拟器分支把 brake 接到 gym hand brake
+    通道（hand brake 只把车按在原地，永不倒车），而方向盘没有负油门输入——模拟器上没有任何
+    倒车手段。真车分支的 t-b 合成（负油门=刹车/倒车）此前只在真车注册。
+  - **修复**：`ThrottleBrakeMerge`（brake 从 throttle 扣除后覆盖 'throttle'，RC 扳机语义，
+    与键盘 K 一致）改为**模拟器/真车统一注册**：同时把 'brake' 归零，gym hand brake 只保留给
+    急停用——否则踏板刹车与负油门倒车力互相拉扯（hand brake 把车按在原地，倒不了车）。
+    现在踩刹车（无油门）→ 合成 -b → 模拟器/真车都倒车。
+  - **协议新增 `estop` 字段**（B4 急停锁存与踏板刹车分离）：合并件 estop 覆盖在最前——油门
+    归零 + brake=1（模拟器 hand brake 刹停保持；真车无独立刹车通道，仅切断动力）。没有这个
+    字段，急停帧 (throttle=0, brake=1) 会被 t-b 合成成**锁存满油门倒车**（安全隐患，正是本
+    修复若不带 estop 就会引入的回归）。桥 9→10 元组（estop 追加末位，前 8 位语义不变）；
+    estop 与 brake「缺失即释放」相反——**显式字段才更新**（漂移 AUTO/按钮帧不解除锁存，
+    fail-safe），estop=true 即使全零值也算主动驾驶意图（后台页签可抢占驾驶权急停）。
+  - ⚠️ **已有车端项目升级必读**（对照 `donkeycar/templates/complete.py` 手动同步 3 处 + 重启；
+    **本条取代 (308) 升级清单第 ④ 步**——ThrottleBrakeMerge 位置已变）：
+    ① `DriveApiBridge` outputs 末位补 `'user/estop'`（10 元组）；② `ThrottleBrakeMerge.run`
+    改签名 `(self, throttle, brake, estop=None)` 返回二元组（estop 时 `(0.0, 1.0)`，否则
+    `(clamp(t-b), 0.0)`）；③ `V.add(ThrottleBrakeMerge(), inputs=['throttle','brake','user/estop'],
+    outputs=['throttle','brake'])` 从 `add_drivetrain` 真车分支**移到 `drive()` 油门平滑之后
+    无条件注册**。`simulator.py` 模板同款接线（basic.py/square.py 无刹车管线，暂不在范围内）。
+  - **验证**：模板守护断言重写（merge 无条件注册先于真车分支守卫 + estop 输入/输出对齐 +
+    10 元组 outputs 字符串）；桥新增 estop 锁存用例（sticky / 显式解除 / fail-safe 真值）；
+    后端新增 estop 转发用例；mycar 车端同步打补丁并实测链路数学。
+
+## 2026-11-26 (321)
+
+- feat(drive): 方向盘力反馈（MOZA R3 串口振动）+ wheel profile 服务端持久化
+  - **车端 FFB**：新增 `donkeycar/parts/moza_serial.py`（rs21 帧构造 + 设备写入层，WheelLink
+    `Rs21Frame.cs`/`Rs21SerialFfbDevice.cs` 生产实现的字节级移植）与 `donkeycar/parts/wheel_ffb.py`
+    （`WheelFfb` Part：gym 遥测速度/碰撞 → 路面纹理颤动 + 碰撞猛震脉冲，30Hz 图案流/停止流
+    语义逐条对齐 C# 版）。效果参数（载波 22–40Hz、脉冲 220ms/400ms 冷却）为初值，实机手感
+    待标定，增益在 profile ffb 段微调。
+  - **安全/降级语义**：停止帧字节 6=01（关效果立即断力；全零帧会被基座忽略、衰减 0.5~1s，
+    2026-11-17 抓包实锤）；串口被 MOZA Pit House/MOZADeviceService 独占时自动降级 + 5s 重试，
+    FFB 不可用绝不影响控制回路；裸打开端口不调 SetCommState/termios（Windows 裸 CreateFileW /
+    POSIX os.open，协议文档 §1「复放时不要动配置」）。
+  - **wheel profile（schema v2）**：轴映射/按钮/死区/FFB 增益统一到 `<car>/wheel_profile.json`
+    （`docs/spec/wheel-profile.schema.json` 为三端共享契约：Web 校准向导 / 车端 WheelFfb /
+    后续 WheelLink）。Web 端 `useWheelProfileSync`：configPath 就绪即 hydrate（服务端为权威，
+    localStorage 降为离线缓存），修改防抖 800ms 写回；后端 `GET/POST /api/config/wheel_profile`
+    规范化（缺省/钳制/未知键丢弃）后落盘。WheelSimPanel 新增「力反馈」配置区（开关/串口/
+    总增益/分效果增益）。按钮部分数组按位解析（缺位/非法=-1 未绑定），双实现语义已对齐。
+  - **接线**：`complete.py` 的 `add_simulator`（gym 分支）注册 `WheelFfb`（threaded，**无
+    inputs/outputs——不参与 Memory 元组契约**，存量 manage.py 无需 8→9 元组类同步）；cfg
+    新增 `WHEEL_PROFILE_PATH`（默认 wheel_profile.json，Part 热更新免重启）。
+  - ⚠️ **已有车端项目升级（可选，仅需要力反馈的车）**：对照 `donkeycar/templates/complete.py`
+    手动补两处：① `add_simulator` 内 `V.add(SimConnectionState(gym)...)` 之后加 WheelFfb 注册块；
+    ② config.py/myconfig.py 加 `WHEEL_PROFILE_PATH = "wheel_profile.json"`。不补不影响现有功能
+    （方向盘输入源不受影响）。
+  - **验证**：`test_moza_serial.py` 25 例（golden 帧/节流/停止流/脉冲覆盖/关闭收尾）+
+    `test_wheel_ffb.py` 27 例（效果映射/冷却/降级重试/热更新/生命周期）+
+    `test_template_wheel_ffb_wiring.py` 3 例（AST 守护断言）+ 后端 `test_config.py` 新增 3 例；
+    前端 wheelSimMapping/useWheelProfileSync/WheelSimPanel 新增 13 例，全绿。
+  - 注：`simulator.py` 独立模板与真车分支暂未接 FFB（真车待 MUS4 遥测适配器）；方向盘
+    回正力/路感需先逆向 R3 转向扭矩命令族（WheelLink 协议文档 §5.3 未解问题），本条目仅
+    覆盖振动类效果。
+
+## 2026-11-25 (322)
+
+- feat(drive): 方向盘模拟器输入源——方向盘转向/油门/刹车踏板 + 4 功能按钮 + 交互式校准向导
+  - 虚拟摇杆窗口输入源新增「方向盘模拟器」（浏览器按 HID 游戏手柄识别，Gamepad API 读取）；
+    WheelSimPanel 完整可视化（盘面旋转/双踏板条/按钮点亮/轴与按钮校准）；B1 录制 / B2 复位 /
+    B3 切换模式 / B4 急停锁存（油门归零+刹车踩满，再按解除）。
+  - 交互式校准向导（仿手柄向导）：识别转向轴 → 确认方向 → 识别油门/刹车踏板（自动记录
+    松开中位与踩下方向）→ 顺序绑定 B1-B4（按下即捕获，可跳过）→ 静置采样死区；首次连接
+    未校准设备自动弹出。
+  - **协议新增 `brake` 字段**（WS 白名单/驾驶仲裁 → `drive_api_bridge` 9 元组 `user/brake` →
+    `DriveMode` 输出 `brake`）：模拟器分支直连 DonkeyGymEnv 的 hand brake 通道；真车分支经
+    新增 `ThrottleBrakeMerge` 从 throttle 扣除（RC 扳机语义，负油门=刹车/倒车，与键盘 K 一致）。
+    `gym_donkeycar` 配套修复 `take_action` 转发 action[2]（此前 brake 被静默丢弃）。
+  - ⚠️ **已有车端项目升级必读**：`createcar` 复制的 manage.py 不随包升级更新，需手动同步
+    4 处（对照 `donkeycar/templates/complete.py`）：① `DriveApiBridge` 的 `outputs` 末位补
+    `'user/brake'`（9 元组）；② `DriveMode.run` 增 `user_brake/pilot_brake` 参数并输出三元组
+    `('steering','throttle','brake')`，`V.add` inputs 补 `'user/brake','pilot/brake'`；③ 新增
+    `ThrottleBrakeMerge` 类；④ `add_drivetrain` 真车分支开头 `V.add(ThrottleBrakeMerge(),
+    inputs=['throttle','brake'], outputs=['throttle'])`。不同步则踩刹车无反应（brake 在
+    位置配对处被静默截断）。
+  - **验证**：前端 582 测试全绿（新增 wheel-sim/向导/面板约 40 项）；车端模板契约测试
+    27 项全绿（含新增 ThrottleBrakeMerge 守护断言）；gym wiring 位置对齐测试通过。
+
 ## 2026-11-29 (307) — v0.1.3
 
 - feat(web): 上位机一键自动更新（Issue #562）——后台查 GitHub Releases 新版本并自动 `git fetch` 暂存，顶栏版本徽章升级为更新胶囊，用户点一下「重启安装」才 `git checkout` + 重建前端 + 重启后端；直接重启设备时下次启动自动应用 pending 更新；设置面板可选 Stable / Beta 来源

@@ -981,7 +981,7 @@ async def drive_ws(
                     continue
 
                 # 客户端发来的控制指令，转发给车端
-                control_fields = ["angle", "throttle", "drive_mode", "recording", "buttons", "car_mode"]
+                control_fields = ["angle", "throttle", "brake", "estop", "drive_mode", "recording", "buttons", "car_mode"]
                 if any(k in msg for k in control_fields):
                     # 漂移 AUTO（观察/接管）期间服务端仲裁：浏览器控制一律丢弃，
                     # 避免与 drift_engine 经 send_sink 下发的控制打架
@@ -1005,7 +1005,7 @@ async def drive_ws(
                         # driver 已断开或停发超时：释放驾驶权
                         drive_state.driver_client_id = None
                     if drive_state.driver_client_id not in (None, client_id):
-                        # 挑战者须携带主动驾驶意图（非零角/油门或状态变化）；
+                        # 挑战者须携带主动驾驶意图（非零角/油门/刹车或状态变化）；
                         # 后台页签的空闲 0 流永远抢不走驾驶权。
                         try:
                             angle_v = float(msg.get("angle") or 0.0)
@@ -1015,9 +1015,17 @@ async def drive_ws(
                             throttle_v = float(msg.get("throttle") or 0.0)
                         except (TypeError, ValueError):
                             throttle_v = 0.0
+                        try:
+                            brake_v = float(msg.get("brake") or 0.0)
+                        except (TypeError, ValueError):
+                            brake_v = 0.0
                         challenge = (
                             abs(angle_v) > 1e-6
                             or abs(throttle_v) > 1e-6
+                            or abs(brake_v) > 1e-6
+                            # 急停是安全动作：estop=true 即视为主动驾驶意图，
+                            # 后台页签也能靠急停抢占驾驶权把车刹住
+                            or bool(msg.get("estop"))
                             or ("drive_mode" in msg and msg["drive_mode"] != drive_state.drive_mode)
                             or ("recording" in msg and bool(msg["recording"]) != drive_state.recording)
                             or "buttons" in msg

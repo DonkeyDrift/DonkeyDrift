@@ -119,6 +119,22 @@ export const saveTrainingConfig = async (payload: {
   return response.data;
 };
 
+/** wheel profile（<car>/wheel_profile.json）读写；shape 见 lib/wheelSimMapping */
+export const loadWheelProfile = async (path: string) => {
+  const response = await api.get('/config/wheel_profile', { params: { path } });
+  return response.data as {
+    status: boolean;
+    path: string;
+    exists: boolean;
+    profile: Record<string, unknown>;
+  };
+};
+
+export const saveWheelProfile = async (path: string, profile: Record<string, unknown>) => {
+  const response = await api.post('/config/wheel_profile', { path, profile });
+  return response.data as { status: boolean; message: string; profile: Record<string, unknown> };
+};
+
 export const selectDirectory = async () => {
   const response = await api.get('/config/select_directory');
   return response.data;

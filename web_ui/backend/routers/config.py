@@ -5,6 +5,10 @@ import os
 import re
 from donkeycar import load_config
 from donkeycar._version import __version__
+from donkeydrifter.parts.wheel_ffb import (
+    load_wheel_profile as read_wheel_profile,
+    merge_wheel_profile,
+)
 import logging
 import tkinter as tk
 from tkinter import filedialog
@@ -56,6 +60,11 @@ class SimulatorDiscoverRequest(BaseModel):
 class SimulatorSaveRequest(BaseModel):
     path: str
     config: dict
+
+
+class WheelProfileSaveRequest(BaseModel):
+    path: str
+    profile: dict
 
 def _open_directory_dialog():
     try:
@@ -380,3 +389,40 @@ async def save_simulator_config(request: SimulatorSaveRequest):
             f.write('\n')
 
     return {"status": True, "message": f"Simulator config saved to {myconfig_path}"}
+
+
+# ---------------------------------------------------------------------------
+# Wheel profile（wheel_profile.json，schema v2，与前端 wheelSimMapping / 车端
+# WheelFfb Part / 后续 WheelLink 共享同一份；schema 见 docs/spec/wheel-profile.schema.json）
+# ---------------------------------------------------------------------------
+
+def _wheel_profile_path(car_path):
+    return os.path.join(os.path.expanduser(car_path), 'wheel_profile.json')
+
+
+@router.get("/wheel_profile")
+async def get_wheel_profile(path: str):
+    """读 <car>/wheel_profile.json；缺失/损坏回 schema v2 默认形状。"""
+    if not path or not path.strip():
+        raise HTTPException(status_code=400, detail="path 不能为空")
+    profile_path = _wheel_profile_path(path)
+    exists = os.path.exists(profile_path)
+    profile = read_wheel_profile(profile_path)
+    return {"status": True, "path": profile_path, "exists": exists, "profile": profile}
+
+
+@router.post("/wheel_profile")
+async def save_wheel_profile(request: WheelProfileSaveRequest):
+    """校验/钳制后写 <car>/wheel_profile.json（规范化语义与车端 Part 一致）。"""
+    if not request.path or not request.path.strip():
+        raise HTTPException(status_code=400, detail="path 不能为空")
+    profile_path = _wheel_profile_path(request.path)
+    profile = merge_wheel_profile(request.profile)
+    try:
+        with open(profile_path, 'w', encoding='utf-8') as f:
+            json.dump(profile, f, ensure_ascii=False, indent=2)
+            f.write('\n')
+    except OSError as e:
+        logger.error(f"Wheel profile save failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"status": True, "message": f"Wheel profile saved to {profile_path}", "profile": profile}
