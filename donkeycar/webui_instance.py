@@ -30,6 +30,8 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+import psutil
+
 # 实例登记文件与车进程 PID 文件（与 base.py / tui.py / launcher 既有约定一致）
 WEBUI_INSTANCE_FILE = Path.home() / ".donkeycar" / "webui.json"
 DRIVE_PID_FILE = Path.home() / ".donkeycar" / "drive.pid"
