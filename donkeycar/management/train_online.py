@@ -426,8 +426,10 @@ class OnlineTrainer:
 
             if self._remote_windows:
                 # Windows：直接用探测到的解释器跑 createcar 模块，避免推导
-                # Scripts\donkey.exe 在不同环境（conda/venv）布局不同
+                # Scripts\donkey.exe 在不同环境（conda/venv）布局不同；
+                # UTF-8 模式避免 Windows 控制台 cp1252 下中文输出崩溃
                 create_cmd = (
+                    f"$env:PYTHONUTF8='1'; "
                     f"& {self._ps_quote(python_path_resolved)} -m donkeycar.management.base "
                     f"createcar --path {self._ps_quote(full_path)}"
                 )
@@ -576,8 +578,11 @@ class OnlineTrainer:
         console.print(f"正在启动云端训练 (Python: {python_path})...")
         # Fix: Use train.py instead of manage.py train
         if self._remote_windows:
-            # PowerShell 没有 &&（5.1），用分号串接；python 路径加引号防空格
-            cmd_train = (f"cd {self._ps_quote(remote_dir)}; "
+            # PowerShell 没有 &&（5.1），用分号串接；python 路径加引号防空格。
+            # 远程 Python 走 UTF-8 模式 + 非缓冲（cp1252 控制台中文崩溃、
+            # 管道块缓冲导致进度流不刷新）
+            cmd_train = (f"$env:PYTHONUTF8='1'; $env:PYTHONUNBUFFERED='1'; "
+                         f"cd {self._ps_quote(remote_dir)}; "
                          f"& {self._ps_quote(python_path)} train.py --tubs ./data "
                          f"--model ./models/{model_name} --type linear")
         else:

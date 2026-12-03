@@ -262,9 +262,12 @@ class WebOnlineTrainer(OnlineTrainer):
         model_type = self.get_config_value("model_type") or "linear"
         if self._remote_windows:
             # Windows 无 /proc、无 $$ PID 文件语义：不跟踪 PID 文件，
-            # 停止操作由 abort_remote 按命令行过滤终止 python 进程
+            # 停止操作由 abort_remote 按命令行过滤终止 python 进程。
+            # 远程 Python 走 UTF-8 模式 + 非缓冲，避免 cp1252 控制台中文
+            # 崩溃与管道块缓冲导致进度流不刷新。
             self._remote_pid_path = None
-            cmd_train = (f"cd {self._ps_quote(remote_dir)}; "
+            cmd_train = (f"$env:PYTHONUTF8='1'; $env:PYTHONUNBUFFERED='1'; "
+                         f"cd {self._ps_quote(remote_dir)}; "
                          f"& {self._ps_quote(python_path)} train.py --tub ./data "
                          f"--model ./models/{model_name} --type {model_type}")
         else:
@@ -568,7 +571,8 @@ class WebOnlineTrainer(OnlineTrainer):
                 model_type = self.get_config_value("model_type") or "linear"
                 if self._remote_windows:
                     self._remote_pid_path = None
-                    cmd = (f"cd {self._ps_quote(remote_dir)}; "
+                    cmd = (f"$env:PYTHONUTF8='1'; $env:PYTHONUNBUFFERED='1'; "
+                           f"cd {self._ps_quote(remote_dir)}; "
                            f"& {self._ps_quote(python_path)} _dd_resume_train.py "
                            f"--tub ./data --model ./models/{new_model} --type {model_type} "
                            f"--transfer {checkpoint}")
