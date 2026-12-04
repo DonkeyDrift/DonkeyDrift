@@ -6,7 +6,7 @@
 - _report_hostip_over_serial：候选端口顺序回退、每次发送前显式设置
   115200 8N1（防 ModemManager 等外部进程篡改 termios）、帧格式、
   失败静默
-- _report_hostip_over_wifi：环境变量覆盖、POST URL/请求头/JSON 查询参数、
+- _report_hostip_over_wifi：环境变量覆盖、POST URL/查询参数（含 key 门禁）、
   失败清缓存并回退
 - _scan_for_esp32：局域网扫描匹配 /api/status 特征
 """
@@ -271,7 +271,7 @@ class TestWifiHostip:
         assert server._report_hostip_over_wifi("192.168.3.45") is True
         request = captured["request"]
         assert request.full_url == (
-            "http://192.168.3.9/api/hostip?ip=192.168.3.45"
+            "http://192.168.3.9/api/hostip?ip=192.168.3.45&key=donkey-hostip"
         )
         assert request.get_method() == "POST"
         assert request.get_header("X-donkey-hostip") == "1"
@@ -337,6 +337,11 @@ class TestWifiHostip:
             server, "_get_local_ip", lambda: "192.168.3.45"
         )
         monkeypatch.setattr(server, "_hostip_scan_attempt_at", 0.0)
+        monkeypatch.setattr(
+            server,
+            "_port_open",
+            lambda host: host if host == "192.168.3.68" else None,
+        )
         monkeypatch.setattr(
             server, "_probe_esp32", lambda host: host == "192.168.3.68"
         )

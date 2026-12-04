@@ -1,7 +1,7 @@
 ## 2026-12-04 (320)
 
 - feat(launcher): HOSTIP over WiFi——通过局域网扫描发现 ESP32 并上报本机当前 IP（Issue #625）
-  - `donkeycar/launcher/server.py`：新增 WiFi HOSTIP 上报链路——`_scan_for_esp32()` 扫描本机 `/24` 网段，以 `/api/status` 的 `mdns_host="tony-esp"`（或 MUS4 固件状态特征）识别本车 ESP32；`_report_hostip_over_wifi()` 带 `X-Donkey-Hostip` 请求头 POST `http://<esp32>/api/hostip?ip=<本机IP>`；结果缓存 5 分钟，ESP32 IP 变化时清缓存重扫。串口 `HOSTIP|` 上报保留为兜底（无网络/老固件）。
+  - `donkeycar/launcher/server.py`：新增 WiFi HOSTIP 上报链路——`_scan_for_esp32()` 先做 80 端口快速探测、再对开放主机请求 `/api/status`，以 `mdns_host="tony-esp"`（或 MUS4 固件状态特征）识别本车 ESP32；`_report_hostip_over_wifi()` POST `http://<esp32>/api/hostip?ip=<本机IP>&key=donkey-hostip`；结果缓存 5 分钟，ESP32 IP 变化时清缓存重扫。串口 `HOSTIP|` 上报保留为兜底（无网络/老固件）。
   - `donkeycar/tests/test_launcher_hostip.py`：新增环境变量覆盖、POST URL/请求头、失败清缓存、WiFi 成功跳过串口、WiFi 失败回退串口、局域网扫描命中、缓存优先等 7 项回归；串口单测隔离 WiFi 路径。
   - 背景：用户不再接 Serial2/USB；ESP32 通过 WiFi 获知主机当前 IP，DC 的 DonkeyDrifter 按钮在主机 DHCP 地址变化后 30 秒内自动跟随。
 

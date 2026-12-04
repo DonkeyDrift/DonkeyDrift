@@ -909,8 +909,9 @@ _HOSTIP_SERIAL_BAUD = 115200
 
 # WiFi HOSTIP 发现参数
 _HOSTIP_WIFI_PATH = "/api/hostip"
-_HOSTIP_WIFI_TIMEOUT_SECONDS = 2.0
-_HOSTIP_SCAN_TIMEOUT_SECONDS = 0.25
+_HOSTIP_WIFI_TIMEOUT_SECONDS = 3.0
+_HOSTIP_SCAN_TIMEOUT_SECONDS = 3.0
+_HOSTIP_PORT_TIMEOUT_SECONDS = 1.0
 _HOSTIP_SCAN_WORKERS = 32
 _HOSTIP_SCAN_CACHE_SECONDS = 300.0
 _HOSTIP_SCAN_RETRY_SECONDS = 60.0
@@ -944,6 +945,17 @@ def _esp32_status_matches(text):
         and "sta_ip=" in text
         and "ota_window=" in text
     )
+
+
+def _port_open(host):
+    """快速探测主机 80 端口是否开放；开放返回 host，否则 None。"""
+    try:
+        with socket.create_connection(
+            (host, 80), timeout=_HOSTIP_PORT_TIMEOUT_SECONDS
+        ):
+            return host
+    except OSError:
+        return None
 
 
 def _probe_esp32(host):
@@ -984,23 +996,49 @@ def _scan_for_esp32():
         for index in range(1, 255)
         if f"{prefix}.{index}" != local_ip
     ]
-    pool = concurrent.futures.ThreadPoolExecutor(
+    # 先做 80 端口快速探测，只对开放端口的主机请求 /api/status：
+    # ESP32 的 HTTP 响应在部分主机上可达 2s+，直接对 254 个地址做 HTTP
+    # 探测会拖慢扫描；TCP 握手则快得多。
+    port_pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=_HOSTIP_SCAN_WORKERS
+    )
+    candidates = []
+    try:
+        port_futures = {
+            port_pool.submit(_port_open, host): host for host in hosts
+        }
+        for future in concurrent.futures.as_completed(port_futures):
+            try:
+                host = future.result()
+            except Exception:
+                continue
+            if host:
+                candidates.append(host)
+    finally:
+        port_pool.shutdown(wait=False, cancel_futures=True)
+    if not candidates:
+        return None
+
+    probe_pool = concurrent.futures.ThreadPoolExecutor(
         max_workers=_HOSTIP_SCAN_WORKERS
     )
     try:
-        futures = {pool.submit(_probe_esp32, host): host for host in hosts}
-        for future in concurrent.futures.as_completed(futures):
+        probe_futures = {
+            probe_pool.submit(_probe_esp32, host): host
+            for host in candidates
+        }
+        for future in concurrent.futures.as_completed(probe_futures):
             try:
                 matched = future.result()
             except Exception:
                 continue
             if matched:
-                found = futures[future]
+                found = probe_futures[future]
                 _hostip_wifi_cache["ip"] = found
                 _hostip_wifi_cache["at"] = time.monotonic()
                 return found
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        probe_pool.shutdown(wait=False, cancel_futures=True)
     return None
 
 
@@ -1024,7 +1062,7 @@ def _report_hostip_over_wifi(local_ip):
     host = _resolve_esp32_host()
     if not host:
         return False
-    url = f"http://{host}{_HOSTIP_WIFI_PATH}?{urlencode({'ip': local_ip})}"
+    url = f"http://{host}{_HOSTIP_WIFI_PATH}?{urlencode({'ip': local_ip, 'key': 'donkey-hostip'})}"
     request = urllib.request.Request(
         url,
         data=b"",
