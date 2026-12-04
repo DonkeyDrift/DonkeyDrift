@@ -1,12 +1,17 @@
-"""Launcher HOSTIP 串口上报单元测试。
+"""Launcher HOSTIP 上报单元测试。
 
 测试覆盖 donkeycar.launcher.server 的 HOSTIP 上报链路：
 - _get_local_ip：复用配网模块 detect_lan_ip（VPN/TUN 感知）
-- _report_hostip_to_esp32：候选端口顺序回退、每次发送前显式设置
+- _report_hostip_to_esp32：优先 WiFi，失败回退串口
+- _report_hostip_over_serial：候选端口顺序回退、每次发送前显式设置
   115200 8N1（防 ModemManager 等外部进程篡改 termios）、帧格式、
   失败静默
+- _report_hostip_over_wifi：环境变量覆盖、POST URL/请求头/JSON 查询参数、
+  失败清缓存并回退
+- _scan_for_esp32：局域网扫描匹配 /api/status 特征
 """
 
+import time
 import types
 from unittest.mock import MagicMock
 
@@ -111,6 +116,10 @@ class TestReportHostipToEsp32:
     def _patch(self, monkeypatch, server, open_behavior, with_termios=True):
         monkeypatch.setattr(
             server, "_get_local_ip", lambda: "192.168.3.45"
+        )
+        # 串口单测隔离 WiFi 路径：不让局域网扫描/HTTP 介入。
+        monkeypatch.setattr(
+            server, "_report_hostip_over_wifi", lambda _ip: False
         )
         fake_os, records = _make_fake_os(open_behavior)
         monkeypatch.setattr(server, "os", fake_os)
@@ -223,6 +232,136 @@ class TestReportHostipToEsp32:
         server._report_hostip_to_esp32()
 
         assert records["write"][0][1] == b"HOSTIP|192.168.3.45\n"
+
+
+class TestWifiHostip:
+    """验证 WiFi HOSTIP 上报与 ESP32 发现。"""
+
+    def test_esp32_status_matcher(self):
+        from donkeycar.launcher import server
+
+        assert server._esp32_status_matches('mdns_host="tony-esp"')
+        assert server._esp32_status_matches(
+            "version=v1.10.32 wifi_frames=0 sta_ip=192.168.3.68 ota_window=0"
+        )
+        assert not server._esp32_status_matches("version=v1.0 sta_ip=1.2.3.4")
+
+    def test_env_override_posts_current_ip(self, monkeypatch):
+        from donkeycar.launcher import server
+
+        monkeypatch.setenv(server._HOSTIP_ESP32_ENV, "192.168.3.9")
+        captured = {}
+
+        class FakeResponse:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            captured["request"] = request
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+        monkeypatch.setattr(server.urllib.request, "urlopen", fake_urlopen)
+
+        assert server._report_hostip_over_wifi("192.168.3.45") is True
+        request = captured["request"]
+        assert request.full_url == (
+            "http://192.168.3.9/api/hostip?ip=192.168.3.45"
+        )
+        assert request.get_method() == "POST"
+        assert request.get_header("X-donkey-hostip") == "1"
+
+    def test_wifi_failure_clears_cache(self, monkeypatch):
+        from donkeycar.launcher import server
+
+        monkeypatch.setenv(server._HOSTIP_ESP32_ENV, "192.168.3.9")
+        server._hostip_wifi_cache.update(
+            {"ip": "192.168.3.68", "at": time.monotonic()}
+        )
+
+        def fake_urlopen(*args, **kwargs):
+            raise OSError("connection refused")
+
+        monkeypatch.setattr(server.urllib.request, "urlopen", fake_urlopen)
+
+        assert server._report_hostip_over_wifi("192.168.3.45") is False
+        assert server._hostip_wifi_cache["ip"] == ""
+        assert server._hostip_wifi_cache["at"] == 0.0
+
+    def test_wifi_success_skips_serial(self, monkeypatch):
+        from donkeycar.launcher import server
+
+        monkeypatch.setattr(
+            server, "_get_local_ip", lambda: "192.168.3.45"
+        )
+        monkeypatch.setattr(
+            server, "_report_hostip_over_wifi", lambda _ip: True
+        )
+        fake_os, records = _make_fake_os({"/dev/ttyS6": "ok"})
+        monkeypatch.setattr(server, "os", fake_os)
+
+        server._report_hostip_to_esp32()
+
+        assert records["open"] == []
+        assert records["write"] == []
+
+    def test_wifi_failure_falls_back_to_serial(self, monkeypatch):
+        from donkeycar.launcher import server
+
+        monkeypatch.setattr(
+            server, "_get_local_ip", lambda: "192.168.3.45"
+        )
+        monkeypatch.setattr(
+            server, "_report_hostip_over_wifi", lambda _ip: False
+        )
+        fake_os, records = _make_fake_os({"/dev/ttyS6": "ok"})
+        monkeypatch.setattr(server, "os", fake_os)
+        monkeypatch.setattr(
+            server, "termios", _make_fake_termios()
+        )
+
+        server._report_hostip_to_esp32()
+
+        assert records["open"] == ["/dev/ttyS6"]
+        assert records["write"][0][1] == b"HOSTIP|192.168.3.45\n"
+
+    def test_scan_finds_esp32_on_local_subnet(self, monkeypatch):
+        from donkeycar.launcher import server
+
+        monkeypatch.setattr(
+            server, "_get_local_ip", lambda: "192.168.3.45"
+        )
+        monkeypatch.setattr(server, "_hostip_scan_attempt_at", 0.0)
+        monkeypatch.setattr(
+            server, "_probe_esp32", lambda host: host == "192.168.3.68"
+        )
+        monkeypatch.setattr(
+            server, "_hostip_wifi_cache", {"ip": "", "at": 0.0}
+        )
+
+        assert server._scan_for_esp32() == "192.168.3.68"
+        assert server._hostip_wifi_cache["ip"] == "192.168.3.68"
+
+    def test_resolve_uses_cache_before_scan(self, monkeypatch):
+        from donkeycar.launcher import server
+
+        monkeypatch.delenv(server._HOSTIP_ESP32_ENV, raising=False)
+        monkeypatch.setattr(
+            server, "_hostip_wifi_cache",
+            {"ip": "192.168.3.68", "at": time.monotonic()},
+        )
+        monkeypatch.setattr(
+            server,
+            "_scan_for_esp32",
+            lambda: (_ for _ in ()).throw(AssertionError("must not scan")),
+        )
+
+        assert server._resolve_esp32_host() == "192.168.3.68"
 
 
 class TestHostipReporterLoop:

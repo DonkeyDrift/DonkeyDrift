@@ -5,6 +5,7 @@
 仅依赖标准库，无需 Flask/FastAPI 等第三方框架。
 """
 
+import concurrent.futures
 import http.server
 import json
 import os
@@ -21,6 +22,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+import urllib.request
 from urllib.parse import urlparse, quote, parse_qs, parse_qsl, urlencode
 
 from donkeycar._version import __version__
@@ -891,7 +893,12 @@ def _next_train_model():
     return {"status": "ok", "model": f"./models/pilot_{max_idx + 1}"}
 
 
-# ── HOSTIP 串口报告（让 ESP32 /api/status 输出 host_ip） ──────────────
+# ── HOSTIP 上报（让 ESP32 /api/status 输出 host_ip） ──────────────────
+#
+# 首选 WiFi：Linux 主机不需要串口/USB 线。launcher 扫描本机 /24 网段找到
+# 本车 ESP32（/api/status 里 mdns_host="tony-esp"），POST 本机当前 IP；
+# 主机 DHCP 地址变化时 30s 内自动刷新，DC 的 DonkeyDrifter 按钮随动。
+# 串口 HOSTIP| 帧保留为兜底（老固件/无网络时）。
 
 # ESP32 配网串口（Serial2）候选设备：车上上位机经 UART 直连为 /dev/ttyS6，
 # 其余为 USB 线直连 ESP32 时的常见设备名
@@ -899,6 +906,18 @@ _HOSTIP_SERIAL_PORTS = ("/dev/ttyS6", "/dev/ttyACM0", "/dev/ttyACM1",
                         "/dev/ttyUSB0")
 # 与固件 Serial2 波特率（BAUD_RATE_1）一致
 _HOSTIP_SERIAL_BAUD = 115200
+
+# WiFi HOSTIP 发现参数
+_HOSTIP_WIFI_PATH = "/api/hostip"
+_HOSTIP_WIFI_TIMEOUT_SECONDS = 2.0
+_HOSTIP_SCAN_TIMEOUT_SECONDS = 0.25
+_HOSTIP_SCAN_WORKERS = 32
+_HOSTIP_SCAN_CACHE_SECONDS = 300.0
+_HOSTIP_SCAN_RETRY_SECONDS = 60.0
+_HOSTIP_ESP32_ENV = "DONKEY_ESP32_HOST"
+
+_hostip_wifi_cache = {"ip": "", "at": 0.0}
+_hostip_scan_attempt_at = 0.0
 
 try:
     import termios
@@ -915,7 +934,120 @@ def _get_local_ip():
         return None
 
 
-def _report_hostip_to_esp32():
+def _esp32_status_matches(text):
+    """判断 /api/status 文本是否为本车 ESP32（mdns_host 或固件状态特征）。"""
+    if 'mdns_host="tony-esp"' in text:
+        return True
+    return (
+        "version=v1." in text
+        and "wifi_frames=" in text
+        and "sta_ip=" in text
+        and "ota_window=" in text
+    )
+
+
+def _probe_esp32(host):
+    """探测单个主机是否为 ESP32 Web Console。"""
+    try:
+        url = f"http://{host}/api/status"
+        with urllib.request.urlopen(
+            url, timeout=_HOSTIP_SCAN_TIMEOUT_SECONDS
+        ) as response:
+            if response.status != 200:
+                return False
+            text = response.read(4096).decode("utf-8", "replace")
+    except Exception:
+        return False
+    return _esp32_status_matches(text)
+
+
+def _scan_for_esp32():
+    """扫描本机 /24 网段，找到本车 ESP32 的当前 IP。
+
+    仅在本机 IP 为 IPv4 时执行；扫描失败静默返回 None。扫描结果缓存
+    5 分钟，避免 reporter 每 30s 重复扫全网段。
+    """
+    global _hostip_scan_attempt_at
+    now = time.monotonic()
+    if now - _hostip_scan_attempt_at < _HOSTIP_SCAN_RETRY_SECONDS:
+        return None
+    _hostip_scan_attempt_at = now
+    local_ip = _get_local_ip()
+    if not local_ip:
+        return None
+    parts = local_ip.split(".")
+    if len(parts) != 4:
+        return None
+    prefix = ".".join(parts[:3])
+    hosts = [
+        f"{prefix}.{index}"
+        for index in range(1, 255)
+        if f"{prefix}.{index}" != local_ip
+    ]
+    pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=_HOSTIP_SCAN_WORKERS
+    )
+    try:
+        futures = {pool.submit(_probe_esp32, host): host for host in hosts}
+        for future in concurrent.futures.as_completed(futures):
+            try:
+                matched = future.result()
+            except Exception:
+                continue
+            if matched:
+                found = futures[future]
+                _hostip_wifi_cache["ip"] = found
+                _hostip_wifi_cache["at"] = time.monotonic()
+                return found
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return None
+
+
+def _resolve_esp32_host():
+    """解析 ESP32 地址：环境变量 > 缓存 > 局域网扫描。"""
+    override = os.environ.get(_HOSTIP_ESP32_ENV, "").strip()
+    if override:
+        return override
+    cached = _hostip_wifi_cache["ip"]
+    if (
+        cached
+        and time.monotonic() - _hostip_wifi_cache["at"]
+        < _HOSTIP_SCAN_CACHE_SECONDS
+    ):
+        return cached
+    return _scan_for_esp32()
+
+
+def _report_hostip_over_wifi(local_ip):
+    """通过 WiFi 向 ESP32 上报本机当前 IP（POST /api/hostip?ip=...）。"""
+    host = _resolve_esp32_host()
+    if not host:
+        return False
+    url = f"http://{host}{_HOSTIP_WIFI_PATH}?{urlencode({'ip': local_ip})}"
+    request = urllib.request.Request(
+        url,
+        data=b"",
+        method="POST",
+        headers={"X-Donkey-Hostip": "1"},
+    )
+    try:
+        with urllib.request.urlopen(
+            request, timeout=_HOSTIP_WIFI_TIMEOUT_SECONDS
+        ) as response:
+            ok = response.status == 200
+    except Exception:
+        ok = False
+    if not ok:
+        # 主机（ESP32）IP 可能已变化：清缓存并允许下一轮立即重扫。
+        global _hostip_scan_attempt_at
+        _hostip_wifi_cache["ip"] = ""
+        _hostip_wifi_cache["at"] = 0.0
+        _hostip_scan_attempt_at = 0.0
+    return ok
+
+
+def _report_hostip_over_serial(local_ip):
     """通过串口向 ESP32 报告本机 IP（HOSTIP|<ipv4> 帧）。
 
     每次发送都重新打开端口并显式 tcsetattr 波特率：ModemManager 等外部
@@ -923,9 +1055,6 @@ def _report_hostip_to_esp32():
     进程启动时只配置一次，被篡改后发出的帧对固件而言全是乱码；每次发送
     前重设可在下一个周期自愈。
     """
-    local_ip = _get_local_ip()
-    if not local_ip:
-        return
     frame = f"HOSTIP|{local_ip}\n".encode("ascii")
     for port in _HOSTIP_SERIAL_PORTS:
         try:
@@ -953,6 +1082,16 @@ def _report_hostip_to_esp32():
                 os.close(fd)
             except OSError:
                 pass
+
+
+def _report_hostip_to_esp32():
+    """向 ESP32 报告本机 IP：优先 WiFi，失败回退串口。"""
+    local_ip = _get_local_ip()
+    if not local_ip:
+        return
+    if _report_hostip_over_wifi(local_ip):
+        return
+    _report_hostip_over_serial(local_ip)
 
 
 def _hostip_reporter_loop():
