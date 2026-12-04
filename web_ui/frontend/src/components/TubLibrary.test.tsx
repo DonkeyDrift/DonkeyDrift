@@ -76,6 +76,7 @@ describe('TubLibrary auto-select newest recording', () => {
     vi.mocked(getSessionRecords).mockResolvedValue(familyRecords);
     useStore.setState({
       tubPath: '/tmp/tub',
+      configPath: '',
       fields: ['cam/image_array', 'user/angle'],
       config: { DRIVE_LOOP_HZ: '60' } as never,
       activeSessionId: null,
@@ -105,6 +106,32 @@ describe('TubLibrary auto-select newest recording', () => {
       { _index: 3, _timestamp_ms: 1, _session_id: '26-08-16_1', 'cam/image_array': 'cam_3.jpg' },
       { _index: 4, _timestamp_ms: 2, _session_id: '26-08-16_1', 'cam/image_array': 'cam_4.jpg' },
     ]);
+  });
+
+  it('discovers new child tubs from the project data when an older tub path is restored', async () => {
+    const oldTubPath = '/home/x/mycar/data_sim_tune_c';
+    const newestTubPath = '/home/x/mycar/data/tub_2_26-12-04';
+    useStore.setState({ tubPath: oldTubPath, configPath: '/home/x/mycar' });
+    vi.mocked(listFamilyTubSessions).mockResolvedValue({
+      status: true,
+      path: '/home/x/mycar/data',
+      family_root: '/home/x/mycar',
+      sessions: [{ ...sessions[0], tub_path: newestTubPath, tub_name: 'tub_2_26-12-04' }],
+    });
+    vi.mocked(loadTub).mockResolvedValue({
+      path: newestTubPath,
+      records: [],
+      fields: [],
+      total_physical_records: 0,
+      deleted_indexes: [],
+    } as never);
+
+    render(<MemoryRouter><TubLibrary /></MemoryRouter>);
+
+    await waitFor(() => {
+      expect(listFamilyTubSessions).toHaveBeenCalledWith('/home/x/mycar/data');
+    });
+    expect(await screen.findByText('tub_2_26-12-04')).toBeInTheDocument();
   });
 
   it('shows the select hint when no tub is loaded', () => {
