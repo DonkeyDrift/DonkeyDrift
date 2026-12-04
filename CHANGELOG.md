@@ -1,3 +1,10 @@
+## 2026-12-04 (321)
+
+- fix(tub): 视频库按项目 `data` 发现新录制，旧 Tub 路径不再遮蔽滚动子 Tub（Issue #627）
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：会话发现从当前工作 Tub 的家族扩展为 `configPath` 对应项目的 `data`，保留既有会话选择、播放、编辑和训练路径；未配置项目时维持原路径回退。
+  - `web_ui/frontend/src/components/TubLibrary.test.tsx`：新增恢复旧 `data_sim_tune_c` 后发现 `data/tub_2_26-12-04` 的回归；修复前请求旧路径失败，修复后新录制可见。
+  - 验证：前端 **66 files / 526 passed**，TypeScript 与生产构建通过；在 8023 隔离预览中模拟旧 `tubPath`，`tub_1`/`tub_2` 与旧录制同时显示，Refresh 后仍正常。
+
 ## 2026-12-04 (320)
 
 - feat(launcher): HOSTIP over WiFi——通过局域网扫描发现 ESP32 并上报本机当前 IP（Issue #625）

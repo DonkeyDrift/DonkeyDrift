@@ -180,6 +180,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   const isTubManagerActive = active;
   const setTub = useStore((state) => state.setTub);
   const config = useStore((state) => state.config);
+  const configPath = useStore((state) => state.configPath);
   const isLoading = useStore((state) => state.isLoading);
   const requestTubRefresh = useStore((state) => state.requestTubRefresh);
   const setCurrentIndex = useStore((state) => state.setCurrentIndex);
@@ -400,7 +401,8 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   }> => {
     setError(null);
     try {
-      const data = await listFamilyTubSessions(path);
+      const familyPath = configPath ? `${configPath.replace(/[\\/]+$/, '')}/data` : path;
+      const data = await listFamilyTubSessions(familyPath);
       const items = data.sessions || [];
       lastRefreshRef.current = Date.now();
       setSessions(items);
@@ -448,7 +450,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
       setError(getApiErrorMessage(err, t('tubLibrary.loadFailed')));
       return { items: [], target: null };
     }
-  }, [applySelection, t]);
+  }, [applySelection, t, configPath]);
 
   // 子 tub 引导面板点击：加载该子 tub 并切换全局 tubPath，
   // 后续列表/帧重拉由 tubPath 变化的 effect 自动完成
