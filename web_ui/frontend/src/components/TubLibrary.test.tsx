@@ -134,6 +134,105 @@ describe('TubLibrary auto-select newest recording', () => {
     expect(await screen.findByText('tub_2_26-12-04')).toBeInTheDocument();
   });
 
+  it('merges the current tub family with the project data when configPath is missing', async () => {
+    const oldTubPath = '/home/x/mycar/data_sim_tune_c';
+    const newestTubPath = '/home/x/mycar/data/tub_2_26-12-04';
+    const oldSession = {
+      ...sessions[1],
+      start_time_ms: Date.parse('2026-08-21T18:05:51Z'),
+      end_time_ms: Date.parse('2026-08-21T18:06:06Z'),
+      tub_path: oldTubPath,
+      tub_name: 'data_sim_tune_c',
+    };
+    const newSession = {
+      ...sessions[0],
+      start_time_ms: Date.parse('2026-12-04T16:49:20Z'),
+      end_time_ms: Date.parse('2026-12-04T16:49:25Z'),
+      tub_path: newestTubPath,
+      tub_name: 'tub_2_26-12-04',
+    };
+    useStore.setState({ tubPath: oldTubPath, configPath: '' });
+    vi.mocked(listFamilyTubSessions).mockImplementation(((path: string) =>
+      Promise.resolve(
+        path === oldTubPath
+          ? { status: true, path, family_root: '/home/x/mycar', sessions: [oldSession] }
+          : { status: true, path, family_root: '/home/x/mycar', sessions: [newSession, oldSession] },
+      )) as never);
+    vi.mocked(loadTub).mockResolvedValue({
+      path: newestTubPath,
+      records: [],
+      fields: [],
+      total_physical_records: 0,
+      deleted_indexes: [],
+    } as never);
+
+    render(<MemoryRouter><TubLibrary /></MemoryRouter>);
+
+    await waitFor(() => {
+      expect(listFamilyTubSessions).toHaveBeenCalledWith(oldTubPath);
+      expect(listFamilyTubSessions).toHaveBeenCalledWith('/home/x/mycar/data');
+    });
+    expect(await screen.findByText('tub_2_26-12-04')).toBeInTheDocument();
+    expect(screen.getByText('data_sim_tune_c')).toBeInTheDocument();
+  });
+
+  it('keeps showing other family members when one discovery path fails', async () => {
+    const oldTubPath = '/home/x/mycar/data_sim_tune_c';
+    const newestTubPath = '/home/x/mycar/data/tub_2_26-12-04';
+    useStore.setState({ tubPath: oldTubPath, configPath: '' });
+    vi.mocked(listFamilyTubSessions).mockImplementation(((path: string) =>
+      path === oldTubPath
+        ? Promise.reject({ isAxiosError: true, response: { status: 404, data: { detail: 'Directory not found' } } })
+        : Promise.resolve({
+            status: true,
+            path,
+            family_root: '/home/x/mycar',
+            sessions: [{ ...sessions[0], tub_path: newestTubPath, tub_name: 'tub_2_26-12-04' }],
+          })) as never);
+    vi.mocked(loadTub).mockResolvedValue({
+      path: newestTubPath,
+      records: [],
+      fields: [],
+      total_physical_records: 0,
+      deleted_indexes: [],
+    } as never);
+
+    render(<MemoryRouter><TubLibrary /></MemoryRouter>);
+
+    expect(await screen.findByText('tub_2_26-12-04')).toBeInTheDocument();
+  });
+
+  it('dedupes the same session when current tub and project data both return it', async () => {
+    const currentTubPath = '/home/x/mycar/data/tub_2_26-12-04';
+    const session = {
+      ...sessions[0],
+      start_time_ms: Date.parse('2026-12-04T16:49:20Z'),
+      end_time_ms: Date.parse('2026-12-04T16:49:25Z'),
+      tub_path: currentTubPath,
+      tub_name: 'tub_2_26-12-04',
+    };
+    useStore.setState({ tubPath: currentTubPath, configPath: '' });
+    vi.mocked(listFamilyTubSessions).mockResolvedValue({
+      status: true,
+      path: currentTubPath,
+      family_root: '/home/x/mycar',
+      sessions: [session],
+    });
+    vi.mocked(loadTub).mockResolvedValue({
+      path: currentTubPath,
+      records: [],
+      fields: [],
+      total_physical_records: 0,
+      deleted_indexes: [],
+    } as never);
+
+    render(<MemoryRouter><TubLibrary /></MemoryRouter>);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('tub_2_26-12-04')).toHaveLength(1);
+    });
+  });
+
   it('shows the select hint when no tub is loaded', () => {
     useStore.setState({ tubPath: null });
     render(<MemoryRouter><TubLibrary /></MemoryRouter>);
