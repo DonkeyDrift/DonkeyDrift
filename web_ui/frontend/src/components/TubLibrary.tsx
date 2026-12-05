@@ -401,14 +401,60 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   }> => {
     setError(null);
     try {
-      const familyPath = configPath ? `${configPath.replace(/[\\/]+$/, '')}/data` : path;
-      const data = await listFamilyTubSessions(familyPath);
-      const items = data.sessions || [];
+      const paths: string[] = [];
+      if (configPath) {
+        paths.push(`${configPath.replace(/[\\/]+$/, '')}/data`);
+      } else {
+        const current = path.replace(/[\\/]+$/, '');
+        const parts = current.split('/').filter(Boolean);
+        const dataIndex = parts.lastIndexOf('data');
+        if (dataIndex === parts.length - 1) {
+          paths.push(`/${parts.join('/')}`);
+        } else if (dataIndex === parts.length - 2) {
+          paths.push(`/${parts.slice(0, dataIndex + 1).join('/')}`);
+        } else {
+          paths.push(current);
+          if (parts.length >= 3) {
+            const parent = parts.slice(0, -1).join('/');
+            paths.push(`${parent ? `/${parent}` : ''}/data`);
+          }
+        }
+      }
+      const failures: unknown[] = [];
+      const responses = await Promise.all(
+        [...new Set(paths)].map(async (discoveryPath) => {
+          try {
+            return await listFamilyTubSessions(discoveryPath);
+          } catch (err) {
+            failures.push(err);
+            return null;
+          }
+        }),
+      );
+      const successful = responses.filter((data) => data !== null);
+      if (successful.length === 0) {
+        setSessions([]);
+        setChildTubs([]);
+        setError(getApiErrorMessage(failures[0], t('tubLibrary.loadFailed')));
+        return { items: [], target: null };
+      }
+      const merged = new Map<string, FamilyTubSession>();
+      for (const data of successful) {
+        for (const item of data.sessions || []) {
+          merged.set(sessionKey(item), item);
+        }
+      }
+      const items = successful.length > 1
+        ? [...merged.values()].sort(
+            (a, b) => ((b.start_time_ms ?? 0) - (a.start_time_ms ?? 0)) || (b.first_index - a.first_index),
+          )
+        : [...merged.values()];
       lastRefreshRef.current = Date.now();
       setSessions(items);
       // 录制为空（如全部被软删）时后端附带子 tub 列表，供「切换目录」引导；
       // 录制非空时清空，避免残留旧目录的引导数据
-      setChildTubs(items.length === 0 ? data.child_tubs || [] : []);
+      const childTubs = items.length === 0 ? successful.flatMap((data) => data.child_tubs || []) : [];
+      setChildTubs(childTubs);
       // 自动选择：异 tub 切换的 pending 目标 > 维持当前选中 > 最新一条。
       // 选中一律经 applySelection——最新一条可能属于其它家族成员 tub，
       // 按核心语义先切全局工作 tub 再选中。

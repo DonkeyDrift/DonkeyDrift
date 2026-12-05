@@ -1,3 +1,10 @@
+## 2026-12-04 (322)
+
+- fix(tub): 修复 #627 后旧模拟器录制从视频库消失（Issue #629）
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：`configPath` 存在时仍查询项目 `data`；缺失时同时查询当前 Tub 家族与项目 `data`，按复合键去重，多响应时按时间排序，单个响应保持后端顺序；单路径失败不影响其余路径，全部失败才报错。
+  - `web_ui/frontend/src/components/TubLibrary.test.tsx`：新增旧路径合并项目数据、单路径失败降级、同会话去重三条回归；修复前旧 `data_sim_tune_c` 不可见/请求重复，修复后通过。
+  - 验证：前端 **66 files / 529 passed**，TypeScript 与生产构建通过。
+
 ## 2026-12-04 (321)
 
 - fix(tub): 视频库按项目 `data` 发现新录制，旧 Tub 路径不再遮蔽滚动子 Tub（Issue #627）
