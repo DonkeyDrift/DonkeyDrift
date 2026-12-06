@@ -441,6 +441,21 @@ def test_aiortc_video_track_waits_for_next_frame(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_aiortc_video_track_supports_120fps_pacing(monkeypatch):
+    monkeypatch.setattr("donkeycar.parts.drive_api_bridge.av", FakeAvModule)
+    monkeypatch.setenv("DRIVE_WEBRTC_FRAME_STAMP", "0")
+    buffer = DriveVideoFrameBuffer(width=320, height=240)
+    track = DriveAiortcVideoTrack(buffer, fps=120)
+    assert track.interval == 1.0 / 120
+    frame = np.zeros((240, 320, 3), dtype=np.uint8)
+
+    buffer.update(frame)
+    output = asyncio.run(track.recv())
+
+    assert isinstance(output, FakeVideoFrame)
+    assert output.image is frame
+
+
 class FakePeerConnection:
     def __init__(self):
         self.tracks = []
@@ -738,6 +753,10 @@ def test_drive_api_bridge_sends_webrtc_stats_when_session_active(monkeypatch):
         "type": "webrtc_stats",
         "session_id": "session-1",
         "source_fps": 60.0,
+        "frame_width": None,
+        "frame_height": None,
+        "declared_fps": 60,
+        "encoder": {},
         "arrival_gap_p50_ms": None,
         "arrival_gap_p95_ms": None,
         "recent_gaps_ms": None,
@@ -1262,8 +1281,8 @@ def test_bridge_preview_max_resolution_precedence(monkeypatch):
     for name in ("DRIVE_WEBRTC_PREVIEW_MAX_WIDTH", "DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT"):
         monkeypatch.delenv(name, raising=False)
     bridge = DriveApiBridge(auto_start=False)
-    assert bridge.frame_buffer.max_width == 640
-    assert bridge.frame_buffer.max_height == 480
+    assert bridge.frame_buffer.max_width == 1920
+    assert bridge.frame_buffer.max_height == 1440
 
     # 显式参数优先；0 关闭（None 传给 buffer）
     bridge = DriveApiBridge(auto_start=False,
@@ -1283,7 +1302,21 @@ def test_bridge_preview_max_resolution_precedence(monkeypatch):
     # env 非法值回落默认
     monkeypatch.setenv("DRIVE_WEBRTC_PREVIEW_MAX_WIDTH", "abc")
     bridge = DriveApiBridge(auto_start=False)
-    assert bridge.frame_buffer.max_width == 640
+    assert bridge.frame_buffer.max_width == 1920
+
+
+def test_webrtc_stats_includes_frame_size_and_declared_fps():
+    bridge = DriveApiBridge(auto_start=False, preserve_source_resolution=True)
+    sent = {}
+    bridge._send_json = lambda payload: sent.update(payload)
+    bridge.active_webrtc_session_id = "test-session"
+    frame = np.zeros((960, 1280, 3), dtype=np.uint8)
+    bridge.frame_buffer.update(frame)
+    bridge._send_webrtc_stats()
+    assert sent["frame_width"] == 1280
+    assert sent["frame_height"] == 960
+    assert sent["declared_fps"] == 60
+    assert isinstance(sent.get("encoder"), dict)
 
 
 def test_drive_api_bridge_rejects_malformed_numeric_fields_and_zeroes_control():

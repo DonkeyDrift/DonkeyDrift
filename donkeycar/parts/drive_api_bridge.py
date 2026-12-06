@@ -32,6 +32,20 @@ _GIL_SWITCH_MS = float(os.environ.get("DRIVE_GIL_SWITCH_MS", "0") or 0)
 if _GIL_SWITCH_MS > 0:
     sys.setswitchinterval(_GIL_SWITCH_MS / 1000.0)
 
+
+def _apply_gil_switch_interval():
+    """构造期再读一次 DRIVE_GIL_SWITCH_MS。
+
+    模板在 import 本模块之后才注入该 env 时（如 manage.py drive 内联配置），
+    模块级的 import 期读取已经错过——构造期补读保证模板注入恒生效。
+    """
+    try:
+        ms = float(os.environ.get("DRIVE_GIL_SWITCH_MS", "0") or 0)
+        if ms > 0:
+            sys.setswitchinterval(ms / 1000.0)
+    except ValueError:
+        pass
+
 from .video_timestamp import draw_timestamp
 from .frame_freshness import get_source_arrival
 from . import cpu_affinity
@@ -41,6 +55,7 @@ from .webrtc_encoder import (
     resolve_tune_enabled,
     resolve_video_bitrate,
     send_loop_stats,
+    tuned_encoder_stats,
 )
 
 # 车端 WebRTC 底层日志控制：默认抑制，DEBUG 模式开启
@@ -180,11 +195,15 @@ class DriveVideoFrameBuffer:
         self.height = height
         self.upscale_only = upscale_only
         # 预览编码分辨率上限：模拟器「保留原生分辨率」路径（upscale_only）
-        # 的帧可远大于编码器实时能力（1080p 软编实测 fps 3.9/时延 447ms），
-        # 超限帧按宽高比缩到上限内（软件编码才能跟上帧率）。
+        # 的帧可远大于编码器实时能力，超限帧按宽高比缩到上限内（软件编码
+        # 才能跟上帧率）。上限默认 1920×1440（见 DriveApiBridge 构造注释）。
         # None = 不设限（保留原有行为）。
         self.max_width = max_width
         self.max_height = max_height
+        # 诊断：DRIVE_PREVIEW_DUMP=<png路径> 时每秒落盘一帧「缩放前」的原始
+        # 预览帧（模拟器渲染分辨率）。与浏览器截图对比可区分「模拟器
+        # JPEG/渲染」与「VP8/显示」哪一段在损失画质。
+        self._dump_path = os.environ.get("DRIVE_PREVIEW_DUMP", "").strip()
         self.clock = clock
         self.frame_id = 0
         self.latest: Optional[DriveVideoFrame] = None
@@ -204,6 +223,7 @@ class DriveVideoFrameBuffer:
         if img_arr is None:
             return None
         self.push_total += 1
+        self._dump_preview_frame(img_arr)
 
         # 模拟器模式（frame_freshness 有值）：同一到达帧被车辆循环重复轮询时
         # 直接跳过——frame_id/时间戳只随真实新帧推进，source_fps 反映真实新帧率，
@@ -242,6 +262,25 @@ class DriveVideoFrameBuffer:
         for loop, future, latest in wakeups:
             loop.call_soon_threadsafe(self._set_waiter_result, future, latest)
         return self.latest
+
+    def _dump_preview_frame(self, img_arr):
+        """每秒落盘一帧缩放前的预览帧（诊断用，默认关闭）。
+
+        落在 resize/编码之前：文件分辨率即模拟器渲染分辨率。
+        imwrite 对高分辨率帧有数毫秒级开销且每秒仅一次，不影响常态帧率；
+        写失败静默忽略（诊断能力绝不能拖垮视频链路）。
+        """
+        if not self._dump_path or cv2 is None:
+            return
+        now = self.clock()
+        if now - getattr(self, "_last_dump_ts", 0.0) < 1.0:
+            return
+        self._last_dump_ts = now
+        try:
+            cv2.imwrite(self._dump_path,
+                        cv2.cvtColor(img_arr, cv2.COLOR_RGB2BGR))
+        except Exception:
+            pass
 
     def _resize(self, img_arr):
         shape = getattr(img_arr, "shape", None)
@@ -627,7 +666,10 @@ class DriveApiBridge:
                  jpeg_quality: int = 95, preserve_source_resolution: bool = False,
                  model_loader=None, latency_probe: bool = False,
                  webrtc_video_bitrate=None, webrtc_encoder_tune=None,
+                 webrtc_vp8_cpu_used=None, webrtc_max_bitrate=None,
+                 webrtc_bitrate_floor=None,
                  webrtc_preview_max_width=None, webrtc_preview_max_height=None):
+        _apply_gil_switch_interval()
         self.api_token = self._load_api_token()
         self.server_url = self._with_token(
             self._with_role(server_url, role), self.api_token)
@@ -644,20 +686,28 @@ class DriveApiBridge:
         # 为 None 表示当前车端不支持热加载（legacy json / 漂移回放占用 pilot 输出）。
         self.model_loader = model_loader
         # P2 预览编码分辨率上限：preserve_source_resolution（模拟器）路径的
-        # 高分辨率帧直接进软编会把帧率拖垮（1080p 实测 fps 3.9/时延 447ms）。
-        # 默认 640×480（等比缩放）；env 或参数显式 0 = 关闭上限定回原生。
+        # 高分辨率帧直接进软编会把帧率拖垮（历史 1080p 实测 fps 3.9/时延 447ms）。
+        # 默认上限 1920×1440（4:3 最高预览档，实车 320×240 恒低于上限不受影响）；
+        # 软编 VP8 在本机 1920×1080 实测 ~3.4ms/帧，上限不再构成画质瓶颈，
+        # env/参数显式 0 = 关闭上限定回原生。
         self.frame_buffer = DriveVideoFrameBuffer(
             width=video_width, height=video_height,
             upscale_only=preserve_source_resolution,
             max_width=self._resolve_preview_max(
-                webrtc_preview_max_width, "DRIVE_WEBRTC_PREVIEW_MAX_WIDTH", 640),
+                webrtc_preview_max_width, "DRIVE_WEBRTC_PREVIEW_MAX_WIDTH", 1920),
             max_height=self._resolve_preview_max(
-                webrtc_preview_max_height, "DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT", 480),
+                webrtc_preview_max_height, "DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT", 1440),
         )
         # P0 编码调优：低时延 VP8 参数（cpu-used=15 / 关降噪 / 周期关键帧 /
         # 1.5Mbps 初始码率）。进程级补丁、幂等；可用 env/参数关闭回退上游默认。
+        # 码率上限/下限与速度档由 webrtc_encoder 的 resolve_* 链解析。
         if video_transport == "webrtc" and webrtc_enabled and resolve_tune_enabled(webrtc_encoder_tune):
-            install_tuned_vp8_encoder(bitrate=resolve_video_bitrate(webrtc_video_bitrate))
+            install_tuned_vp8_encoder(
+                bitrate=resolve_video_bitrate(webrtc_video_bitrate),
+                cpu_used=webrtc_vp8_cpu_used,
+                max_bitrate=webrtc_max_bitrate,
+                bitrate_floor=webrtc_bitrate_floor,
+            )
             install_send_loop_probe()
 
         self.angle = 0.0
@@ -1235,10 +1285,22 @@ class DriveApiBridge:
         source_stats = self.frame_buffer.stats()
         track = self.aiortc_track or self.webrtc_track
         track_stats = track.stats()
+        # 预览帧实际编码尺寸（画质验收口径：应等于模拟器渲染分辨率）与
+        # 编码器实际生效码率/速度档
+        latest = self.frame_buffer.get_latest()
+        frame_width = frame_height = None
+        if latest is not None:
+            shape = getattr(latest.frame, "shape", None)
+            if shape is not None and len(shape) >= 2:
+                frame_height, frame_width = int(shape[0]), int(shape[1])
         self._send_json({
             "type": "webrtc_stats",
             "session_id": self.active_webrtc_session_id,
             "source_fps": source_stats.get("source_fps", 0.0),
+            "frame_width": frame_width,
+            "frame_height": frame_height,
+            "declared_fps": int(self.video_fps),
+            "encoder": tuned_encoder_stats(),
             "arrival_gap_p50_ms": source_stats.get("arrival_gap_p50_ms"),
             "arrival_gap_p95_ms": source_stats.get("arrival_gap_p95_ms"),
             "push_total": source_stats.get("push_total", 0),

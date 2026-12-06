@@ -5,7 +5,7 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom';
 import { LanguageProvider } from '@/i18n';
 import { useStore } from '../../store/useStore';
-import { DriveTargetCard } from './DriveTargetCard';
+import { DriveTargetCard, buildSimPreset } from './DriveTargetCard';
 
 // 只 mock 三个网络调用，其余导出（getApiErrorMessage 等）保留真实实现
 vi.mock('../../services/api', async (importOriginal) => {
@@ -81,13 +81,111 @@ describe('DriveTargetCard', () => {
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
     expect(mockSave).toHaveBeenCalledWith({
       path: '/tmp/mycar',
-      config: { SIM_HOST: '192.168.3.100', DONKEY_GYM: true },
+      config: {
+        SIM_HOST: '192.168.3.100',
+        DONKEY_GYM: true,
+        // 默认档位「高清」随切换一并写入（画质/帧率与连接目标一次生效）
+        SIM_FPS: 120,
+        SIM_PREVIEW_W: 1280,
+        SIM_PREVIEW_H: 960,
+        DRIVE_VIDEO_FPS: 120,
+        DRIVE_LOOP_HZ: 120,
+        DRIVE_WEBRTC_PREVIEW_MAX_WIDTH: 1920,
+        DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT: 1440,
+        DRIVE_WEBRTC_VIDEO_BITRATE: 16000000,
+        DRIVE_WEBRTC_VP8_CPU_USED: '8',
+        GYM_CONF: { fps: 120, render_img_w: 1280, render_img_h: 960 },
+      },
     });
     // SIM_HOST 现值非空时不做发现
     expect(mockDiscover).not.toHaveBeenCalled();
     // 保存成功：回调上层 + 同步全局配置
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith('sim'));
     expect(useStore.getState().config?.DONKEY_GYM).toBe(true);
+  });
+
+  it('buildSimPreset 按画质×帧率组合给出渲染分辨率与码率', () => {
+    expect(buildSimPreset('balanced', 60)).toMatchObject({
+      SIM_FPS: 60, SIM_PREVIEW_W: 640, SIM_PREVIEW_H: 480,
+      DRIVE_VIDEO_FPS: 60, DRIVE_LOOP_HZ: 60,
+      DRIVE_WEBRTC_VIDEO_BITRATE: 1500000, DRIVE_WEBRTC_VP8_CPU_USED: '15',
+    });
+    expect(buildSimPreset('high', 120)).toMatchObject({
+      SIM_PREVIEW_W: 1280, DRIVE_WEBRTC_VIDEO_BITRATE: 16000000,
+    });
+    expect(buildSimPreset('max', 120)).toMatchObject({
+      SIM_PREVIEW_W: 1920, SIM_PREVIEW_H: 1440,
+      DRIVE_WEBRTC_VIDEO_BITRATE: 32000000, DRIVE_WEBRTC_VP8_CPU_USED: '8',
+      GYM_CONF: { fps: 120, render_img_w: 1920, render_img_h: 1440 },
+    });
+    // 同画质降帧率：码率随之减半，分辨率不变
+    expect(buildSimPreset('max', 60).DRIVE_WEBRTC_VIDEO_BITRATE).toBe(16000000);
+    expect(buildSimPreset('max', 60).SIM_PREVIEW_W).toBe(1920);
+  });
+
+  it('模拟器目标下渲染画质/帧率两个下拉，默认高清 + 120fps 且不触发保存', async () => {
+    mockDiscover.mockResolvedValue({
+      status: true, found: [], count: 0, scanned: 256, message: 'none',
+    });
+    renderCard({ target: 'sim', simConnected: true });
+
+    const quality = await screen.findByLabelText('画质');
+    const fps = screen.getByLabelText('帧率');
+    expect(quality).toHaveValue('high');
+    expect(fps).toHaveValue('120');
+    expect(screen.getByRole('option', { name: '均衡 640×480' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '最高 1920×1440' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '60 fps' })).toBeInTheDocument();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it('画质下拉改选「最高」立即保存 1920×1440 并同步配置', async () => {
+    mockDiscover.mockResolvedValue({
+      status: true, found: [], count: 0, scanned: 256, message: 'none',
+    });
+    mockSave.mockResolvedValue({ status: true, message: 'ok' });
+    renderCard({ target: 'sim', simConnected: true });
+
+    fireEvent.change(await screen.findByLabelText('画质'), { target: { value: 'max' } });
+
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0]?.[0]).toMatchObject({
+      path: '/tmp/mycar',
+      config: expect.objectContaining({
+        SIM_HOST: '192.168.3.100',
+        SIM_FPS: 120,
+        SIM_PREVIEW_W: 1920,
+        SIM_PREVIEW_H: 1440,
+        DRIVE_WEBRTC_VIDEO_BITRATE: 32000000,
+        GYM_CONF: { fps: 120, render_img_w: 1920, render_img_h: 1440 },
+      }),
+    });
+    await waitFor(() => expect(useStore.getState().config?.SIM_PREVIEW_W).toBe(1920));
+    expect(await screen.findByText('已保存，需重启驾驶生效')).toBeInTheDocument();
+  });
+
+  it('帧率下拉改选 60 立即保存：画质不变、节拍与码率切到 60fps 档', async () => {
+    mockDiscover.mockResolvedValue({
+      status: true, found: [], count: 0, scanned: 256, message: 'none',
+    });
+    mockSave.mockResolvedValue({ status: true, message: 'ok' });
+    renderCard({ target: 'sim', simConnected: true });
+
+    fireEvent.change(await screen.findByLabelText('帧率'), { target: { value: '60' } });
+
+    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
+    expect(mockSave.mock.calls[0]?.[0]).toMatchObject({
+      path: '/tmp/mycar',
+      config: expect.objectContaining({
+        SIM_FPS: 60,
+        DRIVE_VIDEO_FPS: 60,
+        DRIVE_LOOP_HZ: 60,
+        SIM_PREVIEW_W: 1280,
+        DRIVE_WEBRTC_VIDEO_BITRATE: 8000000,
+        GYM_CONF: { fps: 60, render_img_w: 1280, render_img_h: 960 },
+      }),
+    });
+    await waitFor(() => expect(useStore.getState().config?.SIM_FPS).toBe(60));
   });
 
   it('保存成功后出现「重启驾驶生效」按钮，点击调 restartDriving 并显示绿色提示', async () => {
@@ -161,7 +259,7 @@ describe('DriveTargetCard', () => {
     await waitFor(() =>
       expect(mockSave).toHaveBeenCalledWith({
         path: '/tmp/mycar',
-        config: { SIM_HOST: '192.168.3.55', DONKEY_GYM: true },
+        config: { SIM_HOST: '192.168.3.55', DONKEY_GYM: true, ...buildSimPreset('high', 120) },
       }),
     );
   });
@@ -205,7 +303,7 @@ describe('DriveTargetCard', () => {
     await waitFor(() =>
       expect(mockSave).toHaveBeenCalledWith({
         path: '/tmp/mycar',
-        config: { SIM_HOST: '192.168.3.55', DONKEY_GYM: true },
+        config: { SIM_HOST: '192.168.3.55', DONKEY_GYM: true, ...buildSimPreset('high', 120) },
       }),
     );
     // 复用现有保存成功链路：待重启徽标 + 已选择 notice + 全局配置同步
@@ -260,7 +358,7 @@ describe('DriveTargetCard', () => {
     await waitFor(() =>
       expect(mockSave).toHaveBeenCalledWith({
         path: '/tmp/mycar',
-        config: { SIM_HOST: '192.168.9.9', DONKEY_GYM: true },
+        config: { SIM_HOST: '192.168.9.9', DONKEY_GYM: true, ...buildSimPreset('high', 120) },
       }),
     );
     expect(await screen.findByText('已保存，需重启驾驶生效')).toBeInTheDocument();

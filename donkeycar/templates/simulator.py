@@ -127,6 +127,10 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None, camera_type
 
     else:
         # 默认使用 Web Console Drive 桥接（需配合 donkey web / donkey drive 运行 Web UI 后端）
+        # 120fps 高分辨率下 GIL 切换量子越小、事件循环唤醒越及时（编码 await 实测
+        # 19ms vs 本体 1.6ms 的差距全在这里）；DriveApiBridge 构造期读取该 env，
+        # 在此注入即生效，已由用户显式设置时不覆盖。
+        os.environ.setdefault("DRIVE_GIL_SWITCH_MS", "1")
         ctr = DriveApiBridge(
             server_url=server_url,
             video_transport=getattr(cfg, "DRIVE_VIDEO_TRANSPORT", "webrtc"),
@@ -137,6 +141,9 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None, camera_type
             webrtc_ice_servers=getattr(cfg, "DRIVE_WEBRTC_ICE_SERVERS", None),
             webrtc_video_bitrate=getattr(cfg, "DRIVE_WEBRTC_VIDEO_BITRATE", None),
             webrtc_encoder_tune=getattr(cfg, "DRIVE_WEBRTC_ENCODER_TUNE", None),
+            webrtc_vp8_cpu_used=getattr(cfg, "DRIVE_WEBRTC_VP8_CPU_USED", None),
+            webrtc_max_bitrate=getattr(cfg, "DRIVE_WEBRTC_MAX_BITRATE", None),
+            webrtc_bitrate_floor=getattr(cfg, "DRIVE_WEBRTC_BITRATE_FLOOR", None),
             jpeg_quality=getattr(cfg, "DRIVE_VIDEO_JPEG_QUALITY", 95),
             preserve_source_resolution=True,
             webrtc_preview_max_width=getattr(cfg, "DRIVE_WEBRTC_PREVIEW_MAX_WIDTH", None),

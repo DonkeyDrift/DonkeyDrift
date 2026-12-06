@@ -7,9 +7,9 @@ import { useTranslation } from '@/i18n';
 
 export const DRIVE_VIDEO_MJPEG_FALLBACK_DELAY_MS = 3000;
 export const DRIVE_VIDEO_MJPEG_FIRST_FRAME_TIMEOUT_MS = 5000;
-// 画面比例锁定 4:3（车端相机 320×240）：页面宽度只改变显示尺寸，不改变比例
+// 画面比例：未知时回退 4:3（车端相机 320×240）；拿到视频固有分辨率后跟随实际比例
 export const DRIVE_VIDEO_ASPECT_RATIO = '4 / 3';
-// 显示尺寸钳制：宽度 320~640px ↔ 画面 320×240 ~ 640×480（原生分辨率到 2 倍放大）
+// 显示尺寸下限与「未知分辨率时的默认上限」：宽度 320~640px ↔ 画面 320×240 ~ 640×480
 export const DRIVE_VIDEO_MIN_WIDTH_PX = 320;
 export const DRIVE_VIDEO_MAX_WIDTH_PX = 640;
 
@@ -21,6 +21,8 @@ interface VideoStreamProps {
   onLatencyChange?: (latencyMs: number) => void;
   /** 视频 object-fit：'contain' 完整显示（可能留黑边），'cover' 填满容器并裁边放大 */
   objectFit?: 'contain' | 'cover';
+  /** 全屏铺满：忽略原生像素钳制，容器撑满父级（object-fit 决定信箱黑边） */
+  fullscreen?: boolean;
 }
 
 // React.memo：DrivePage 的转向/油门显示 state 以 20Hz 更新会重渲染整页，
@@ -32,6 +34,7 @@ export const VideoStream = React.memo(function VideoStream({
   clientId,
   onLatencyChange,
   objectFit = 'contain',
+  fullscreen = false,
 }: VideoStreamProps) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<'loading' | 'connected' | 'error'>('loading');
@@ -49,7 +52,7 @@ export const VideoStream = React.memo(function VideoStream({
   const selectedTransport = transport ?? getDriveVideoTransport();
   const forceMjpeg = selectedTransport === 'mjpeg';
   const diagnosticMode = import.meta.env.VITE_DRIVE_WEBRTC_DIAGNOSTIC === '1';
-  const { videoRef, state, stats, metrics, videoReady, renderThrottleDetected } = useDriveWebRtcVideo({ incomingSignal, disabled: forceMjpeg, clientId, carOnline });
+  const { videoRef, state, stats, metrics, videoReady, videoSize, renderThrottleDetected } = useDriveWebRtcVideo({ incomingSignal, disabled: forceMjpeg, clientId, carOnline });
 
   const streamUrl = `${API_URL}/drive/video`;
   const [mjpegSrc, setMjpegSrc] = useState<string | undefined>(streamUrl);
@@ -60,6 +63,21 @@ export const VideoStream = React.memo(function VideoStream({
   const degraded = forceMjpeg || mjpegFallbackAllowed;
   const [mjpegVisible, setMjpegVisible] = useState(!webRtcVisible);
   const browserFps = Math.round(metrics.browserFps || stats.browser_fps || 0);
+  // 显示尺寸按流的原生像素：上限 = max(640, 流宽 / devicePixelRatio)——HiDPI 屏上
+  // 1 CSS px = dpr 个设备像素，1280/1920 宽的流在 640/960 CSS px 容器里恰好 1:1
+  // 呈现、不再被无谓放大；未知分辨率沿用旧钳制（实车 320 源最多 2 倍放大）。
+  const devicePixelRatio = window.devicePixelRatio || 1;
+  const nativeMaxWidth = videoSize
+    ? Math.max(DRIVE_VIDEO_MAX_WIDTH_PX, Math.round(videoSize.width / devicePixelRatio))
+    : DRIVE_VIDEO_MAX_WIDTH_PX;
+  // 比例跟随视频固有宽高比（模拟器预览可能 16:9 或高分辨率 4:3），未知前回退 4:3
+  const displayAspectRatio = videoSize
+    ? `${videoSize.width} / ${videoSize.height}`
+    : DRIVE_VIDEO_ASPECT_RATIO;
+  // 内容帧率（源出帧）与呈现帧率显著不一致 = 轨道在补重复帧（如模拟器只出 60
+  // 而声明 120）：徽标加 C 标记并把内容帧率写进悬停提示，不把补帧误当真实帧率
+  const sourceFps = Number(stats.source_fps) || 0;
+  const fpsDiverges = webRtcConnected && sourceFps > 0 && Math.abs(browserFps - sourceFps) > 5;
   // 徽标优先显示真实端到端时延：rVFC captureTime 通路（浏览器原生）优先，
   // 浏览器不提供时走像素印章兜底（帧内嵌车端捕获时刻，经双段时钟对齐）；
   // 两者皆无时回退旧的 p95 帧间隔（帧到达节奏，非时延，仅作降级参考）
@@ -249,14 +267,16 @@ export const VideoStream = React.memo(function VideoStream({
   return (
     <div
       className={`relative bg-zinc-950 overflow-hidden ${className}`}
-      style={{
-        // 高度固定走 aspectRatio；height:auto 防调用方传入 h-full 之类把比例顶掉
-        aspectRatio: DRIVE_VIDEO_ASPECT_RATIO,
-        width: '100%',
-        minWidth: DRIVE_VIDEO_MIN_WIDTH_PX,
-        maxWidth: DRIVE_VIDEO_MAX_WIDTH_PX,
-        height: 'auto',
-      }}
+      style={fullscreen
+        ? { width: '100%', height: '100%' }
+        : {
+            // 高度固定走 aspectRatio；height:auto 防调用方传入 h-full 之类把比例顶掉
+            aspectRatio: displayAspectRatio,
+            width: '100%',
+            minWidth: DRIVE_VIDEO_MIN_WIDTH_PX,
+            maxWidth: `${nativeMaxWidth}px`,
+            height: 'auto',
+          }}
     >
       {/* 摄像头未连接时不画四角取景框，仅靠容器圆角呈现干净外框 */}
 
@@ -283,9 +303,15 @@ export const VideoStream = React.memo(function VideoStream({
           </span>
         )}
       </div>
-      <div className="absolute right-2 top-2 z-30 rounded-md border border-white/10 bg-zinc-900/85 px-2 py-1 text-center shadow-lg">
+      <div
+        className="absolute right-2 top-2 z-30 rounded-md border border-white/10 bg-zinc-900/85 px-2 py-1 text-center shadow-lg"
+        title={fpsDiverges ? t('driveViz.fpsContentTooltip', { content: sourceFps.toFixed(1) }) : undefined}
+      >
         <div className="text-xs text-zinc-400 uppercase leading-none">FPS</div>
-        <div className="text-base font-mono leading-tight text-cyan-400">{webRtcConnected ? browserFps : mjpegFps}</div>
+        <div className="text-base font-mono leading-tight text-cyan-400">
+          {webRtcConnected ? browserFps : mjpegFps}
+          {fpsDiverges && <span className="ml-1 text-[10px] text-cyan-500/80">C</span>}
+        </div>
       </div>
       {/* 多车端抢占告警：10 秒内车端槽位多次易主 = 多个 manage.py drive 互踢 */}
       {multiCarWarning && (

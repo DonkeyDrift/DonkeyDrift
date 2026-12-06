@@ -61,6 +61,21 @@ GYM_CONF = {
     "car_name" : "DKC",             # 小车名称
     "font_size" : 50                # 车名字体大小
     } 
+# 模拟器预览画质/帧率（显示专用，与 NN 输入 IMAGE_W×IMAGE_H 解耦）：
+# SIM_FPS 同时驱动 DRIVE_VIDEO_FPS/DRIVE_LOOP_HZ/GYM_CONF["fps"]；
+# 模拟器只能出 60 帧时把它改回 60，避免轨道补大量重复帧。
+SIM_FPS = 120
+DRIVE_VIDEO_FPS = SIM_FPS   # 覆盖上方默认 60：模拟器模式下与出帧节拍一致
+DRIVE_LOOP_HZ = SIM_FPS     # 模拟器模式下车辆循环与出帧节拍一致
+SIM_PREVIEW_W = 1280        # 模拟器渲染分辨率（4:3 与 NN 输入同比例；跨机 Wi-Fi 降到 640）
+SIM_PREVIEW_H = 960
+GYM_CONF["fps"] = SIM_FPS
+GYM_CONF["render_img_w"] = SIM_PREVIEW_W
+GYM_CONF["render_img_h"] = SIM_PREVIEW_H
+DRIVE_WEBRTC_PREVIEW_MAX_WIDTH = 1920   # 预览编码上限；0 = 不限
+DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT = 1440
+DRIVE_WEBRTC_VIDEO_BITRATE = 16000000   # 预览码率（bps），浏览器 REMB 可下调
+DRIVE_WEBRTC_VP8_CPU_USED = "8"         # VP8 速度/质量档（0-16，越小越清晰越慢）
 
 def get_wsl_host_ip():
     # 尝试 1: 使用 ipconfig.exe 优先获取 Windows 真实局域网 IP (192.168.x.x)

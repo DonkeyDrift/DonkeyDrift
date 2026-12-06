@@ -256,6 +256,9 @@ export const useDriveWebRtcVideo = (options: UseDriveWebRtcVideoOptions = {}) =>
     { browserFps: 0, p95FrameIntervalMs: 0, e2eLatencyP50Ms: 0, e2eLatencyP95Ms: 0, e2eSamples: 0 });
   const [error, setError] = useState<string | null>(null);
   const [videoReady, setVideoReady] = useState(false);
+  // 流的固有分辨率（loadedmetadata/resize 时刷新）：前端按「原生像素」显示的依据，
+  // 换流/重连（closePeer）时清空回到默认钳制
+  const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [renderThrottleDetected, setRenderThrottleDetected] = useState(false);
   const renderThrottleAtRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -283,6 +286,7 @@ export const useDriveWebRtcVideo = (options: UseDriveWebRtcVideoOptions = {}) =>
     lastPresentationAtRef.current = 0;
     mutedAtRef.current = 0;
     videoReadyRef.current = false;
+    setVideoSize(null);
     if (frameCallbackRef.current !== null && videoRef.current?.cancelVideoFrameCallback) {
       videoRef.current.cancelVideoFrameCallback(frameCallbackRef.current);
       frameCallbackRef.current = null;
@@ -752,6 +756,25 @@ export const useDriveWebRtcVideo = (options: UseDriveWebRtcVideoOptions = {}) =>
     };
   }, [closePeer]);
 
+  // 视频固有分辨率跟随：<video> 元素由 VideoStream 常驻渲染，挂载时绑定一次；
+  // 换流/分辨率变化（loadedmetadata/resize）刷新 videoSize，前端据此按原生像素显示
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const applyVideoSize = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        setVideoSize({ width: video.videoWidth, height: video.videoHeight });
+      }
+    };
+    video.addEventListener('loadedmetadata', applyVideoSize);
+    video.addEventListener('resize', applyVideoSize);
+    applyVideoSize();
+    return () => {
+      video.removeEventListener('loadedmetadata', applyVideoSize);
+      video.removeEventListener('resize', applyVideoSize);
+    };
+  }, []);
+
   // carOnline 门控：null 视为未知→乐观启动；false 停止；true 启动。
   // 只在「应运行」状态真正翻转时才 start/stop，避免 null→true 触发整体重启竞态。
   useEffect(() => {
@@ -905,8 +928,9 @@ export const useDriveWebRtcVideo = (options: UseDriveWebRtcVideoOptions = {}) =>
     metrics,
     error,
     videoReady,
+    videoSize,
     renderThrottleDetected,
     sessionId: sessionIdRef.current,
     reconnect: start,
-  }), [error, metrics, renderThrottleDetected, start, state, stats, videoReady]);
+  }), [error, metrics, renderThrottleDetected, start, state, stats, videoReady, videoSize]);
 };

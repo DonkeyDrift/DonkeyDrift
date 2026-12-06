@@ -36,6 +36,7 @@ const connectedState = () => ({
   metrics: { browserFps: 58, p95FrameIntervalMs: 24, e2eLatencyP50Ms: 18, e2eLatencyP95Ms: 26, e2eSamples: 120 },
   error: null,
   videoReady: true,
+  videoSize: null,
   renderThrottleDetected: false,
   sessionId: 'session-1',
   reconnect: vi.fn(),
@@ -59,6 +60,7 @@ const degradedState = () => ({
   metrics: { browserFps: 0, p95FrameIntervalMs: 0, e2eLatencyP50Ms: 0, e2eLatencyP95Ms: 0, e2eSamples: 0 },
   error: null,
   videoReady: false,
+  videoSize: null,
   renderThrottleDetected: false,
   sessionId: 'session-1',
   reconnect: vi.fn(),
@@ -103,6 +105,45 @@ describe('VideoStream', () => {
     expect(box.style.minWidth).toBe(`${DRIVE_VIDEO_MIN_WIDTH_PX}px`);
     expect(box.style.maxWidth).toBe(`${DRIVE_VIDEO_MAX_WIDTH_PX}px`);
     expect(box.style.height).toBe('auto');
+  });
+
+  it('拿到视频固有分辨率后按原生像素显示（比例与宽度跟随，不再被 2 倍放大）', () => {
+    mockWebRtc.mockReturnValue({
+      ...connectedState(),
+      videoSize: { width: 1280, height: 960 },
+    });
+    const { container } = render(<VideoStream />);
+    const box = container.firstElementChild as HTMLElement;
+    expect(box.style.aspectRatio).toBe('1280 / 960');
+    // jsdom devicePixelRatio=1：上限 = max(640, 1280/1) = 1280
+    expect(box.style.maxWidth).toBe('1280px');
+    expect(box.style.minWidth).toBe(`${DRIVE_VIDEO_MIN_WIDTH_PX}px`);
+  });
+
+  it('全屏模式忽略原生像素钳制并铺满容器', () => {
+    mockWebRtc.mockReturnValue({
+      ...connectedState(),
+      videoSize: { width: 1280, height: 960 },
+    });
+    const { container } = render(<VideoStream fullscreen />);
+    const box = container.firstElementChild as HTMLElement;
+    expect(box.style.width).toBe('100%');
+    expect(box.style.height).toBe('100%');
+    expect(box.style.maxWidth).toBe('');
+    expect(box.style.aspectRatio).toBe('');
+  });
+
+  it('内容帧率与呈现帧率显著不一致时 FPS 徽标加 C 标记并给出内容帧率提示', () => {
+    mockWebRtc.mockReturnValue({
+      ...connectedState(),
+      stats: { ...connectedState().stats, source_fps: 30 },
+      metrics: { ...connectedState().metrics, browserFps: 58 },
+    });
+    render(<VideoStream />);
+
+    expect(screen.getByText('C')).toBeInTheDocument();
+    const title = screen.getByText('FPS').parentElement?.getAttribute('title');
+    expect(title).toContain('内容帧率 30.0fps');
   });
 
   it('WebRTC 连接时通过 onLatencyChange 回传 P95 延迟', () => {
@@ -274,6 +315,7 @@ describe('VideoStream', () => {
       metrics: { browserFps: 0, p95FrameIntervalMs: 0, e2eLatencyP50Ms: 0, e2eLatencyP95Ms: 0, e2eSamples: 0 },
       error: null,
       videoReady: false,
+      videoSize: null,
       renderThrottleDetected: false,
       sessionId: null,
       reconnect: vi.fn(),

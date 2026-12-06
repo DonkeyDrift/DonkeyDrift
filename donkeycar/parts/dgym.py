@@ -47,12 +47,12 @@ class DonkeyGymEnv(object):
         self._img_h = int(self._conf.get("img_h", 120))
         self._img_w = int(self._conf.get("img_w", 160))
         # 模拟器渲染分辨率与 NN 输入分辨率解耦：未显式设置 render_img_w/render_img_h 时
-        # 默认按 640×480 渲染——与预览编码分辨率上限（DriveApiBridge
-        # DRIVE_WEBRTC_PREVIEW_MAX_*，默认 640×480）对齐。实测模拟器遥测/出图节拍
-        # 固定 20fps、与渲染分辨率无关，更高的渲染分辨率不增加任何帧率或预览画质，
-        # 只会多烧模拟器 CPU、放大每帧 JPEG 编解码与 socket 传输耗时（真实体感时延）。
-        # 显式设置 render_img_w/render_img_h 可覆盖该默认值；
-        # NN 输入（cam/image_array）始终为 img_w×img_h（在 dgym 内下采样）。
+        # 默认按 640×480 渲染——保守基线（RL env 显式自带 render 键，不受影响）。
+        # 预览编码分辨率上限（DriveApiBridge DRIVE_WEBRTC_PREVIEW_MAX_*，默认
+        # 1920×1440）高于该默认值，模拟器模板用 SIM_PREVIEW_W/H 显式提档。
+        # 实测模拟器遥测/出图节拍与渲染分辨率无关（补丁版模拟器由 fps 键决定），
+        # 更高的渲染分辨率不增加帧率、只多烧模拟器 CPU、放大每帧 JPEG 编解码
+        # 与 socket 传输耗时（真实体感时延），选档需按链路带宽预算。
         self._render_img_h = int(self._conf.get("render_img_h") or 480)
         self._render_img_w = int(self._conf.get("render_img_w") or 640)
         self._output_preview = bool(output_preview)
@@ -166,7 +166,7 @@ class DonkeyGymEnv(object):
         conf["port"] = self._port
         conf["guid"] = 0
         conf["frame_skip"] = 1
-        # 渲染分辨率与 NN 输入解耦：渲染分辨率（缺省 1920×1080 全高清）与 NN 输入
+        # 渲染分辨率与 NN 输入解耦：渲染分辨率（缺省 640×480）与 NN 输入
         # 不一致时，覆盖发给模拟器的 img_w/img_h 与 cam_resolution，
         # 让模拟器按渲染分辨率出图（NN 输入帧在 _set_frame 内下采样回 img_w×img_h）。
         if (self._render_img_w, self._render_img_h) != (self._img_w, self._img_h):

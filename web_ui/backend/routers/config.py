@@ -39,7 +39,21 @@ SIMULATOR_CONFIG_KEYS = [
     'DONKEY_SIM_PATH',
     'DONKEY_GYM_ENV_NAME',
     'SIM_ARTIFICIAL_LATENCY',
+    # 模拟器预览画质/帧率档位（显示专用，与 NN 输入解耦）
+    'SIM_FPS',
+    'SIM_PREVIEW_W',
+    'SIM_PREVIEW_H',
+    'DRIVE_VIDEO_FPS',
+    'DRIVE_LOOP_HZ',
+    'DRIVE_WEBRTC_PREVIEW_MAX_WIDTH',
+    'DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT',
+    'DRIVE_WEBRTC_VIDEO_BITRATE',
+    'DRIVE_WEBRTC_VP8_CPU_USED',
 ]
+
+# GYM_CONF 字典键：myconfig.py 里以 GYM_CONF["key"] = value 形式落行，
+# 与顶层 KEY = value 的写行逻辑分开处理
+SIMULATOR_GYM_CONF_KEYS = ('fps', 'render_img_w', 'render_img_h')
 
 class ConfigLoadRequest(BaseModel):
     path: str
@@ -372,6 +386,29 @@ async def save_simulator_config(request: SimulatorSaveRequest):
                 break
         if not found:
             lines.append(new_line)
+
+    # GYM_CONF 字典键（fps / render_img_w/h）：myconfig 在独立命名空间执行，
+    # 只能整体重定义 GYM_CONF，运行时按行改写是最安全的写回方式
+    gym_conf = request.config.get("GYM_CONF")
+    if isinstance(gym_conf, dict):
+        for key in SIMULATOR_GYM_CONF_KEYS:
+            if key not in gym_conf:
+                continue
+            val = gym_conf[key]
+            if isinstance(val, str):
+                val_str = f'"{val}"'
+            else:
+                val_str = str(val)
+            new_line = f'GYM_CONF["{key}"] = {val_str}'
+            pattern = re.compile(rf'GYM_CONF\["{re.escape(key)}"\]\s*=')
+            found = False
+            for i, line in enumerate(lines):
+                if pattern.match(line.strip()):
+                    lines[i] = new_line
+                    found = True
+                    break
+            if not found:
+                lines.append(new_line)
 
     with open(myconfig_path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines))
