@@ -203,6 +203,10 @@ export const drive: { zh: Record<string, string>; en: Record<string, string> } =
     'drive.simHostLabel': '模拟器地址',
     'drive.simHostPlaceholder': '如 192.168.3.55',
     'drive.simHostSelected': '已选择 {ip}',
+    'drive.simModeLabel': '预览模式',
+    'drive.simModeQuality': '画质优先 · 1920×1440',
+    'drive.simModeFps': '帧率优先 · 1280×960 @ 120fps',
+    'drive.simModeHint': '画质优先 = 最高分辨率，帧率随机器能力（本机实测约 85fps）；帧率优先 = 保证 120fps（1280×960，本机实测 119fps）。NN 输入仍为 320×240 不受影响；120fps 需模拟器支持对应出帧节拍，跨机 Wi-Fi 带宽不足时帧率会下降。改选即保存，需重启驾驶生效。',
     // GamepadBridgeCard
     'drive.bridgeTitle': '手柄桥模式',
     'drive.bridgeSubtitle': '把车上 ESP32 切成 BLE 手柄桥，CT-8B 遥控器当蓝牙手柄玩模拟器',
@@ -427,6 +431,10 @@ export const drive: { zh: Record<string, string>; en: Record<string, string> } =
     'drive.simHostLabel': 'Simulator address',
     'drive.simHostPlaceholder': 'e.g. 192.168.3.55',
     'drive.simHostSelected': 'Selected {ip}',
+    'drive.simModeLabel': 'Preview mode',
+    'drive.simModeQuality': 'Quality first · 1920×1440',
+    'drive.simModeFps': 'Frame rate first · 1280×960 @ 120fps',
+    'drive.simModeHint': 'Quality first = max resolution, frame rate depends on the machine (~85fps measured locally); Frame rate first = 120fps guaranteed (1280×960, 119fps measured locally). NN input stays 320×240; 120fps needs simulator support, and frame rate drops over a slow Wi-Fi link. Changes save immediately; restart driving to apply.',
     // GamepadBridgeCard
     'drive.bridgeTitle': 'Gamepad Bridge',
     'drive.bridgeSubtitle': 'Reboot the car ESP32 into a BLE gamepad bridge so the CT-8B radio works as a Bluetooth gamepad for the simulator',

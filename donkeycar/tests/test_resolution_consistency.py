@@ -59,8 +59,7 @@ def test_cfg_simulator_gym_conf_img_follows_image_wh():
     src = _read("cfg_simulator.py")
     assert '"img_h" : IMAGE_H' in src
     assert '"img_w" : IMAGE_W' in src
-    # 渲染分辨率（预览画质）与 NN 输入解耦，默认与预览编码上限（640×480）对齐：
-    # 实测模拟器遥测节拍固定 20fps 与渲染分辨率无关，更高渲染不涨帧率/画质，
-    # 只多烧模拟器 CPU 与编解码时延
-    assert 'GYM_CONF["render_img_w"] = 640' in src
-    assert 'GYM_CONF["render_img_h"] = 480' in src
+    # 渲染分辨率（预览画质）与 NN 输入解耦：SIM_PREVIEW_W/H 保持 4:3 与
+    # NN 输入同比例（NN 输入不被压变形），默认 1280×960
+    assert 'GYM_CONF["render_img_w"] = SIM_PREVIEW_W' in src
+    assert 'GYM_CONF["render_img_h"] = SIM_PREVIEW_H' in src

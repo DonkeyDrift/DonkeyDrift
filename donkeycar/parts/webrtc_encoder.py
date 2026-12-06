@@ -16,8 +16,11 @@ A/B 实测：cpu-used -6→15、noise-sensitivity 4→0 后，端到端 p50
 同时把 gop_size 3000（≈50 分钟不出关键帧）缩到 4 秒一个：丢包后的画面
 恢复不再完全依赖 PLI 请求（PLI 风暴是画面冻结感的常见放大器）。
 
-初始码率从 500kbps 提到 1.5Mbps（VP8 编码器上限）：aiortc 收到浏览器
-REMB 后仍会经 ``target_bitrate`` setter 自动下调，不会失控。
+初始码率从 500kbps 提到 1.5Mbps。上游 Vp8Encoder 把 ``target_bitrate`` 钳在
+[250kbps, 1.5Mbps]（``codecs/vpx.py`` MAX_BITRATE），高分辨率预览（模拟器
+1280×960/1920×1440）远超该上限；TunedVp8Encoder 覆写该属性，钳制区间改为
+[``DRIVE_WEBRTC_BITRATE_FLOOR``（默认 0=纯按浏览器 REMB）, ``DRIVE_WEBRTC_MAX_BITRATE``
+（默认 50Mbps）]。REMB 下调与显式赋值共用同一 setter，不会失控。
 
 用法：DriveApiBridge 初始化时自动安装（默认开启）。要回退上游默认参数：
 
@@ -26,6 +29,10 @@ REMB 后仍会经 ``target_bitrate`` setter 自动下调，不会失控。
 要覆盖码率（bps）：
 
     DRIVE_WEBRTC_VIDEO_BITRATE=1000000
+
+速度/质量档（0-16，越小质量越好越慢；默认 15 保持实车行为）：
+
+    DRIVE_WEBRTC_VP8_CPU_USED=8
 """
 import logging
 import multiprocessing
@@ -35,8 +42,11 @@ from fractions import Fraction
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_VIDEO_BITRATE = 1500000  # 1.5 Mbps，aiortc Vp8Encoder MAX_BITRATE
+DEFAULT_VIDEO_BITRATE = 1500000  # 默认 1.5 Mbps（实车 320×240@60 路径保持）
 DEFAULT_GOP_SIZE = 240  # 60fps × 4s：周期关键帧，丢包恢复有界
+DEFAULT_MAX_BITRATE = 50_000_000  # TunedVp8Encoder 码率上限（解除上游 1.5M 硬钳）
+DEFAULT_BITRATE_FLOOR = 0  # REMB 调节下限；0 = 无下限（旧行为：上游 250kbps）
+DEFAULT_VP8_CPU_USED = "15"  # libvpx 速度/质量档；越小质量越好越慢
 
 try:
     import av
@@ -51,19 +61,66 @@ except Exception:  # pragma: no cover - 与 drive_api_bridge 同策略：缺依�
     aiortc = None
 
 
+# 最近创建的调优编码器（进程内单例引用）：aiortc 在 RTCRtpSender 内部创建
+# 编码器、外部拿不到句柄，stats 上报实际生效码率/速度档靠构造时自登记。
+_ACTIVE_ENCODER = None
+
+
+def tuned_encoder_stats() -> dict:
+    """当前 VP8 编码器的实际码率与速度档；未安装/未创建时为空 dict。"""
+    encoder = _ACTIVE_ENCODER
+    if encoder is None:
+        return {}
+    return {
+        "target_bitrate": getattr(encoder, "target_bitrate", None),
+        "cpu_used": getattr(encoder, "cpu_used", None),
+    }
+
+
 class TunedVp8Encoder(Vp8Encoder):
     """上游 Vp8Encoder 的低时延替换：仅改编码器创建参数，收发/打包全兼容。
 
     encode() 复制自 aiortc 1.15 ``codecs/vpx.py``（该库在 codec context
     创建上没有留子类钩子），升级 aiortc 时需对照上游差异。
+
+    与上游差异：``target_bitrate`` 的钳制区间由 [250kbps, 1.5Mbps] 改为
+    [min_bitrate（默认 250kbps）, max_bitrate（默认 50Mbps）]——高分辨率
+    预览需要远超 1.5Mbps 的码率。REMB 下调与显式赋值共用同一 setter。
     """
 
     def __init__(self, bitrate: int = DEFAULT_VIDEO_BITRATE,
-                 gop_size: int = DEFAULT_GOP_SIZE):
+                 gop_size: int = DEFAULT_GOP_SIZE,
+                 cpu_used: str = DEFAULT_VP8_CPU_USED,
+                 max_bitrate: int = DEFAULT_MAX_BITRATE,
+                 min_bitrate: int = DEFAULT_BITRATE_FLOOR):
+        self.cpu_used = str(cpu_used)
+        self.max_bitrate = int(max_bitrate or 0)
+        self.min_bitrate = int(min_bitrate or 0)
         super().__init__()
-        # setter 会 clamp 到 [250kbps, 1.5Mbps]，与 REMB 下调共用同一路径
         self.target_bitrate = int(bitrate)
         self.gop_size = int(gop_size)
+        # 配置码率即天花板：REMB 估算只允许在 [floor, 配置码率] 内调节（下调为主，
+        # 回升不越过配置值）。高帧率下 aiortc 接收端（回环探针）的 REMB 估算会
+        # 虚高到 50M+，若不把上限收缩到配置值，码率会被顶满上限、编码器反复重建
+        # （码率变化 >10% 触发）并拖慢帧率——实测 1440p120 从 ~93fps 掉到 83fps。
+        if self.max_bitrate > 0:
+            self.max_bitrate = min(self.max_bitrate, self.target_bitrate)
+        global _ACTIVE_ENCODER
+        _ACTIVE_ENCODER = self
+
+    @property
+    def target_bitrate(self) -> int:
+        # 上游把值存在名字改写后的 _Vp8Encoder__target_bitrate 里，覆写属性
+        # 必须显式用改写后的名字，否则读写的不是同一份存储。
+        return self._Vp8Encoder__target_bitrate
+
+    @target_bitrate.setter
+    def target_bitrate(self, bitrate: int) -> None:
+        floor = self.min_bitrate if self.min_bitrate > 0 else 250000
+        bitrate = max(floor, int(bitrate))
+        if self.max_bitrate > 0:
+            bitrate = min(bitrate, self.max_bitrate)
+        self._Vp8Encoder__target_bitrate = bitrate
 
     def encode(self, frame, force_keyframe: bool = False):
         _t0 = time.perf_counter()
@@ -93,8 +150,8 @@ class TunedVp8Encoder(Vp8Encoder):
             self.codec.qmax = 56
             self.codec.options = {
                 "bufsize": str(self.target_bitrate),
-                # realtime 模式最快档（上游为 good-quality 档的 -6）
-                "cpu-used": "15",
+                # realtime 模式速度/质量档（上游为 good-quality 档的 -6）
+                "cpu-used": self.cpu_used,
                 "deadline": "realtime",
                 "lag-in-frames": "0",
                 "minrate": str(self.target_bitrate),
@@ -210,11 +267,55 @@ def resolve_tune_enabled(param=None) -> bool:
     )
 
 
+def resolve_vp8_cpu_used(param=None) -> str:
+    """速度/质量档优先级：构造参数 > DRIVE_WEBRTC_VP8_CPU_USED > 默认 15。"""
+    value = param
+    if value is None:
+        value = os.environ.get("DRIVE_WEBRTC_VP8_CPU_USED", "").strip()
+    if value is None or str(value).strip() == "":
+        return DEFAULT_VP8_CPU_USED
+    try:
+        return str(max(0, min(16, int(value))))
+    except (TypeError, ValueError):
+        logger.warning(f"忽略非法 DRIVE_WEBRTC_VP8_CPU_USED: {value!r}")
+        return DEFAULT_VP8_CPU_USED
+
+
+def _resolve_int_env(param, env_name: str, default: int) -> int:
+    """构造参数 > env > 默认的整数解析（config 传出的字符串亦可）。"""
+    value = param
+    if value is None:
+        value = os.environ.get(env_name, "").strip() or None
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        logger.warning(f"忽略非法 {env_name}: {value!r}")
+        return default
+
+
+def resolve_max_bitrate(param=None) -> int:
+    """码率上限优先级：构造参数 > DRIVE_WEBRTC_MAX_BITRATE > 默认 50Mbps。"""
+    value = _resolve_int_env(param, "DRIVE_WEBRTC_MAX_BITRATE", DEFAULT_MAX_BITRATE)
+    return value if value > 0 else DEFAULT_MAX_BITRATE
+
+
+def resolve_bitrate_floor(param=None) -> int:
+    """REMB 下限优先级：构造参数 > DRIVE_WEBRTC_BITRATE_FLOOR > 默认 0。"""
+    value = _resolve_int_env(param, "DRIVE_WEBRTC_BITRATE_FLOOR", DEFAULT_BITRATE_FLOOR)
+    return value if value > 0 else 0
+
+
 def install_tuned_vp8_encoder(bitrate: int = DEFAULT_VIDEO_BITRATE,
-                              gop_size: int = DEFAULT_GOP_SIZE) -> bool:
+                              gop_size: int = DEFAULT_GOP_SIZE,
+                              cpu_used=None,
+                              max_bitrate=None,
+                              bitrate_floor=None) -> bool:
     """把 aiortc 的 VP8 编码器替换为调优版（进程级、幂等）。
 
     只拦截 VP8；协商到其他编码器（如 H264）时回落上游实现。
+    cpu_used / max_bitrate / bitrate_floor 走 resolve_* 优先级（参数 > env > 默认）。
     返回是否安装成功（缺 aiortc/av 依赖时 False）。
     """
     global _installed
@@ -223,17 +324,27 @@ def install_tuned_vp8_encoder(bitrate: int = DEFAULT_VIDEO_BITRATE,
     if _installed:
         return True
 
+    cpu = resolve_vp8_cpu_used(cpu_used)
+    maxbr = resolve_max_bitrate(max_bitrate)
+    floor = resolve_bitrate_floor(bitrate_floor)
+    global _ACTIVE_ENCODER
+    _ACTIVE_ENCODER = None
+
     original_get_encoder = aiortc.rtcrtpsender.get_encoder
 
     def get_encoder(codec):
         if getattr(codec, "name", "") == "VP8":
-            return TunedVp8Encoder(bitrate=bitrate, gop_size=gop_size)
+            return TunedVp8Encoder(bitrate=bitrate, gop_size=gop_size,
+                                   cpu_used=cpu, max_bitrate=maxbr,
+                                   min_bitrate=floor)
         return original_get_encoder(codec)
 
     aiortc.rtcrtpsender.get_encoder = get_encoder
     _installed = True
     logger.info(
-        "已安装调优 VP8 编码器: cpu-used=15 noise-sensitivity=0 gop=%d 码率=%dbps"
-        "（DRIVE_WEBRTC_ENCODER_TUNE=0 可回退）", gop_size, bitrate,
+        "已安装调优 VP8 编码器: cpu-used=%s noise-sensitivity=0 gop=%d "
+        "码率=%dbps 上限=%dbps 下限=%dbps"
+        "（DRIVE_WEBRTC_ENCODER_TUNE=0 可回退）",
+        cpu, gop_size, bitrate, maxbr, floor,
     )
     return True

@@ -4,6 +4,8 @@
 > 决策：暂不推进画质改进——当前优先级是低时延 + 高帧率（WebRTC 主路 18ms/60FPS 成绩不为画质让路）
 > 关联：[webrtc-browser-render-optimization.md](webrtc-browser-render-optimization.md)（时延/帧率线）、[webrtc-e2e-latency.md](webrtc-e2e-latency.md)
 
+> **更新 2026-12-06（Issue #631）：本文的「暂缓」决策已被推翻。** 模拟器预览已解除人为上限——VP8 码率钳 1.5Mbps → 默认上限 50Mbps、预览编码上限 640×480 → 1920×1440、模板预设 1280×960@120fps、前端按视频原生像素显示（videoWidth/devicePixelRatio）、Drive 页新增画质/帧率档位选择器。下文第 6 节「暂缓理由」与第 7 节「遗留」仅作历史存档。
+
 ---
 
 ## 1. 现象

@@ -24,14 +24,32 @@ sys.path.insert(0, str(REPO_ROOT))
 from donkeycar.parts.drive_api_bridge import DriveApiBridge  # noqa: E402
 
 
+_GRID_CACHE: dict = {}
+
+
+def _grid(width: int, height: int) -> tuple:
+    """按 (width, height) 缓存的 uint8 坐标平面（进程内一次性构造）。"""
+    key = (width, height)
+    if key not in _GRID_CACHE:
+        yy, xx = np.mgrid[0:height, 0:width]
+        _GRID_CACHE[key] = (yy.astype(np.uint8), xx.astype(np.uint8))
+    return _GRID_CACHE[key]
+
+
 def generate_frame(counter: int, width: int, height: int) -> np.ndarray:
-    """滚动对角条纹：每帧内容唯一且持续运动。"""
-    yy, xx = np.mgrid[0:height, 0:width]
-    phase = counter * 3
-    r = ((xx + yy + phase) * 5) & 0xFF
-    g = ((xx - yy + phase * 2) * 7) & 0xFF
-    b = ((xx // 2 + phase) * 11) & 0xFF
-    return np.stack([r, g, b], axis=2).astype(np.uint8)
+    """滚动对角条纹：每帧内容唯一且持续运动。
+
+    uint8 环绕运算（溢出自动 mod 256）+ 坐标平面缓存：高分辨率
+    （1280×960/1920×1440）下每帧生成仍只需数毫秒，合成源才能以真实
+    120fps 节拍喂帧——旧 int64 mgrid 全量运算在 1440p 约 15ms/帧，
+    120fps 场景会「测不动源」（生成比节拍还慢）。
+    """
+    yy, xx = _grid(width, height)
+    phase = np.uint8(counter * 3)
+    r = (xx + yy + phase) * 5
+    g = (xx - yy + np.uint8(counter * 6)) * 7
+    b = (xx // 2 + np.uint8(counter * 9)) * 11
+    return np.stack([r, g, b], axis=2)
 
 
 def main() -> int:

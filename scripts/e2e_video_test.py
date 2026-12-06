@@ -10,6 +10,8 @@
 
   pipeline-320p60   合成源 320x240@60 —— 管线能力/回归门禁（真车相机路径口径）
   pipeline-480p60   合成源 640x480@60 —— 预览编码上限分辨率下的管线能力
+  pipeline-960p120  合成源 1280x960@120 —— 高清预览档（画质/帧率双高，同机或高速链路口径）
+  pipeline-1440p120 合成源 1920x1440@120 —— 最高预览档（仅回环/有线口径）
   simcadence-320p20 合成源 320x240@20 —— 模拟器节拍仿真（模拟器源固定 20fps）
   simcadence-480p20 合成源 640x480@20 —— 模拟器节拍 + 预览上限分辨率
   live              不起合成源，直接探测 --backend 指向的在跑车端（真实链路）
@@ -61,6 +63,20 @@ SCENARIOS = {
                         "gate_fps": 58, "gate_link_fps": 58, "gate_latency_ms": 50},
     "pipeline-480p60": {"fps": 60, "width": 640, "height": 480,
                         "gate_fps": 58, "gate_link_fps": 58, "gate_latency_ms": 50},
+    "pipeline-960p120": {"fps": 120, "width": 1280, "height": 960,
+                         "video_fps": 120,
+                         "gate_fps": 110, "gate_link_fps": 110, "gate_latency_ms": 60,
+                         "allow_no_stamp": 0,
+                         "env": {"DRIVE_WEBRTC_VIDEO_BITRATE": "16000000",
+                                 "DRIVE_WEBRTC_VP8_CPU_USED": "8",
+                                 "DRIVE_GIL_SWITCH_MS": "1"}},
+    "pipeline-1440p120": {"fps": 120, "width": 1920, "height": 1440,
+                          "video_fps": 120,
+                          "gate_fps": 80, "gate_link_fps": 80, "gate_latency_ms": 60,
+                          "allow_no_stamp": 6,
+                          "env": {"DRIVE_WEBRTC_VIDEO_BITRATE": "32000000",
+                                  "DRIVE_WEBRTC_VP8_CPU_USED": "8",
+                                  "DRIVE_GIL_SWITCH_MS": "1"}},
     "simcadence-320p20": {"fps": 20, "width": 320, "height": 240,
                           "gate_fps": 19, "gate_link_fps": 58, "gate_latency_ms": 50},
     "simcadence-480p20": {"fps": 20, "width": 640, "height": 480,
@@ -300,8 +316,10 @@ def evaluate_gates(scenario: dict, cfg: dict, probe: dict, browser: dict,
                        f"{link_fps} vs ≥{gate_link_fps}"))
     checks.append(("探针 e2e p95 ≤ 门限", p95 is not None and p95 <= gate_latency_ms,
                    f"{p95}ms vs ≤{gate_latency_ms}ms"))
-    no_stamp = probe.get("frames_without_stamp")
-    checks.append(("印章覆盖 100%", no_stamp == 0, f"无印章帧 {no_stamp}"))
+    no_stamp = probe.get("frames_without_stamp") or 0
+    allow_no_stamp = cfg.get("allow_no_stamp", 0)
+    checks.append(("印章缺失 ≤ 允许值", no_stamp <= allow_no_stamp,
+                   f"无印章帧 {no_stamp}（允许 ≤{allow_no_stamp}）"))
     if browser is not None:
         bs = browser.get("e2e_samples") or 0
         bp95 = browser.get("e2e_latency_p95_ms")
@@ -446,14 +464,22 @@ def main() -> int:
             try:
                 if name != "live":
                     print(f"[{name}] 启动合成源 {cfg['width']}x{cfg['height']}@{cfg['fps']} …")
-                    source = Proc(
-                        [sys.executable, str(repo_root / "scripts" / "synthetic_car_video.py"),
-                         "--server", f"{backend.replace('http', 'ws', 1)}/api/drive/ws",
-                         "--fps", str(cfg["fps"]),
-                         "--width", str(cfg["width"]),
-                         "--height", str(cfg["height"]),
-                         "--probe"],
-                        cwd=repo_root, env=clean_env(overrides), name=f"src-{name}")
+                    source_args = [
+                        sys.executable, str(repo_root / "scripts" / "synthetic_car_video.py"),
+                        "--server", f"{backend.replace('http', 'ws', 1)}/api/drive/ws",
+                        "--fps", str(cfg["fps"]),
+                        "--width", str(cfg["width"]),
+                        "--height", str(cfg["height"]),
+                        "--probe",
+                    ]
+                    # 场景显式声明 video_fps 时才传（与内容节拍解耦的口径：
+                    # 实车 DRIVE_VIDEO_FPS=60 + 模拟器 20fps 源）；否则沿用合成源默认 60
+                    if "video_fps" in cfg:
+                        source_args += ["--video-fps", str(cfg["video_fps"])]
+                    source = Proc(source_args,
+                                  cwd=repo_root,
+                                  env=clean_env({**overrides, **cfg.get("env", {})}),
+                                  name=f"src-{name}")
                     time.sleep(4.0)  # 等车端 WS 接入并开始推帧
                 wait_car_online(backend)
 

@@ -23,10 +23,15 @@ DATA_PATH = os.path.join(CAR_PATH, 'data')
 MODELS_PATH = os.path.join(CAR_PATH, 'models')
 
 #VEHICLE
-DRIVE_LOOP_HZ = 60      # the vehicle loop will pause if faster than this speed.
-                        # 模拟器模式与 DRIVE_VIDEO_FPS(60) 对齐：轮询节拍低于出帧
-                        # 速率会把「出帧→轮询」等待（20Hz 平均 25ms）计入 FPV
-                        # 端到端时延，且轮询拿不到新帧的拍次是纯空转。
+# 模拟器出帧/预览节拍（Hz）单一来源：同时驱动 DRIVE_LOOP_HZ、DRIVE_VIDEO_FPS
+# 与下方 GYM_CONF["fps"]（协议键，旧模拟器忽略仍按自身节拍出帧）。
+# 模拟器只能出 60 帧时把它改回 60，避免轨道按 120Hz 补大量重复帧。
+SIM_FPS = 120
+DRIVE_LOOP_HZ = SIM_FPS  # the vehicle loop will pause if faster than this speed.
+                        # 模拟器模式与 DRIVE_VIDEO_FPS 对齐：轮询节拍低于出帧
+                        # 速率会把「出帧→轮询」等待计入 FPV 端到端时延，
+                        # 且轮询拿不到新帧的拍次是纯空转。
+DRIVE_VIDEO_FPS = SIM_FPS  # WebRTC 轨道声明帧率（与模拟器出帧节拍一致）
 MAX_LOOPS = None        # the vehicle loop can abort after this many iterations, when given a positive integer.
 
 #CAMERA
@@ -254,17 +259,25 @@ GYM_CONF["bio"] = "I race robots."
 
 # 模拟器相机渲染分辨率（预览用），与 NN 输入 IMAGE_W×IMAGE_H 解耦：
 # - img_w/img_h 仍为 NN 输入分辨率（IMAGE_W×IMAGE_H，模板默认 320×240），训练/推理不受影响；
-# - render_img_w/render_img_h 控制模拟器渲染分辨率（默认 640×480，与下方预览编码上限对齐），
-#   dgym 内部会把渲染帧下采样回 img_w×img_h 作为 cam/image_array，
-#   同时把渲染原始帧作为 preview/image_array 供 Drive 页面展示。
-#   实测模拟器遥测/出图节拍固定 20fps、与渲染分辨率无关：更高渲染不涨帧率也不涨预览
-#   画质（编码上限就在 640×480），只多烧模拟器 CPU、放大编解码与传输时延。
-GYM_CONF["render_img_w"] = 640
-GYM_CONF["render_img_h"] = 480
-# Drive 预览（WebRTC）编码分辨率上限：原生帧直接进软编码超过实时能力会把帧率
-# 拖垮（实测 1080p fps 3.9/时延 447ms），超限帧等比缩到上限内；0 = 关闭上限定回原生
-DRIVE_WEBRTC_PREVIEW_MAX_WIDTH = 640
-DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT = 480
+# - SIM_PREVIEW_W/H 控制模拟器渲染分辨率（默认 1280×960，保持 4:3 与 NN 输入同比例，
+#   NN 输入不会被压变形）；dgym 内部把渲染帧下采样回 img_w×img_h 作为 cam/image_array，
+#   渲染原始帧作为 preview/image_array 供 Drive 页面展示——显示画质由渲染分辨率决定。
+# - 码率预算：1280×960@120fps 的模拟器 JPEG 约 100–220 Mbps。模拟器与车端进程同机
+#   （回环）或有线时选 1280×960 或更高；跨机 Wi-Fi 请把 SIM_PREVIEW_W/H 降到 640×480。
+SIM_PREVIEW_W = 1280
+SIM_PREVIEW_H = 960
+GYM_CONF["render_img_w"] = SIM_PREVIEW_W
+GYM_CONF["render_img_h"] = SIM_PREVIEW_H
+GYM_CONF["fps"] = SIM_FPS   # 出帧节拍协议键（cam_config fps）；旧模拟器忽略
+# Drive 预览（WebRTC）编码分辨率上限：超限帧等比缩到上限内；0 = 关闭上限定回原生。
+# 默认 1920×1440 覆盖全部预览档位（软编 VP8 实测 1080p ~3.4ms/帧，不再是瓶颈）。
+DRIVE_WEBRTC_PREVIEW_MAX_WIDTH = 1920
+DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT = 1440
+# 预览码率（bps）：分辨率越高需要的码率越多；实车模板仍为 1.5 Mbps。
+# 浏览器 REMB 可下调、不会超过该值；DRIVE_WEBRTC_BITRATE_FLOOR 可设下限。
+DRIVE_WEBRTC_VIDEO_BITRATE = 16000000
+# VP8 速度/质量档（0-16，越小质量越好越慢）：8 在 1280×960@120 仍有充足余量。
+DRIVE_WEBRTC_VP8_CPU_USED = "8"
 
 def get_wsl_host_ip():
     # 尝试 1: 使用 ipconfig.exe (最准确，能获取 Windows 局域网 IP)

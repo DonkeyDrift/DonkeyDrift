@@ -7,11 +7,17 @@ pytest.importorskip("aiortc")
 
 import aiortc.rtcrtpsender
 from donkeycar.parts.webrtc_encoder import (
+    DEFAULT_BITRATE_FLOOR,
+    DEFAULT_MAX_BITRATE,
     DEFAULT_VIDEO_BITRATE,
+    DEFAULT_VP8_CPU_USED,
     TunedVp8Encoder,
     install_tuned_vp8_encoder,
+    resolve_bitrate_floor,
+    resolve_max_bitrate,
     resolve_tune_enabled,
     resolve_video_bitrate,
+    resolve_vp8_cpu_used,
 )
 
 
@@ -93,11 +99,43 @@ def test_tuned_encoder_applies_low_latency_options(monkeypatch):
     assert encoder.codec.gop_size == 240
     assert encoder.codec.bit_rate == 1000000
 
+    # 速度/质量档可配：模拟器高画质预设用更慢更清晰的档位
+    encoder8 = TunedVp8Encoder(bitrate=1000000, gop_size=240, cpu_used="8")
+    warm_codec(encoder8)
+    assert recorder_holder["recorder"].options_snapshot["cpu-used"] == "8"
 
-def test_tuned_encoder_bitrate_clamped_to_vpx_range():
-    # Vp8Encoder 的 target_bitrate setter clamp 到 [250kbps, 1.5Mbps]
-    assert TunedVp8Encoder(bitrate=9000000).target_bitrate == 1500000
+
+def test_tuned_encoder_bitrate_clamp_lifted_within_new_range():
+    # 解除上游 [250kbps, 1.5Mbps] 硬钳：上限默认 50Mbps，下限默认 250kbps
+    assert TunedVp8Encoder(bitrate=9000000).target_bitrate == 9000000
     assert TunedVp8Encoder(bitrate=100000).target_bitrate == 250000
+    assert TunedVp8Encoder(bitrate=100000000).target_bitrate == DEFAULT_MAX_BITRATE
+    # 上限收缩到配置码率：配置 9M 时 max_bitrate=20M 只用于放行配置值本身
+    assert TunedVp8Encoder(bitrate=9000000, max_bitrate=20000000,
+                           min_bitrate=4000000).target_bitrate == 9000000
+
+
+def test_tuned_encoder_configured_bitrate_is_ceiling():
+    # 配置码率即天花板：REMB 高估（aiortc 回环探针在 120fps 下实测虚高 50M+）
+    # 不得把码率顶过配置值——否则编码器反复重建拖慢帧率
+    encoder = TunedVp8Encoder(bitrate=8000000, max_bitrate=20000000)
+    assert encoder.max_bitrate == 8000000
+    encoder.target_bitrate = 15000000  # REMB 高估 → 压回配置码率
+    assert encoder.target_bitrate == 8000000
+    encoder.target_bitrate = 3000000   # REMB 下调 → 生效
+    assert encoder.target_bitrate == 3000000
+    encoder.target_bitrate = 9000000   # 回升不得越过配置码率
+    assert encoder.target_bitrate == 8000000
+
+
+def test_tuned_encoder_bitrate_floor_and_cap_enforced():
+    encoder = TunedVp8Encoder(bitrate=2000000, max_bitrate=5000000,
+                              min_bitrate=800000)
+    assert encoder.max_bitrate == 2000000  # 上限收缩到配置码率
+    encoder.target_bitrate = 600000  # 低于下限 → 抬到下限
+    assert encoder.target_bitrate == 800000
+    encoder.target_bitrate = 9000000  # 高于配置码率 → 压到配置码率
+    assert encoder.target_bitrate == 2000000
 
 
 def test_tuned_encoder_returns_payloads_and_rtp_timestamp():
@@ -127,7 +165,7 @@ def test_install_intercepts_vp8_only(restore_get_encoder):
     sentinel = FakeH264Encoder()
     aiortc.rtcrtpsender.get_encoder = lambda codec: sentinel
 
-    assert install_tuned_vp8_encoder(bitrate=800000) is True
+    assert install_tuned_vp8_encoder(bitrate=800000, cpu_used="8") is True
     get_encoder = aiortc.rtcrtpsender.get_encoder
 
     class FakeCodec:
@@ -137,6 +175,7 @@ def test_install_intercepts_vp8_only(restore_get_encoder):
     vp8_encoder = get_encoder(FakeCodec("VP8"))
     assert isinstance(vp8_encoder, TunedVp8Encoder)
     assert vp8_encoder.target_bitrate == 800000
+    assert vp8_encoder.cpu_used == "8"
 
     assert get_encoder(FakeCodec("H264")) is sentinel
     # 幂等：重复安装不叠加包裹
@@ -152,6 +191,32 @@ def test_resolve_video_bitrate_precedence(monkeypatch):
     assert resolve_video_bitrate(1) == 1  # 显式参数优先于 env
     monkeypatch.setenv("DRIVE_WEBRTC_VIDEO_BITRATE", "not-a-number")
     assert resolve_video_bitrate() == DEFAULT_VIDEO_BITRATE  # 非法值回落默认
+
+
+def test_resolve_vp8_cpu_used(monkeypatch):
+    monkeypatch.delenv("DRIVE_WEBRTC_VP8_CPU_USED", raising=False)
+    assert resolve_vp8_cpu_used() == DEFAULT_VP8_CPU_USED
+    assert resolve_vp8_cpu_used("8") == "8"
+    assert resolve_vp8_cpu_used(8) == "8"
+    monkeypatch.setenv("DRIVE_WEBRTC_VP8_CPU_USED", "6")
+    assert resolve_vp8_cpu_used() == "6"
+    monkeypatch.setenv("DRIVE_WEBRTC_VP8_CPU_USED", "bogus")
+    assert resolve_vp8_cpu_used() == DEFAULT_VP8_CPU_USED
+
+
+def test_resolve_max_bitrate_and_floor(monkeypatch):
+    monkeypatch.delenv("DRIVE_WEBRTC_MAX_BITRATE", raising=False)
+    monkeypatch.delenv("DRIVE_WEBRTC_BITRATE_FLOOR", raising=False)
+    assert resolve_max_bitrate() == DEFAULT_MAX_BITRATE
+    assert resolve_max_bitrate(20000000) == 20000000
+    monkeypatch.setenv("DRIVE_WEBRTC_MAX_BITRATE", "30000000")
+    assert resolve_max_bitrate() == 30000000
+    monkeypatch.setenv("DRIVE_WEBRTC_MAX_BITRATE", "abc")
+    assert resolve_max_bitrate() == DEFAULT_MAX_BITRATE
+    assert resolve_bitrate_floor() == DEFAULT_BITRATE_FLOOR
+    assert resolve_bitrate_floor(4000000) == 4000000
+    monkeypatch.setenv("DRIVE_WEBRTC_BITRATE_FLOOR", "6000000")
+    assert resolve_bitrate_floor() == 6000000
 
 
 def test_resolve_tune_enabled(monkeypatch):

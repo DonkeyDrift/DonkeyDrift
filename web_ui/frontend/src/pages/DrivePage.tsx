@@ -583,9 +583,10 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
             </div>
           </div>
 
-          {/* 摄像头：画面比例锁定 4:3（320×240），显示尺寸随页面宽度在 320×240~640×480 之间缩放
-              （VideoStream 内钳制，全屏同样受限）；遥测曲线合并为单图——宽屏下置面板、窄屏叠加在
-              画面下方（curveOverlay 实测切换）；右下角为原生全屏放大 */}
+          {/* 摄像头：画面比例跟随视频固有宽高比（未知前回退 4:3），显示宽度按视频
+              原生像素自适应（VideoStream 内按 videoWidth/devicePixelRatio 计算），
+              全屏铺满；遥测曲线合并为单图——宽屏下置面板、窄屏叠加在画面下方
+              （curveOverlay 实测切换）；右下角为原生全屏放大 */}
           <div
             ref={videoContainerRef}
             className={cn(
@@ -593,17 +594,18 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
               !fullscreen && 'rounded-lg overflow-hidden',
             )}
           >
-            {/* 画面尺寸包装（≤640、与钳制后的画面同宽）：圆角/曲线浮层/全屏按钮锚定在这层
-                跟随画面而非整块黑底容器——宽屏有黑边时圆角不落黑边、按钮不飞出画面外；
+            {/* 画面尺寸包装：圆角/曲线浮层/全屏按钮锚定在这层、跟随画面而非整块
+                黑底容器——宽屏有黑边时圆角不落黑边、按钮不飞出画面外；宽度上限由
+                VideoStream 按视频原生像素（videoWidth/devicePixelRatio）自算；
                 全屏时该层撑满整屏，浮层与按钮行为与原先一致 */}
             <div
               className={cn(
                 'relative flex w-full items-center justify-center',
-                fullscreen ? 'h-full' : 'max-w-[640px] rounded-lg overflow-hidden',
+                fullscreen ? 'h-full' : 'rounded-lg overflow-hidden',
               )}
             >
               {active ? (
-                <VideoStream objectFit="cover" incomingSignal={webRtcSignal} clientId={clientIdRef.current} />
+                <VideoStream objectFit="cover" fullscreen={fullscreen} incomingSignal={webRtcSignal} clientId={clientIdRef.current} />
               ) : (
                 <div className="w-full h-full min-h-[240px] bg-zinc-950 border border-zinc-800 rounded-lg" />
               )}

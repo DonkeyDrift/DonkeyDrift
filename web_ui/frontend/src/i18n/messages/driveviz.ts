@@ -18,6 +18,7 @@ export const driveviz: { zh: Record<string, string>; en: Record<string, string> 
     'driveViz.renderThrottle': '渲染降频',
     'driveViz.renderThrottleTooltip': '浏览器接收帧率正常但呈现帧率过低，可能因标签页后台、窗口遮挡或省电策略。请保持页面前台可见并开启硬件加速。',
     'driveViz.diagnostic': '诊断',
+    'driveViz.fpsContentTooltip': '内容帧率 {content}fps（源出帧）；与呈现帧率不一致说明轨道在补重复帧（如模拟器只出 60 帧而声明 120）',
     // TelemetryChart
     'driveViz.chartTitle': '遥测曲线',
     'driveViz.waitingData': '（等待数据）',
@@ -74,6 +75,7 @@ export const driveviz: { zh: Record<string, string>; en: Record<string, string> 
     'driveViz.renderThrottle': 'Render throttled',
     'driveViz.renderThrottleTooltip': 'Browser receives frames at full rate but presents slowly. Keep the tab visible, avoid window occlusion, and enable hardware acceleration.',
     'driveViz.diagnostic': 'DIAG',
+    'driveViz.fpsContentTooltip': 'Content {content} fps (source); divergence means the track is padding repeat frames (e.g. sim emits 60 but track declares 120)',
     // TelemetryChart
     'driveViz.chartTitle': 'Telemetry Chart',
     'driveViz.waitingData': '(Waiting for data)',

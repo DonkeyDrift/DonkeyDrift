@@ -160,3 +160,46 @@ def test_find_car_projects_skips_hidden_and_no_descent(tmp_path):
 
     projects = find_car_projects(str(tmp_path))
     assert projects == [str(car)]
+
+
+def test_save_simulator_writes_quality_keys_and_gym_conf(tmp_path):
+    from routers import config
+
+    app = FastAPI()
+    app.include_router(config.router, prefix="/api/config")
+    client = TestClient(app)
+
+    myconfig = tmp_path / "myconfig.py"
+    myconfig.write_text(
+        'SIM_HOST = "old"\n'
+        'GYM_CONF["render_img_w"] = 640\n'
+        'GYM_CONF = {"img_w": 320}\n'
+    )
+
+    response = client.post("/api/config/save_simulator", json={
+        "path": str(tmp_path),
+        "config": {
+            "SIM_HOST": "192.168.3.5",
+            "DONKEY_GYM": True,
+            "SIM_FPS": 120,
+            "SIM_PREVIEW_W": 1280,
+            "SIM_PREVIEW_H": 960,
+            "DRIVE_VIDEO_FPS": 120,
+            "DRIVE_WEBRTC_VIDEO_BITRATE": 16000000,
+            "DRIVE_WEBRTC_VP8_CPU_USED": "8",
+            "GYM_CONF": {"fps": 120, "render_img_w": 1280, "render_img_h": 960},
+        },
+    })
+
+    assert response.status_code == 200
+    content = myconfig.read_text(encoding="utf-8")
+    assert 'SIM_HOST = "192.168.3.5"' in content
+    assert "DONKEY_GYM = True" in content
+    assert "SIM_FPS = 120" in content
+    assert "SIM_PREVIEW_W = 1280" in content
+    assert "DRIVE_WEBRTC_VIDEO_BITRATE = 16000000" in content
+    assert 'DRIVE_WEBRTC_VP8_CPU_USED = "8"' in content
+    assert 'GYM_CONF["fps"] = 120' in content
+    assert 'GYM_CONF["render_img_w"] = 1280' in content
+    # GYM_CONF 键改写不破坏 dict 字面量定义
+    assert 'GYM_CONF = {"img_w": 320}' in content

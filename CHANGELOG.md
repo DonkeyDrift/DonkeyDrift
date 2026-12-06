@@ -1,3 +1,17 @@
+## 2026-12-06 (323)
+
+- fix(webrtc): 模拟器 Drive 预览解除画质/帧率人为上限——显示达到源分辨率与源帧率（Issue #631）
+  - `donkeycar/parts/webrtc_encoder.py`：`TunedVp8Encoder` 覆写 `target_bitrate` 属性，解除上游 aiortc [250kbps, 1.5Mbps] 硬钳——**配置码率即上限**，REMB 估算只允许在 [`DRIVE_WEBRTC_BITRATE_FLOOR`, 配置码率] 内下调（实测 aiortc 回环探针在 120fps 下 REMB 虚高到 50M+，不收缩上限会把码率顶满并拖慢帧率），`DRIVE_WEBRTC_MAX_BITRATE`（默认 50Mbps）仅作配置护栏；速度/质量档 `cpu-used` 可配（`DRIVE_WEBRTC_VP8_CPU_USED`，默认 15 保持实车行为）；新增 `tuned_encoder_stats()` 供 stats 上报实际码率与速度档。
+  - `donkeycar/parts/drive_api_bridge.py`：预览编码分辨率上限默认 640×480 → 1920×1440（实车 320×240 恒低于上限不受影响）；构造参数新增 `webrtc_vp8_cpu_used/max_bitrate/bitrate_floor`；`DRIVE_GIL_SWITCH_MS` 构造期补读（模板 import 之后注入也生效）；stats 增报 `frame_width/frame_height/declared_fps/encoder`；新增诊断开关 `DRIVE_PREVIEW_DUMP=<png路径>`（每秒落盘一帧「缩放前」预览帧，定位画质损失在哪一段）。
+  - `donkeycar/templates/cfg_simulator.py` / `simulator.py` / `myconfig.py`：新增 `SIM_FPS`（默认 120，单一来源驱动 `DRIVE_LOOP_HZ`/`DRIVE_VIDEO_FPS`/`GYM_CONF["fps"]`）与 `SIM_PREVIEW_W/H`（默认 1280×960，4:3 与 NN 输入同比例不变形）；`DRIVE_WEBRTC_PREVIEW_MAX_*` 默认 1920×1440、`DRIVE_WEBRTC_VIDEO_BITRATE` 16Mbps、`DRIVE_WEBRTC_VP8_CPU_USED` "8"；`dgym.py` 过时注释（缺省 1080p）修正为 640×480。 `simulator.py` 模板在构造桥接前默认注入 `DRIVE_GIL_SWITCH_MS=1`（用户显式设置时不覆盖），降低 120fps 下事件循环被车辆循环/采集线程饿死的调度时延。
+  - `web_ui/backend/routers/config.py`：`save_simulator` 支持画质/帧率档位键与 `GYM_CONF` 字典键（fps/render_img_w/h）按行改写，供已有车目录一键应用档位。
+  - `web_ui/backend/routers/drive.py`：webrtc_stats 白名单与响应新增 `frame_width/frame_height/declared_fps/encoder`。
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx` / `pages/DrivePage.tsx`：显示宽度上限改为 `max(640, videoWidth/devicePixelRatio)`（HiDPI 屏按原生像素 1:1 呈现，不再 2 倍放大）、画面比例跟随视频固有宽高比（未知前回退 4:3）、全屏铺满；FPS 徽标在内容帧率与呈现帧率不一致时加 C 标记并在悬停提示中给出内容帧率（区分补帧重复帧）。
+  - `web_ui/frontend/src/components/drive/DriveTargetCard.tsx`：模拟器目标下新增「预览模式」下拉选择框——**画质优先**（1920×1440，帧率随机器能力，本机实测约 85fps）/ **帧率优先**（1280×960@120，本机实测 119fps），改选即写入 myconfig 并提示重启生效。
+  - `scripts/e2e_video_test.py` / `scripts/synthetic_car_video.py`：新增 `pipeline-960p120` / `pipeline-1440p120` 闭环场景（场景自带档位环境变量；门禁 fps 110 / 80、e2e p95 ≤60ms；印章缺失门限按场景可配）；合成源帧生成改 uint8 环绕运算 + 坐标平面缓存，1440p 生成从 ~15ms/帧 降到 ~2ms，120fps 场景能真实喂帧。
+  - 验证：车端目标组单测 **95 passed**、全量 pytest **1363 passed**（另 3 个失败为既有环境依赖，与本改动无关，见工程日志）；后端 config **7 passed**；前端 **66 files / 536 passed** + 生产构建通过；e2e 合成源闭环（本机回环、安静机器）：320p60 60.05fps/p95 5.01ms ✓、480p60 60.05fps/p95 4.39ms ✓、**960p120 119.24fps/p95 12.99ms ✓**、**1440p120 85.7fps/p95 29.28ms ✓**。实车 320×240@60 路径行为不变（默认码率/速度档/轨道节拍保持原值）。
+  - 遗留：模拟器侧 120fps 出帧与 JPEG 质量（sdsandbox，工作区外）需另行授权重建；已有 mycar 目录经 Drive 页档位选择器或手动改 myconfig 应用。
+
 ## 2026-12-04 (322)
 
 - fix(tub): 修复 #627 后旧模拟器录制从视频库消失（Issue #629）
