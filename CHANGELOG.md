@@ -10,7 +10,7 @@
   - `web_ui/frontend/src/components/drive/DriveTargetCard.tsx`：模拟器目标下新增「预览模式」下拉选择框——**画质优先**（1920×1440，帧率随机器能力，本机实测约 85fps）/ **帧率优先**（1280×960@120，本机实测 119fps），改选即写入 myconfig 并提示重启生效。
   - `scripts/e2e_video_test.py` / `scripts/synthetic_car_video.py`：新增 `pipeline-960p120` / `pipeline-1440p120` 闭环场景（场景自带档位环境变量；门禁 fps 110 / 80、e2e p95 ≤60ms；印章缺失门限按场景可配）；合成源帧生成改 uint8 环绕运算 + 坐标平面缓存，1440p 生成从 ~15ms/帧 降到 ~2ms，120fps 场景能真实喂帧。
   - 验证：车端目标组单测 **95 passed**、全量 pytest **1363 passed**（另 3 个失败为既有环境依赖，与本改动无关，见工程日志）；后端 config **7 passed**；前端 **66 files / 536 passed** + 生产构建通过；e2e 合成源闭环（本机回环、安静机器）：320p60 60.05fps/p95 5.01ms ✓、480p60 60.05fps/p95 4.39ms ✓、**960p120 119.24fps/p95 12.99ms ✓**、**1440p120 85.7fps/p95 29.28ms ✓**。实车 320×240@60 路径行为不变（默认码率/速度档/轨道节拍保持原值）。
-  - 遗留：模拟器侧 120fps 出帧与 JPEG 质量（sdsandbox，工作区外）需另行授权重建；已有 mycar 目录经 Drive 页档位选择器或手动改 myconfig 应用。
+  - 模拟器侧配套修复已完成（sdsandbox 崩溃/画质/后台渲染 + gym-donkeycar 动作契约/JSON 分帧吞吐，用户 2026-12-06 授权）：sdsandbox PR #1 与 gym-donkeycar PR #1、#2 均已合并；本机 1280×960@120 实测 **stamp_fps 110.2 / link_fps 113.0 / e2e p95 10.7ms**（此前 0.14fps），1920×1440 实测 **stamp_fps 76.6 / e2e p95 23.0ms**（帧率受模拟器渲染上限约束）；已有 mycar 目录经 Drive 页档位选择器或手动改 myconfig 应用。
 
 ## 2026-12-04 (322)
 
