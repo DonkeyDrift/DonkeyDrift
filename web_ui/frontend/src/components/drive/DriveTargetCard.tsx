@@ -57,18 +57,21 @@ export const buildSimPreset = (
   };
 };
 
-/** 由配置中的 SIM_PREVIEW_W 反推画质档（无该键时默认高清）。 */
-const qualityFromConfig = (config: Record<string, unknown> | null | undefined): SimQuality => {
-  const width = Number(config?.SIM_PREVIEW_W);
-  if (width >= 1920) return 'max';
-  if (width >= 1000) return 'high';
-  if (width >= 600) return 'balanced';
-  return 'high';
+/**
+ * 预览模式（一键按优先级选档）：
+ * - quality 画质优先：最高分辨率 1920×1440，帧率随机器能力（本机回环实测约 85fps）；
+ * - fps 帧率优先：保证 120fps 的最高分辨率 1280×960（本机回环实测 119fps）。
+ */
+export type SimMode = 'quality' | 'fps';
+
+export const SIM_MODES: Record<SimMode, Record<string, string | number | boolean | Record<string, number>>> = {
+  quality: buildSimPreset('max', 120),
+  fps: buildSimPreset('high', 120),
 };
 
-/** 由配置中的 SIM_FPS 反推帧率档（无该键时默认 120）。 */
-const fpsFromConfig = (config: Record<string, unknown> | null | undefined): SimFps => {
-  return Number(config?.SIM_FPS) === 60 ? 60 : 120;
+/** 由配置中的 SIM_PREVIEW_W 反推预览模式（无该键/低于 1920 时默认帧率优先）。 */
+const modeFromConfig = (config: Record<string, unknown> | null | undefined): SimMode => {
+  return Number(config?.SIM_PREVIEW_W) >= 1920 ? 'quality' : 'fps';
 };
 
 interface DriveTargetCardProps {
@@ -124,27 +127,21 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
   const [simHostInput, setSimHostInput] = useState(() =>
     typeof config?.SIM_HOST === 'string' ? config.SIM_HOST : '',
   );
-  // 画质（渲染分辨率）与帧率两个下拉：配置重载后分别按 SIM_PREVIEW_W / SIM_FPS 反推，
-  // 用户改选即保存并待重启
-  const [simQuality, setSimQuality] = useState<SimQuality>(() => qualityFromConfig(config));
-  const [simFps, setSimFps] = useState<SimFps>(() => fpsFromConfig(config));
+  // 预览模式下拉：配置重载后按 SIM_PREVIEW_W 反推，用户改选即保存并待重启
+  const [simMode, setSimMode] = useState<SimMode>(() => modeFromConfig(config));
 
   // 当前已保存的模拟器地址（点选去重与列表高亮的判断基准）
   const currentSimHost = typeof config?.SIM_HOST === 'string' ? config.SIM_HOST : '';
 
   // 配置中的 SIM_HOST 变化（点选/手动输入保存成功同步、重载配置）时刷新输入框；
-  // 画质/帧率同理：配置重载后与已保存的取值保持一致
+  // 预览模式同理：配置重载后与已保存的取值保持一致
   useEffect(() => {
     if (typeof config?.SIM_HOST === 'string') setSimHostInput(config.SIM_HOST);
   }, [config?.SIM_HOST]);
 
   useEffect(() => {
-    setSimQuality(qualityFromConfig(config));
+    setSimMode(modeFromConfig(config));
   }, [config?.SIM_PREVIEW_W, config]);
-
-  useEffect(() => {
-    setSimFps(fpsFromConfig(config));
-  }, [config?.SIM_FPS, config]);
 
   // target 变为 'sim' 时自动扫一次局域网（无按钮）：同次停留不重扫，
   // 切走再切回会重新扫描；发现接口失败视同未发现，由 WifiOff 提示 + 手动输入兜底。
@@ -205,7 +202,7 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
           config: {
             SIM_HOST: simHost,
             DONKEY_GYM: donkeyGym,
-            ...buildSimPreset(simQuality, simFps),
+            ...SIM_MODES[simMode],
           },
         });
         // 同步全局配置（与点选 IP 保存一致）
@@ -215,7 +212,7 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
               ...config,
               SIM_HOST: simHost,
               DONKEY_GYM: donkeyGym,
-              ...buildSimPreset(simQuality, simFps),
+              ...SIM_MODES[simMode],
             },
           });
         }
@@ -249,7 +246,7 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
           config: {
             SIM_HOST: ip,
             DONKEY_GYM: true,
-            ...buildSimPreset(simQuality, simFps),
+            ...SIM_MODES[simMode],
           },
         });
         if (config) {
@@ -258,7 +255,7 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
               ...config,
               SIM_HOST: ip,
               DONKEY_GYM: true,
-              ...buildSimPreset(simQuality, simFps),
+              ...SIM_MODES[simMode],
             },
           });
         }
@@ -293,18 +290,20 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
     }
   }, [simHostInput, currentSimHost, saveSimHost]);
 
-  // 画质/帧率下拉共用保存：立即写 myconfig（与点选 IP 同路径），保存成功待重启生效
-  const savePreset = useCallback(
-    (quality: SimQuality, fps: SimFps) => {
+  // 预览模式下拉：改选即保存（与点选 IP 同路径），保存成功待重启生效
+  const handlePickMode = useCallback(
+    (mode: SimMode) => {
+      if (mode === simMode || saving || restarting) return;
       if (!configPath) {
         setNotice({ type: 'error', message: t('drive.targetLoadConfigFirst') });
         return;
       }
+      setSimMode(mode);
       setSaving(true);
       const nextConfig = {
         SIM_HOST: currentSimHost || simHostInput.trim(),
         DONKEY_GYM: true,
-        ...buildSimPreset(quality, fps),
+        ...SIM_MODES[mode],
       };
       saveSimulatorConfig({ path: configPath, config: nextConfig })
         .then(() => {
@@ -321,25 +320,7 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
         })
         .finally(() => setSaving(false));
     },
-    [configPath, config, currentSimHost, simHostInput, t],
-  );
-
-  const handlePickQuality = useCallback(
-    (quality: SimQuality) => {
-      if (quality === simQuality || saving || restarting) return;
-      setSimQuality(quality);
-      void savePreset(quality, simFps);
-    },
-    [simQuality, simFps, saving, restarting, savePreset],
-  );
-
-  const handlePickFps = useCallback(
-    (fps: SimFps) => {
-      if (fps === simFps || saving || restarting) return;
-      setSimFps(fps);
-      void savePreset(simQuality, fps);
-    },
-    [simQuality, simFps, saving, restarting, savePreset],
+    [simMode, saving, restarting, configPath, config, currentSimHost, simHostInput, t],
   );
 
   // 「重启驾驶生效」：经后端转发调 launcher 重启 manage.py drive（重读配置）。
@@ -541,43 +522,24 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
           <div className="mt-2 flex flex-wrap items-end gap-3">
             <div>
               <label
-                htmlFor="drive-sim-quality"
+                htmlFor="drive-sim-mode"
                 className="mb-1 block text-xs uppercase tracking-wider text-zinc-500"
               >
-                {t('drive.simQualityLabel')}
+                {t('drive.simModeLabel')}
               </label>
               <select
-                id="drive-sim-quality"
-                value={simQuality}
-                onChange={(e) => handlePickQuality(e.target.value as SimQuality)}
+                id="drive-sim-mode"
+                value={simMode}
+                onChange={(e) => handlePickMode(e.target.value as SimMode)}
                 disabled={saving}
                 className="h-7 rounded-md border border-zinc-700 bg-zinc-800 px-2 text-xs text-zinc-200 disabled:opacity-50"
               >
-                <option value="balanced">{t('drive.simQualityBalanced')}</option>
-                <option value="high">{t('drive.simQualityHigh')}</option>
-                <option value="max">{t('drive.simQualityMax')}</option>
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="drive-sim-fps"
-                className="mb-1 block text-xs uppercase tracking-wider text-zinc-500"
-              >
-                {t('drive.simFpsLabel')}
-              </label>
-              <select
-                id="drive-sim-fps"
-                value={simFps}
-                onChange={(e) => handlePickFps(Number(e.target.value) as SimFps)}
-                disabled={saving}
-                className="h-7 rounded-md border border-zinc-700 bg-zinc-800 px-2 text-xs text-zinc-200 disabled:opacity-50"
-              >
-                <option value={60}>60 fps</option>
-                <option value={120}>120 fps</option>
+                <option value="quality">{t('drive.simModeQuality')}</option>
+                <option value="fps">{t('drive.simModeFps')}</option>
               </select>
             </div>
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">{t('drive.simQualityHint')}</p>
+          <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">{t('drive.simModeHint')}</p>
         </div>
       )}
     </div>

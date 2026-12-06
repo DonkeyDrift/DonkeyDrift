@@ -14,7 +14,9 @@ import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HOST = "dkc@192.168.3.62"
-DEFAULT_PYTHON = "/home/dkc/miniconda3/envs/donkey/bin/python"
+# 2026-12-06：conda 环境（miniconda3/envs/donkey）已从 TONY007 移除，
+# 改用仓库自带 venv；可用 DONKEYDRIFT_LINUX_PYTHON 覆盖。
+DEFAULT_PYTHON = "/home/dkc/projects/DonkeyDrift/.venv/bin/python"
 REMOTE_TEMP_TEMPLATE = "/tmp/donkeydrift-linux-validation.XXXXXXXXXX"
 REMOTE_TEMP_PATTERN = re.compile(
     r"^/tmp/donkeydrift-linux-validation\.[A-Za-z0-9]{10}$"

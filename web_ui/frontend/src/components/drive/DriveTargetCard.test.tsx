@@ -123,36 +123,35 @@ describe('DriveTargetCard', () => {
     expect(buildSimPreset('max', 60).SIM_PREVIEW_W).toBe(1920);
   });
 
-  it('模拟器目标下渲染画质/帧率两个下拉，默认高清 + 120fps 且不触发保存', async () => {
+  it('模拟器目标下渲染「预览模式」下拉：默认帧率优先、仅两个选项且不触发保存', async () => {
     mockDiscover.mockResolvedValue({
       status: true, found: [], count: 0, scanned: 256, message: 'none',
     });
     renderCard({ target: 'sim', simConnected: true });
 
-    const quality = await screen.findByLabelText('画质');
-    const fps = screen.getByLabelText('帧率');
-    expect(quality).toHaveValue('high');
-    expect(fps).toHaveValue('120');
-    expect(screen.getByRole('option', { name: '均衡 640×480' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '最高 1920×1440' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '60 fps' })).toBeInTheDocument();
+    const mode = await screen.findByLabelText('预览模式');
+    expect(mode).toHaveValue('fps');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    expect(screen.getByRole('option', { name: '画质优先 · 1920×1440' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '帧率优先 · 1280×960 @ 120fps' })).toBeInTheDocument();
     expect(mockSave).not.toHaveBeenCalled();
   });
 
-  it('画质下拉改选「最高」立即保存 1920×1440 并同步配置', async () => {
+  it('改选「画质优先」立即保存 1920×1440 并同步配置', async () => {
     mockDiscover.mockResolvedValue({
       status: true, found: [], count: 0, scanned: 256, message: 'none',
     });
     mockSave.mockResolvedValue({ status: true, message: 'ok' });
     renderCard({ target: 'sim', simConnected: true });
 
-    fireEvent.change(await screen.findByLabelText('画质'), { target: { value: 'max' } });
+    fireEvent.change(await screen.findByLabelText('预览模式'), { target: { value: 'quality' } });
 
     await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
     expect(mockSave.mock.calls[0]?.[0]).toMatchObject({
       path: '/tmp/mycar',
       config: expect.objectContaining({
         SIM_HOST: '192.168.3.100',
+        DONKEY_GYM: true,
         SIM_FPS: 120,
         SIM_PREVIEW_W: 1920,
         SIM_PREVIEW_H: 1440,
@@ -164,28 +163,17 @@ describe('DriveTargetCard', () => {
     expect(await screen.findByText('已保存，需重启驾驶生效')).toBeInTheDocument();
   });
 
-  it('帧率下拉改选 60 立即保存：画质不变、节拍与码率切到 60fps 档', async () => {
+  it('已保存 1920×1440 的配置回显为「画质优先」', async () => {
+    useStore.setState({
+      config: { SIM_HOST: '192.168.3.100', DONKEY_GYM: true, SIM_PREVIEW_W: 1920 },
+      configPath: '/tmp/mycar',
+    });
     mockDiscover.mockResolvedValue({
       status: true, found: [], count: 0, scanned: 256, message: 'none',
     });
-    mockSave.mockResolvedValue({ status: true, message: 'ok' });
     renderCard({ target: 'sim', simConnected: true });
 
-    fireEvent.change(await screen.findByLabelText('帧率'), { target: { value: '60' } });
-
-    await waitFor(() => expect(mockSave).toHaveBeenCalledTimes(1));
-    expect(mockSave.mock.calls[0]?.[0]).toMatchObject({
-      path: '/tmp/mycar',
-      config: expect.objectContaining({
-        SIM_FPS: 60,
-        DRIVE_VIDEO_FPS: 60,
-        DRIVE_LOOP_HZ: 60,
-        SIM_PREVIEW_W: 1280,
-        DRIVE_WEBRTC_VIDEO_BITRATE: 8000000,
-        GYM_CONF: { fps: 60, render_img_w: 1280, render_img_h: 960 },
-      }),
-    });
-    await waitFor(() => expect(useStore.getState().config?.SIM_FPS).toBe(60));
+    expect(await screen.findByLabelText('预览模式')).toHaveValue('quality');
   });
 
   it('保存成功后出现「重启驾驶生效」按钮，点击调 restartDriving 并显示绿色提示', async () => {
