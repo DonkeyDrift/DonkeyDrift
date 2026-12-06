@@ -11,6 +11,7 @@
       --fps 60 --probe
 """
 import argparse
+import os
 import signal
 import sys
 import time
@@ -53,6 +54,11 @@ def generate_frame(counter: int, width: int, height: int) -> np.ndarray:
 
 
 def main() -> int:
+    # 低负载纪律：合成源自降优先级，不抢用户前台工作
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
     parser = argparse.ArgumentParser(description="合成车端 60fps 视频源")
     parser.add_argument("--server", default="ws://127.0.0.1:8000/api/drive/ws")
     parser.add_argument("--fps", type=float, default=60.0, help="内容生产节拍（捕获帧率）")

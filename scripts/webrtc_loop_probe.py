@@ -368,6 +368,11 @@ async def main_async() -> int:
 
 
 def main() -> int:
+    # 低负载纪律：探针自降优先级，不抢用户前台工作
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
     return asyncio.run(main_async())
 
 

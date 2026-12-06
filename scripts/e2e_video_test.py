@@ -383,6 +383,12 @@ def print_compare(entries, scenario: str):
 
 
 def main() -> int:
+    # 低负载纪律：测试进程自降优先级（子进程继承），不抢用户前台工作
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
+
     parser = argparse.ArgumentParser(description="端到端图传闭环测试编排器")
     parser.add_argument("--scenarios",
                         default="pipeline-320p60,pipeline-480p60,simcadence-320p20",
@@ -390,7 +396,8 @@ def main() -> int:
     parser.add_argument("--list-scenarios", action="store_true")
     parser.add_argument("--backend", default=None,
                         help="复用在跑后端（如 http://127.0.0.1:8000）；缺省自动起隔离后端")
-    parser.add_argument("--duration", type=float, default=20.0, help="探针采样秒数/场景")
+    parser.add_argument("--duration", type=float, default=10.0,
+                        help="探针采样秒数/场景（默认 10 秒，低负载纪律）")
     parser.add_argument("--browser", action="store_true", help="加跑 headless 真实浏览器支路")
     parser.add_argument("--chrome", default=None, help="浏览器可执行文件路径（缺省自动探测）")
     parser.add_argument("--set", dest="overrides", action="append", default=[],
