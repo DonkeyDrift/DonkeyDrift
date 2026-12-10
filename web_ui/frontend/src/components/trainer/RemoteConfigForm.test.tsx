@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, screen } from '@testing-library/react';
 import { LanguageProvider } from '@/i18n';
 import { RemoteConfigForm } from './RemoteConfigForm';
 
@@ -93,5 +93,81 @@ describe('RemoteConfigForm 模型配置（compact=我这台电脑模式）', () 
     const { container } = renderForm({ compact: true });
     const text = container.textContent || '';
     expect(text).not.toContain('~/projects');
+  });
+});
+
+describe('RemoteConfigForm 局域网主机极简模式（minimal）', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('minimal 模式只显示密码与一键获取，不渲染主机/用户名/私钥/模型字段', () => {
+    const { container } = renderForm({ compact: true, minimal: true });
+
+    // 密码框仍在
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    // 一键获取按钮仍在
+    expect(
+      screen.getByRole('button', { name: 'Detect' })
+    ).toBeInTheDocument();
+    // 其余字段全部折叠：无文本输入、无下拉
+    expect(container.querySelectorAll('input[type="text"]')).toHaveLength(0);
+    expect(container.querySelector('select')).toBeNull();
+  });
+
+  it('minimal 模式：host 已获取时展示只读目标摘要 user@host', () => {
+    renderForm({
+      compact: true,
+      minimal: true,
+      host: '192.168.1.5',
+      user: 'tony',
+    });
+    expect(screen.getByTestId('mypc-target-summary')).toHaveTextContent(
+      'tony@192.168.1.5'
+    );
+  });
+
+  it('minimal 模式：host 为空时不渲染目标摘要', () => {
+    renderForm({ compact: true, minimal: true });
+    expect(screen.queryByTestId('mypc-target-summary')).toBeNull();
+  });
+});
+
+describe('RemoteConfigForm 高级选项内嵌模式（bare）', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('bare 模式无卡片外壳/密码框/一键获取，渲染主机、用户名、私钥与模型字段', () => {
+    const { container } = renderForm({ bare: true });
+
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Detect' })
+    ).toBeNull();
+    expect(container.textContent).not.toContain('trainer.myPcTraining');
+
+    // 文本输入：host、user、keyPath、modelName 共 4 个
+    const textInputs = Array.from(container.querySelectorAll('input[type="text"]'));
+    expect(textInputs).toHaveLength(4);
+    // 模型类型下拉仍在
+    expect(container.querySelector('select')).not.toBeNull();
+  });
+
+  it('bare 模式编辑主机/用户名触发对应回调', () => {
+    const onHostChange = vi.fn();
+    const onUserChange = vi.fn();
+    const { container } = renderForm({ bare: true, onHostChange, onUserChange });
+
+    const inputs = Array.from(
+      container.querySelectorAll('input[type="text"]')
+    ) as HTMLInputElement[];
+    // host 与 user 是带 autocomplete=off 的前两个文本输入
+    const hostInput = inputs.find((el) => el.hasAttribute('autocomplete'));
+    const userInput = inputs.filter((el) => el.hasAttribute('autocomplete'))[1];
+    fireEvent.change(hostInput!, { target: { value: '192.168.1.9' } });
+    fireEvent.change(userInput!, { target: { value: 'tony' } });
+    expect(onHostChange).toHaveBeenCalledWith('192.168.1.9');
+    expect(onUserChange).toHaveBeenCalledWith('tony');
   });
 });

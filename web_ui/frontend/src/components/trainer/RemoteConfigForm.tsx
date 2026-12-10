@@ -9,8 +9,12 @@ import { MODEL_TYPES } from './modelTypes';
 interface RemoteConfigFormProps {
   titleKey?: string;
   icon?: React.ReactNode;
-  /** Compact mode: only show host / user / password / keyPath (used for "Lan Host"). */
+  /** 精简模式：隐藏远程目录/Python 路径（由探测/连接记忆自动填）。 */
   compact?: boolean;
+  /** 极简模式（局域网主机可见卡片）：只显示密码 + 一键获取，其余字段折叠进高级选项。 */
+  minimal?: boolean;
+  /** 无外壳模式（嵌在高级选项里）：只渲染主机/用户/私钥/模型字段，无卡片、标题、密码与一键获取。 */
+  bare?: boolean;
   host: string;
   onHostChange: (v: string) => void;
   user: string;
@@ -37,6 +41,8 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
   titleKey = 'trainer.cloudTraining',
   icon = <Cloud className="w-5 h-5" />,
   compact = false,
+  minimal = false,
+  bare = false,
   host,
   onHostChange,
   user,
@@ -132,6 +138,79 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
     }
   };
 
+  // 高级选项内嵌（bare）：无外壳，只渲染主机/用户/私钥/模型字段；
+  // 密码与一键获取留在外层可见卡片（minimal）里
+  if (bare) {
+    return (
+      <>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.host')}</label>
+            <input
+              type="text"
+              value={host}
+              onChange={(e) => onHostChange(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={t('trainer.hostPlaceholder')}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.user')}</label>
+            <input
+              type="text"
+              value={user}
+              onChange={(e) => onUserChange(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={t('trainer.userPlaceholder')}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs text-zinc-500">{t('trainer.keyPath')}</label>
+          <input
+            type="text"
+            value={keyPath}
+            placeholder="~/.ssh/id_rsa"
+            onChange={(e) => onKeyPathChange?.(e.target.value)}
+            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.modelName')}</label>
+            <input
+              type="text"
+              value={modelName}
+              onChange={(e) => onModelNameChange(e.target.value)}
+              placeholder={t('trainer.modelNamePlaceholder')}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.modelType')}</label>
+            <select
+              value={modelType}
+              onChange={(e) => onModelTypeChange(e.target.value)}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            >
+              {MODEL_TYPES.map((type) => (
+                <option key={type} value={type}>{type}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
     <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -139,7 +218,7 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
           icon={icon}
           title={t(titleKey)}
         />
-        {compact && (
+        {(compact || minimal) && (
           <button
             type="button"
             onClick={handleAutoFillAll}
@@ -154,7 +233,19 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
       {allHint && <p className={`text-xs ${allHint.className}`}>{allHint.text}</p>}
       {allHint2 && <p className={`text-xs ${allHint2.className}`}>{allHint2.text}</p>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+      {/* 极简模式：主机/用户名自动获取，只读展示目标，不渲染输入框 */}
+      {minimal && host && (
+        <p
+          data-testid="mypc-target-summary"
+          className="text-xs text-zinc-500 font-mono truncate"
+          title={user ? `${user}@${host}` : host}
+        >
+          {user ? `${user}@${host}` : host}
+        </p>
+      )}
+
+      {!minimal && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="space-y-1">
           <label className="text-xs text-zinc-500">{t('trainer.host')}</label>
           <input
@@ -182,6 +273,7 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
           />
         </div>
       </div>
+      )}
 
       <div className="space-y-1">
         <label className="text-xs text-zinc-500">{t('trainer.password')}</label>
@@ -228,18 +320,20 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         )}
       </div>
 
-      <div className="space-y-1">
-        <label className="text-xs text-zinc-500">{t('trainer.keyPath')}</label>
-        <input
-          type="text"
-          value={keyPath}
-          placeholder="~/.ssh/id_rsa"
-          onChange={(e) => onKeyPathChange?.(e.target.value)}
-          className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-        />
-      </div>
+      {!minimal && (
+        <div className="space-y-1">
+          <label className="text-xs text-zinc-500">{t('trainer.keyPath')}</label>
+          <input
+            type="text"
+            value={keyPath}
+            placeholder="~/.ssh/id_rsa"
+            onChange={(e) => onKeyPathChange?.(e.target.value)}
+            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+          />
+        </div>
+      )}
 
-      {!compact && (
+      {!compact && !minimal && (
         <>
           <div className="space-y-1">
             <label className="text-xs text-zinc-500">{t('trainer.remoteDirBase')}</label>
@@ -263,31 +357,33 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         </>
       )}
 
-      {/* 模型配置：compact（我这台电脑）与完整（云端）模式都显示 */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <label className="text-xs text-zinc-500">{t('trainer.modelName')}</label>
-          <input
-            type="text"
-            value={modelName}
-            onChange={(e) => onModelNameChange(e.target.value)}
-            placeholder={t('trainer.modelNamePlaceholder')}
-            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-          />
+      {/* 模型配置：compact（我这台电脑）与完整（云端）模式都显示；minimal 折叠进高级选项 */}
+      {!minimal && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.modelName')}</label>
+            <input
+              type="text"
+              value={modelName}
+              onChange={(e) => onModelNameChange(e.target.value)}
+              placeholder={t('trainer.modelNamePlaceholder')}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.modelType')}</label>
+            <select
+              value={modelType}
+              onChange={(e) => onModelTypeChange(e.target.value)}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            >
+              {MODEL_TYPES.map((type) => (
+                <option key={type} value={type}>{type}</option>
+              ))}
+            </select>
+          </div>
         </div>
-        <div className="space-y-1">
-          <label className="text-xs text-zinc-500">{t('trainer.modelType')}</label>
-          <select
-            value={modelType}
-            onChange={(e) => onModelTypeChange(e.target.value)}
-            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-          >
-            {MODEL_TYPES.map((type) => (
-              <option key={type} value={type}>{type}</option>
-            ))}
-          </select>
-        </div>
-      </div>
+      )}
 
       <div className="text-xs text-zinc-600">{t('trainer.workingDir', { path: configPath })}</div>
     </div>
