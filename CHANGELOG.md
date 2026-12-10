@@ -1,3 +1,15 @@
+## 2026-12-10 (328)
+
+- fix(trainer): 局域网主机一键获取不再把主机名重名后缀数字当用户名（Issue #681）
+  - `web_ui/backend/routers/trainer.py`：`_guess_username`/`_username_candidates` 跳过纯数字词元——Mac 与其它设备 mDNS 重名被系统追加 `(2)` 时，此前把 `2` 当唯一候选用户名去 SSH 登录，正确密码也全部验证失败、前端误报「密码错误」；修复后候选为空则跳过 SSH 验证（`ssh` 空串），前端走「无法自动获取用户名」引导（`trainer.autoFillNoUser`），手填用户名后由 known-hosts 连接记忆接管。
+  - `web_ui/backend/tests/test_trainer_mypc_clientinfo.py`：新增 3 个回归用例（重名后缀无候选 / 字母+数字混合保留字母候选 / 无候选不发起 SSH 验证）。
+  - 实测：本机 mDNS 名 `MacBook Pro (2)`，账号 `lyt` + 正确密码 SSH 成功而候选 `2` 必然失败；修复后该场景不再发起 SSH、不再弹红字。
+
+- fix(trainer): 密码框恒为 type=text + CSS 遮罩，根治 Safari 保存/强密码提示（Issue #682）
+  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：密码框不再用 `type=password`（Safari 对「用户名+密码」启发式必然弹存储/强密码提示，无视 autocomplete）；恒为 `type=text`，隐藏态挂 `[-webkit-text-security:disc]` 遮罩（Safari/Chromium），`CSS.supports` 不支持的浏览器回退 `type=password` 保隐私；`autocomplete` 改 `off`，保留 `data-1p-ignore`/`data-lpignore`/`data-form-type="other"` 与眼睛显隐切换，不新增依赖。
+  - `RemoteConfigForm.test.tsx`：原 new-password 断言改为遮罩路径（type=text + 遮罩类）与 Firefox 回退路径两条。
+  - 验证：前端 66 files / 538 passed；生产构建通过，`TrainerPage` 产物含 `webkit-text-security:disc`、不再含 `new-password`。
+
 ## 2026-12-10 (327)
 
 - fix(webui): Drive 页摄像头画面与遥测曲线拉伸铺满、与下方 Tub Manager 左右对齐（Issue #675）

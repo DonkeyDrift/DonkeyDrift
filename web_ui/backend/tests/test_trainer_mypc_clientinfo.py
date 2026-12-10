@@ -183,3 +183,41 @@ def test_client_info_get_method_rejected():
         resp = client.get("/api/trainer/mypc/client-info")
 
     assert resp.status_code == 405
+
+
+def test_username_guess_skips_numeric_conflict_suffix():
+    """mDNS 重名后缀 '(2)' 是纯数字词元，不能成为候选用户名。"""
+    from routers import trainer as trainer_router
+
+    hostname = "MacBook Pro (2)"
+    assert trainer_router._guess_username(hostname) == ""
+    assert trainer_router._username_candidates(hostname, "") == []
+
+
+def test_username_guess_keeps_letters_and_skips_digits():
+    """含数字词元时字母候选不受影响：tester/testers 仍在，数字被跳过。"""
+    from routers import trainer as trainer_router
+
+    hostname = "Testers-MacBook-Pro-2"
+    guess = trainer_router._guess_username(hostname)
+    assert guess == "tester"
+    assert trainer_router._username_candidates(hostname, guess) == [
+        "tester", "testers",
+    ]
+
+
+def test_client_info_no_candidates_skips_ssh_verification():
+    """主机名只剩设备词与数字词元（如 'MacBook Pro (2)'）：候选为空，
+    不发起 SSH 验证，ssh 返回空串——前端走「无法自动获取用户名」引导，
+    而不是误报密码错误。"""
+    with _build_client() as client, \
+         patch("routers.trainer._mdns_name_for_ip", return_value="MacBook Pro (2)"), \
+         patch("routers.trainer._verify_username_via_ssh",
+               side_effect=AssertionError("must not run SSH verification")):
+        resp = _post(client, password=PLACEHOLDER_PW)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["username"] == ""
+    assert body["verified"] is False
+    assert body["ssh"] == ""

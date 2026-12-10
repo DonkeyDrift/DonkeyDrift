@@ -30,17 +30,31 @@ const renderForm = (props = {}) =>
 
 describe('RemoteConfigForm 密码管理器抑制', () => {
   beforeEach(() => {
+    vi.unstubAllGlobals();
     window.localStorage.clear();
   });
 
-  it('密码框声明 new-password 并带密码管理器忽略属性，不触发保存/强密码提示', () => {
+  it('支持 CSS 遮罩（Safari/Chromium）时密码框为 type=text + -webkit-text-security 遮罩，不触发苹果保存/强密码提示', () => {
+    vi.stubGlobal('CSS', { supports: () => true });
     const { container } = renderForm();
-    const pwd = container.querySelector('input[type="password"]');
+    const pwd = container.querySelector('input[data-form-type="other"]') as HTMLInputElement | null;
     expect(pwd).not.toBeNull();
-    expect(pwd).toHaveAttribute('autocomplete', 'new-password');
+    expect(pwd!.type).toBe('text');
+    expect(pwd).toHaveAttribute('autocomplete', 'off');
+    expect(pwd!.className).toContain('[-webkit-text-security:disc]');
     expect(pwd).toHaveAttribute('data-1p-ignore', 'true');
     expect(pwd).toHaveAttribute('data-lpignore', 'true');
     expect(pwd).toHaveAttribute('data-form-type', 'other');
+  });
+
+  it('不支持 CSS 遮罩的浏览器（Firefox）回退 type=password 保证密码不可见', () => {
+    vi.stubGlobal('CSS', undefined);
+    const { container } = renderForm();
+    const pwd = container.querySelector('input[data-form-type="other"]') as HTMLInputElement | null;
+    expect(pwd).not.toBeNull();
+    expect(pwd!.type).toBe('password');
+    expect(pwd).toHaveAttribute('autocomplete', 'off');
+    expect(pwd!.className).not.toContain('[-webkit-text-security');
   });
 
   it('主机 IP 与用户名框 autocomplete=off，不被当作登录表单字段', () => {

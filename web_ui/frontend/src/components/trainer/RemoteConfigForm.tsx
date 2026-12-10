@@ -63,6 +63,15 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
   const [showSshGuide, setShowSshGuide] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // Safari 对 type=password + 邻近用户名框必然弹「存储密码」提示（无视 autocomplete），
+  // 故恒用 type=text：隐藏态以 -webkit-text-security 遮罩（Safari/Chromium 支持）；
+  // 不支持遮罩的浏览器（Firefox 等）回退 type=password 保证密码不可见。
+  const maskSupported =
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('-webkit-text-security', 'disc');
+  const passwordInputType = showPassword || maskSupported ? 'text' : 'password';
+
   const handleAutoFillAll = async () => {
     setAllLoading(true);
     setAllHint(null);
@@ -187,10 +196,10 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         <label className="text-xs text-zinc-500">{t('trainer.password')}</label>
         <div className="relative">
           <input
-            type={showPassword ? 'text' : 'password'}
+            type={passwordInputType}
             value={password}
             onChange={(e) => onPasswordChange(e.target.value)}
-            autoComplete="new-password"
+            autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
             spellCheck={false}
@@ -198,7 +207,7 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
             data-lpignore="true"
             data-form-type="other"
             placeholder={t('trainer.passwordPlaceholder')}
-            className="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 pr-9 text-sm text-zinc-200 placeholder:text-zinc-700 focus:outline-none focus:border-cyan-600"
+            className={`w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 pr-9 text-sm text-zinc-200 placeholder:text-zinc-700 focus:outline-none focus:border-cyan-600${maskSupported && !showPassword ? ' [-webkit-text-security:disc]' : ''}`}
           />
           <button
             type="button"
