@@ -1,3 +1,12 @@
+## 2026-12-10 (333)
+
+- fix(trainer): 车载电脑训练「Exit code: 1」——训练子进程被 editable 劫持加载旧代码 + Keras 3 无 `input_names` 崩溃（Issue #696）
+  - **根因①（editable 劫持）**：8000 后端跑在 `hostip-wifi-deploy` worktree，但 `run_local` 起的子进程 `import donkeycar` 被 `.venv` 的 editable install 解析到 TONY007 **主 checkout**（实测 `donkeycar.__file__` 即主 checkout，旧代码且带他人未提交改动）。
+  - **根因②（Keras 3 不兼容）**：TONY007 venv 是 Keras 3，`Functional` 无 `input_names`——实测 `KerasLinear()` 构造即抛 `AttributeError`，训练子进程 exit 1。
+  - **修复①**：`web_ui/backend/trainer_engine.py` 新增 `_training_subprocess_env()`——训练/转换子进程显式把后端代码树的 repo 根前置到 `PYTHONPATH`（与 Linux 验证门禁同款口径），`run_local` / `run_aimo_convert` 两处 `create_subprocess_exec` 均传入；后端与子进程从此跑同一份代码。
+  - **修复②**：`donkeycar/parts/interpreter.py` 新增 `_model_input_names` / `_model_output_names`（Keras 2 用 `input_names`/`output_names`，Keras 3 回退 `inputs`/`outputs` 的 KerasTensor `.name`，无名用序号兜底），`KerasInterpreter.set_model` 与 TensorRT 加载路径改走兼容 helper。
+  - 测试：新增 `donkeycar/tests/test_interpreter_keras3_compat.py`（6 例，fake Keras 3/2 模型两种形态）与 `web_ui/backend/tests/test_trainer_subprocess_env.py`（3 例）；后端全量 806 passed / 5 skipped；本机 Keras 2 下 test_keras 9 例回归全过；Linux 验证 staged 结果见下。
+
 ## 2026-12-10 (332)
 
 - feat(trainer): 局域网主机连接记录保存密码，目标电脑换 IP 后仍自动填充（Issue #692）

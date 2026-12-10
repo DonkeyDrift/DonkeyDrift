@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+from pathlib import Path
 import queue
 import re
 import sys
@@ -96,6 +97,23 @@ class TrainingJob:
         """把一条事件广播到所有活跃订阅者（同步 put_nowait，队列无界）。"""
         for sub in list(self.subscribers):
             sub.put_nowait(message)
+
+
+def _training_subprocess_env() -> dict:
+    """训练/转换子进程的环境：把后端代码树的 repo 根前置到 PYTHONPATH。
+
+    后端可能经 editable install 运行（.venv 里 donkeycar 指向另一处
+    checkout），子进程若不显式指定 PYTHONPATH 会 import 到 editable 指向的
+    旧代码，与后端实际运行代码不一致（TONY007 实车已踩：训练子进程加载旧
+    interpreter.py，Keras 3 下构造模型即崩）。与 Linux 验证门禁同款口径。
+    """
+    env = dict(os.environ)
+    repo_root = str(Path(__file__).resolve().parents[2])
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        repo_root + (os.pathsep + existing if existing else "")
+    )
+    return env
 
 
 class TrainingJobManager:
@@ -198,7 +216,8 @@ class TrainingJobManager:
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=cwd
+                cwd=cwd,
+                env=_training_subprocess_env(),
             )
 
             async def read_stream(stream, is_stderr=False):
@@ -321,7 +340,8 @@ class TrainingJobManager:
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=cwd
+                cwd=cwd,
+                env=_training_subprocess_env(),
             )
 
             async def read_stream(stream, is_stderr=False):
