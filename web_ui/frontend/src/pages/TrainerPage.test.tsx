@@ -64,7 +64,11 @@ vi.mock('../components/trainer/LocalConfigForm', () => ({
   LocalConfigForm: () => <div data-testid="local-config-form" />,
 }));
 vi.mock('../components/trainer/RemoteConfigForm', () => ({
-  RemoteConfigForm: () => <div data-testid="remote-config-form" />,
+  // mypc 页现在渲染两个实例：可见极简卡片（minimal）与高级选项内嵌字段（bare），
+  // 用 testid 区分以断言两者的折叠关系
+  RemoteConfigForm: ({ minimal }: { minimal?: boolean }) => (
+    <div data-testid={minimal ? 'remote-config-form' : 'remote-advanced-fields'} />
+  ),
 }));
 vi.mock('../components/trainer/MyPcProbePanel', () => ({
   MyPcProbePanel: ({ result }: { result: { ok: boolean } | null }) => (
@@ -503,5 +507,30 @@ describe('TrainerPage mypc 高级选项折叠框', () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(content).toBeVisible();
+  });
+
+  it('连接与模型字段折叠在高级选项内：默认随折叠框不可见，展开后可见', () => {
+    render(<TrainerPage />);
+
+    const content = screen.getByTestId('advanced-options-content');
+    const advancedFields = screen.getByTestId('remote-advanced-fields');
+    expect(content).toContainElement(advancedFields);
+    expect(content).not.toBeVisible();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /trainer\.advancedOptions/ })
+    );
+    expect(advancedFields).toBeVisible();
+  });
+
+  it('可见卡片只渲染极简表单（密码+一键获取），不渲染内嵌字段', () => {
+    render(<TrainerPage />);
+
+    // 极简卡片始终可见，且不含高级选项里的连接/模型字段
+    expect(screen.getByTestId('remote-config-form')).toBeVisible();
+    const content = screen.getByTestId('advanced-options-content');
+    expect(content).not.toContainElement(
+      screen.getByTestId('remote-config-form')
+    );
   });
 });

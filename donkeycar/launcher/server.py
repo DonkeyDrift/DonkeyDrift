@@ -1993,6 +1993,7 @@ LAUNCH_DRIVE_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="mask-icon" href="/favicon.svg" color="#5cc8ff">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">

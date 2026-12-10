@@ -14,6 +14,7 @@
 """
 
 import stat
+import socket
 import sys
 from pathlib import Path
 
@@ -113,6 +114,82 @@ class TestJudgementMatrix:
         hostile = dict(cookie, Origin="http://evil.example")
         assert not web_auth.is_authorized(
             hostile, {}, ("192.168.1.7", 50000))
+
+
+class TestOriginPortInsensitivity:
+    """同主机跨端口（launcher :8090 → DD :8000）视为同源（issue #669）。"""
+
+    def test_same_host_cross_port_origin_is_clean(self, isolated_token):
+        headers = {"Host": "192.168.3.62:8000",
+                   "Origin": "http://192.168.3.62:8090/launch/drive"}
+        assert web_auth._origin_clean(headers)
+        referer = {"Host": "192.168.3.62:8000",
+                   "Referer": "http://192.168.3.62:8090/"}
+        assert web_auth._origin_clean(referer)
+
+    def test_ipv6_netloc_ports_stripped(self, isolated_token):
+        assert web_auth._origin_clean(
+            {"Host": "[fe80::1]:8000", "Origin": "http://[fe80::1]:8090/"})
+        assert not web_auth._origin_clean(
+            {"Host": "[fe80::1]:8000", "Origin": "http://[fe80::2]:8000/"})
+
+    def test_cookie_passage_accepts_cross_port_referer(
+            self, isolated_token, monkeypatch):
+        monkeypatch.setenv(web_auth.TOKEN_ENV, "tok-xyz")
+        monkeypatch.setattr(
+            web_auth, "_local_ips",
+            lambda: frozenset({"192.168.3.62"}))
+        remote = ("192.168.1.7", 50000)
+        headers = {
+            "Host": "192.168.3.62:8000",
+            "Referer": "http://192.168.3.62:8090/launch/drive",
+            "Cookie": f"{web_auth.COOKIE_NAME}=tok-xyz",
+        }
+        assert web_auth.is_authorized(headers, {}, remote)
+
+    def test_different_host_same_port_still_denied(
+            self, isolated_token, monkeypatch):
+        monkeypatch.setenv(web_auth.TOKEN_ENV, "tok-xyz")
+        monkeypatch.setattr(
+            web_auth, "_local_ips",
+            lambda: frozenset({"192.168.3.62"}))
+        remote = ("192.168.1.7", 50000)
+        headers = {
+            "Host": "192.168.3.62:8000",
+            "Origin": "http://evil.example:8000",
+            "Cookie": f"{web_auth.COOKIE_NAME}=tok-xyz",
+        }
+        assert not web_auth.is_authorized(headers, {}, remote)
+
+
+class TestLocalIps:
+    """_local_ips 覆盖全部网卡（issue #669：副网卡 IP 被 Host 钳制误杀）。"""
+
+    def test_interface_ips_includes_all_nics(self, monkeypatch):
+        import psutil
+
+        class _Addr:
+            def __init__(self, family, address):
+                self.family = family
+                self.address = address
+
+        monkeypatch.setattr(psutil, "net_if_addrs", lambda: {
+            "eth0": [_Addr(socket.AF_INET, "192.168.3.53"),
+                     _Addr(socket.AF_INET6, "fe80::1")],
+            "wlan0": [_Addr(socket.AF_INET, "192.168.3.62")],
+        })
+        ips = web_auth._interface_ips()
+        assert {"192.168.3.53", "192.168.3.62"} <= ips
+        assert "fe80::1" not in ips
+
+    def test_local_ips_cache_covers_secondary_nic(self, monkeypatch):
+        monkeypatch.setattr(
+            web_auth, "_interface_ips",
+            lambda: {"192.168.3.53", "192.168.3.62"})
+        monkeypatch.setitem(web_auth._LOCAL_IP_CACHE, "ts", 0.0)
+        monkeypatch.setitem(web_auth._LOCAL_IP_CACHE, "ips", frozenset())
+        ips = web_auth._local_ips()
+        assert {"192.168.3.53", "192.168.3.62"} <= ips
 
 
 class TestHttpGate:

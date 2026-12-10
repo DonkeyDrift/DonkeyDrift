@@ -1,10 +1,66 @@
-## 2026-12-10 (326)
+## 2026-12-10 (330)
 
 - fix(web): 移除 DD 顶栏与 Donkey 菜单的 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #668）
   - `web_ui/frontend/src/components/Layout.tsx`：桌面顶栏「⋯」溢出菜单与手机汉堡菜单移除 KimiCodeWebEntryLink / ZCodeEntryLink / DshEntryLink，仅保留 Donkey / Drifter Console / FindCar 入口；相关注释同步更新。
   - `web_ui/frontend/src/components/EnterButtons.tsx`：删除三个入口组件、ZCode 远控链接逻辑（localStorage 凭证读写、链接归一化、行内录入表单、点击去抖）与 launcher 启动 hook；`web_ui/frontend/src/services/api.ts` 删除仅这三入口使用的 launchKimiCodeWeb / launchDsh / launchZcode / launchZcodeRemote / fetchZcodeRemoteLink 与相关类型；`i18n/messages/common.ts` 对应文案一并清理。
   - `donkeycar/launcher/server.py`：Donkey 菜单（:8090）删除 11 号 Kimi Code Web 与 12 号 DeepSeek Harness 整项——menuItems、ddHidden 渲染守卫、selectItem 接线、页面内 launchKimiCodeWeb/launchDshWeb JS、overlay 文案与「数字键 1-12」帮助说明全部移除（编号 1-10 不递补）；6/7 号 DD 内嵌占位行逻辑保留；后端 launch 端点（/api/launch/kimi-code-web、/api/launch/dsh 等）保留不受影响。
   - 验证：前端 66 files / 512 passed + 生产构建通过；launcher 相关 pytest 215 passed。
+
+## 2026-12-10 (329)
+
+- feat(webui): Trainer 训练入口精简——局域网主机/车载电脑把低频字段折叠进「高级选项」（Issue #679）
+  - **局域网主机（mypc）**：可见卡片只保留「密码 + 一键获取」及只读目标摘要（`user@host`，主机已获取时展示）；IP、用户名、SSH 私钥路径、模型名称/类型全部折叠进已有「高级选项」折叠框（默认收起），新增「连接与模型」分区承载。host/user/python_path/remote_dir_base 仍由一键获取/连接记忆/环境检测自动填充，开始训练前的环境检测流程不变。
+  - **车载电脑（local）**：模型名称、模型类型、迁移模型移入表单内「高级选项」折叠区（与训练超参数同区，`advancedEnabled` 语义与 myconfig.py 写入行为不变）；可见部分只剩 Tub 选择器与工作目录提示。
+  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：新增 `minimal`（只留密码+一键获取+目标摘要）与 `bare`（无外壳字段块，嵌高级选项）两种形态，原 compact/完整形态与云端 tab 不变；`web_ui/frontend/src/pages/TrainerPage.tsx`：mypc 可见卡片改 minimal、高级选项嵌 bare 表单；`web_ui/frontend/src/components/trainer/LocalConfigForm.tsx`：模型字段并入高级选项折叠区；`web_ui/frontend/src/i18n/messages/trainer.ts` 新增 `connectionAndModel`。
+  - 测试：新增 `LocalConfigForm.test.tsx`（折叠行为 4 例）；`RemoteConfigForm.test.tsx` 新增 minimal/bare 形态 5 例；`TrainerPage.test.tsx` 更新 RemoteConfigForm mock 并新增折叠关系断言 2 例。前端 vitest 全量 67 文件 547 例全过；Linux 验证（staged）通过（仅对照既有环境失败）。
+## 2026-12-10 (328)
+
+- fix(trainer): 局域网主机一键获取不再把主机名重名后缀数字当用户名（Issue #681）
+  - `web_ui/backend/routers/trainer.py`：`_guess_username`/`_username_candidates` 跳过纯数字词元——Mac 与其它设备 mDNS 重名被系统追加 `(2)` 时，此前把 `2` 当唯一候选用户名去 SSH 登录，正确密码也全部验证失败、前端误报「密码错误」；修复后候选为空则跳过 SSH 验证（`ssh` 空串），前端走「无法自动获取用户名」引导（`trainer.autoFillNoUser`），手填用户名后由 known-hosts 连接记忆接管。
+  - `web_ui/backend/tests/test_trainer_mypc_clientinfo.py`：新增 3 个回归用例（重名后缀无候选 / 字母+数字混合保留字母候选 / 无候选不发起 SSH 验证）。
+  - 实测：本机 mDNS 名 `MacBook Pro (2)`，账号 `lyt` + 正确密码 SSH 成功而候选 `2` 必然失败；修复后该场景不再发起 SSH、不再弹红字。
+
+- fix(trainer): 密码框恒为 type=text + CSS 遮罩，根治 Safari 保存/强密码提示（Issue #682）
+  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：密码框不再用 `type=password`（Safari 对「用户名+密码」启发式必然弹存储/强密码提示，无视 autocomplete）；恒为 `type=text`，隐藏态挂 `[-webkit-text-security:disc]` 遮罩（Safari/Chromium），`CSS.supports` 不支持的浏览器回退 `type=password` 保隐私；`autocomplete` 改 `off`，保留 `data-1p-ignore`/`data-lpignore`/`data-form-type="other"` 与眼睛显隐切换，不新增依赖。
+  - `RemoteConfigForm.test.tsx`：原 new-password 断言改为遮罩路径（type=text + 遮罩类）与 Firefox 回退路径两条。
+  - 验证：前端 66 files / 538 passed；生产构建通过，`TrainerPage` 产物含 `webkit-text-security:disc`、不再含 `new-password`。
+
+## 2026-12-10 (327)
+
+- fix(webui): Drive 页摄像头画面与遥测曲线拉伸铺满、与下方 Tub Manager 左右对齐（Issue #675）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：删除 `DRIVE_VIDEO_MAX_WIDTH_PX` 与「按流原生像素」的宽度上限——画面随视频列拉伸铺满（保留 4:3/固有比例与 320px 下限），全屏仍由 fullscreen 分支撑满调用方容器。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：遥测曲线面板去掉 `max-w-[640px]` 与视频列同宽；`CURVE_OVERLAY_MAX_W` 仅作叠加/下置布局切换点（注释同步）。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：两处宽度断言改为「无上限、随容器拉伸」，比例跟随流断言保留。
+  - 实测（1280 视口 / 1024 容器）：画面与曲线由 640px 居中（两侧黑边）变为 906px 铺满视频列，左缘与 Tub Manager 齐平；右侧摇杆把手为功能控件保持原状。
+
+- fix(webui): 左侧 Loaders 抽屉收起时移除左缘 1px 白线（Issue #676）
+  - `web_ui/frontend/src/components/SidePanel.tsx`：面板内容 div 的 `border-r` 与 `shadow-float` 改为仅展开时渲染——收起（w-0）时不再由 0 宽元素画出贯穿抽屉高度的 1px 竖线（深色主题 rgba(255,255,255,0.07)、浅色主题 line-soft），只保留文件夹触发按钮。
+
+- fix(webui): Trainer 目标标签改名——车载 Linux 电脑 / 本机（OS 动态显示）（Issue #677）
+  - `web_ui/frontend/src/i18n/messages/trainer.ts`：`trainer.tabLocal` 车载电脑 → 车载 Linux 电脑（en: Car Linux Computer）；`trainer.tabMyPc` 局域网主机 → 本机（{os}）/ This PC ({os})，按浏览器所在系统动态显示 Mac/Windows/Linux；新增无法识别系统时的回退键 `tabMyPcNoOs`（本机 / This PC）。
+  - `web_ui/frontend/src/components/trainer/ModeTabs.tsx`：mypc 标签按本机系统插值渲染；新增 `web_ui/frontend/src/lib/os.ts` 的 `detectLocalOs()`（platform/userAgent/userAgentData 三源探测）。
+  - `ModeTabs.test.tsx`：断言更新 + 新增 MacIntel 平台用例。
+  - 验证：前端 66 files / 537 passed；tsc 与生产构建通过；浏览器实测（Mac）mypc 标签显示「This PC (Mac)」、深/浅主题收起态均无残留竖线。
+
+## 2026-12-10 (328)
+
+- fix(tub): TM 录制库与 Tub 编辑器并排融合——单屏完整可见、免纵向滚动（Issue #678）
+  - 现象：录制库（列表+播放器+播放控制）与编辑器（数据曲线图）上下堆叠合计约 1100px，笔记本屏（≤900px 视口）必须上下滚动才能完成「看视频 → 图上框选/删除」连续操作。
+  - `web_ui/frontend/src/pages/TubManagerPage.tsx`：`space-y-6` 纵向堆叠改为 `grid grid-cols-1 xl:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]`——宽屏（≥1280px）录制库在左、编辑器在右并排；窄屏保持堆叠与各自内部滚动。
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：录制列表高度上限由固定 `max-h-[520px]` 改为 `xl:max-h-[min(520px,44vh)]`——并排布局下随视口收束。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：图表卡片最小高度 `clamp(20rem,48vh,34rem)` → `clamp(16rem,59vh,34rem)`——单屏内图表尽量高（1440×900 实测约 299px，保留框选操作空间）又不溢出视口。
+  - 验证：TubLibrary/TubEditor/playhead/aiclean/AiCleanModal 5 件套 61 passed；`npm run build`（tsc + vite）通过。浏览器实测（演示数据 3 场 ×150 帧）：1440×900 / 1366×768 / 1280×800 下 TM 整段底部 ≤ 视口、无横向滚动；1024 宽正常降为堆叠。
+
+## 2026-12-10 (326)
+
+- fix(auth): DC → DD 跳转被 401 拦截——跨端口 Referer 判跨站 + 副网卡 IP 不被认作本机（Issue #669）
+  - 症状：DC 页（Drifter Console）点「DonkeyDrifter」→ launcher `/launch/drive` 跳转页 → `http://<host>:8000/?token=…#/drive` 302 种 Cookie 后，浏览器跟随 302 到 `/#/drive` 被 401「需要访问令牌」页拦截；DC 内嵌终端（:8090）正常。
+  - 根因一：`_origin_clean()` 比较 netloc 时带端口——launcher 跳转页（:8090）与 DD（:8000）同主机不同端口，浏览器顶级导航/302 跟随携带 `Referer: http://<host>:8090/` 被判跨站，仅凭 Cookie 的通行路径被拒。
+  - 根因二：`_local_ips()` 只枚举到主网卡 IP（detect_lan_ip/gethostbyname/UDP 各自只返回一个 IP）——Tony 双网卡（有线 192.168.3.53 + WiFi 192.168.3.62）实测仅返回 `.53`；mDNS `tony007.local` 同时广播两个 IP，浏览器解析到 `.62` 时 `_host_is_self` 误判外站（防 DNS rebinding 的 Host 钳制误杀本机 IP）。
+  - `web_ui/backend/auth.py` / `donkeycar/launcher/auth.py`（同款策略）：新增 `_strip_netloc_port()`（含 `[v6]:port`）——`_origin_clean` 改按主机名判同源、端口不敏感；新增 `_interface_ips()` 用 `psutil.net_if_addrs()`（setup.cfg 既有依赖）枚举全部 IPv4 网卡地址，`_local_ips()` 优先并入、旧三种探测兜底。
+  - `donkeycar/launcher/server.py`：`LAUNCH_DRIVE_HTML` 加 `<meta name="referrer" content="no-referrer">`——跳转握手不再携带跨端口 Referer（与源判定放宽互为纵深防御）。
+  - 测试：`web_ui/backend/tests/test_api_auth.py` 新增 `TestOriginPortInsensitivity`（同主机跨端口判干净 / IPv6 剥端口 / 跨端口 Referer 凭 Cookie 放行 / 异主机同端口仍拒）与 `TestLocalIps`（多网卡全量枚举、副网卡 IP 进缓存）；`tests/test_launcher_auth.py` 新增镜像用例；`tests/test_launcher_drive_launch.py` 新增 `TestLaunchDriveHtml`（no-referrer 声明与 localhost 换 hostname 契约）。
+  - 验证：auth 相关三件套 105 passed；`test_tui_drive` + `test_drive_api_bridge_token` + `test_launcher_language_autodetect` + `test_launcher_terminal` 47 passed。实车 E2E（Tony 部署 + 浏览器全链路）见当天工程日志。
 
 ## 2026-12-10 (325)
 
