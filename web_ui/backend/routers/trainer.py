@@ -117,11 +117,14 @@ class StopRequest(BaseModel):
 
 
 class MyPcClientInfoRequest(BaseModel):
-    """一键获取本机信息：密码仅用于 SSH 验证候选用户名。
+    """一键获取本机信息：密码仅用于 SSH 验证用户名。
 
     走 POST body 而非 GET query——query 会进访问日志，密码绝不能落日志。
+    用户手填的 username 可选：提供时直接用该用户名验证，
+    不再用主机名推导候选。
     """
     password: str = ""
+    username: str = ""
 
 
 # ------------------------------------------------------------------
@@ -405,12 +408,16 @@ def _reverse_resolve(ip: str) -> str:
 
 
 def _guess_username(hostname: str) -> str:
-    """Guess a login username from a hostname like 'Daniels-MacBook-Pro'."""
+    """Guess a login username from a hostname like 'Daniels-MacBook-Pro'.
+
+    Pure-digit tokens (e.g. the '(2)' suffix macOS appends on mDNS name
+    conflicts) can never be a login username and are skipped.
+    """
     name = hostname.lower()
     if name.endswith(".local"):
         name = name[:-len(".local")]
     for token in re.split(r"[^a-z0-9]+", name):
-        if not token or token in _DEVICE_WORDS:
+        if not token or token in _DEVICE_WORDS or token.isdigit():
             continue
         if token.endswith("s") and len(token) > 3:
             # macOS default naming uses the possessive ('Daniels-MacBook-Pro')
@@ -425,14 +432,15 @@ def _username_candidates(hostname: str, guess: str) -> List[str]:
     `guess` (the possessive-stripped _guess_username result) comes first;
     `raw` is the first non-device token of the hostname (lowercased,
     split on non-alphanumerics, .local stripped) without possessive
-    stripping. Empty entries are dropped.
+    stripping. Pure-digit tokens are never usernames and are skipped.
+    Empty entries are dropped.
     """
     raw = ""
     name = hostname.lower()
     if name.endswith(".local"):
         name = name[:-len(".local")]
     for token in re.split(r"[^a-z0-9]+", name):
-        if token and token not in _DEVICE_WORDS:
+        if token and token not in _DEVICE_WORDS and not token.isdigit():
             raw = token
             break
     candidates: List[str] = []
@@ -490,9 +498,13 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
     loopback), candidate usernames are verified by real SSH login:
     `verified` is True only on success (username then comes from remote
     `whoami`), and `ssh` reports 'ok' / 'auth_failed' / 'unreachable'
-    ('' when not attempted).
+    ('' when not attempted). A user-provided `username` takes precedence
+    over hostname-derived candidates, and a successful verification is
+    remembered via save_known_host so later one-click fills hit the
+    connection memory.
     """
     password = body.password
+    provided_username = body.username.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         ip = forwarded.split(",")[0].strip()
@@ -516,7 +528,10 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
     verified = False
     ssh = ""
 
-    candidates = _username_candidates(hostname, username) if hostname else []
+    if provided_username:
+        candidates = [provided_username]
+    else:
+        candidates = _username_candidates(hostname, username) if hostname else []
     if password and ip and not is_loopback and candidates:
         try:
             verified_name, ssh = await asyncio.wait_for(
@@ -526,6 +541,8 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
             if ssh == "ok" and verified_name:
                 username = verified_name
                 verified = True
+                # 验证通过即记住这台电脑（不存密码），之后一键获取直接命中连接记忆。
+                save_known_host(ip, verified_name)
         except Exception:
             verified = False
             ssh = ""

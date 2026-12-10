@@ -1,9 +1,15 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, screen, waitFor } from '@testing-library/react';
 import { LanguageProvider } from '@/i18n';
+import { getMyPcClientInfo, getMyPcKnownHosts } from '@/services/api';
 import { RemoteConfigForm } from './RemoteConfigForm';
+
+vi.mock('@/services/api', () => ({
+  getMyPcClientInfo: vi.fn(),
+  getMyPcKnownHosts: vi.fn(),
+}));
 
 const renderForm = (props = {}) =>
   render(
@@ -30,17 +36,31 @@ const renderForm = (props = {}) =>
 
 describe('RemoteConfigForm 密码管理器抑制', () => {
   beforeEach(() => {
+    vi.unstubAllGlobals();
     window.localStorage.clear();
   });
 
-  it('密码框声明 new-password 并带密码管理器忽略属性，不触发保存/强密码提示', () => {
+  it('支持 CSS 遮罩（Safari/Chromium）时密码框为 type=text + -webkit-text-security 遮罩，不触发苹果保存/强密码提示', () => {
+    vi.stubGlobal('CSS', { supports: () => true });
     const { container } = renderForm();
-    const pwd = container.querySelector('input[type="password"]');
+    const pwd = container.querySelector('input[data-form-type="other"]') as HTMLInputElement | null;
     expect(pwd).not.toBeNull();
-    expect(pwd).toHaveAttribute('autocomplete', 'new-password');
+    expect(pwd!.type).toBe('text');
+    expect(pwd).toHaveAttribute('autocomplete', 'off');
+    expect(pwd!.className).toContain('[-webkit-text-security:disc]');
     expect(pwd).toHaveAttribute('data-1p-ignore', 'true');
     expect(pwd).toHaveAttribute('data-lpignore', 'true');
     expect(pwd).toHaveAttribute('data-form-type', 'other');
+  });
+
+  it('不支持 CSS 遮罩的浏览器（Firefox）回退 type=password 保证密码不可见', () => {
+    vi.stubGlobal('CSS', undefined);
+    const { container } = renderForm();
+    const pwd = container.querySelector('input[data-form-type="other"]') as HTMLInputElement | null;
+    expect(pwd).not.toBeNull();
+    expect(pwd!.type).toBe('password');
+    expect(pwd).toHaveAttribute('autocomplete', 'off');
+    expect(pwd!.className).not.toContain('[-webkit-text-security');
   });
 
   it('主机 IP 与用户名框 autocomplete=off，不被当作登录表单字段', () => {
@@ -93,5 +113,136 @@ describe('RemoteConfigForm 模型配置（compact=我这台电脑模式）', () 
     const { container } = renderForm({ compact: true });
     const text = container.textContent || '';
     expect(text).not.toContain('~/projects');
+  });
+});
+
+describe('RemoteConfigForm 局域网主机极简模式（minimal）', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('minimal 模式只显示密码与一键获取，不渲染主机/用户名/私钥/模型字段', () => {
+    const { container } = renderForm({ compact: true, minimal: true });
+
+    // 密码框仍在
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    // 一键获取按钮仍在
+    expect(
+      screen.getByRole('button', { name: 'Detect' })
+    ).toBeInTheDocument();
+    // 其余字段全部折叠：无文本输入、无下拉
+    expect(container.querySelectorAll('input[type="text"]')).toHaveLength(0);
+    expect(container.querySelector('select')).toBeNull();
+  });
+
+  it('minimal 模式：host 已获取时展示只读目标摘要 user@host', () => {
+    renderForm({
+      compact: true,
+      minimal: true,
+      host: '192.168.1.5',
+      user: 'tony',
+    });
+    expect(screen.getByTestId('mypc-target-summary')).toHaveTextContent(
+      'tony@192.168.1.5'
+    );
+  });
+
+  it('minimal 模式：host 为空时不渲染目标摘要', () => {
+    renderForm({ compact: true, minimal: true });
+    expect(screen.queryByTestId('mypc-target-summary')).toBeNull();
+  });
+});
+
+describe('RemoteConfigForm 高级选项内嵌模式（bare）', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('bare 模式无卡片外壳/密码框/一键获取，渲染主机、用户名、私钥与模型字段', () => {
+    const { container } = renderForm({ bare: true });
+
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Detect' })
+    ).toBeNull();
+    expect(container.textContent).not.toContain('trainer.myPcTraining');
+
+    // 文本输入：host、user、keyPath、modelName 共 4 个
+    const textInputs = Array.from(container.querySelectorAll('input[type="text"]'));
+    expect(textInputs).toHaveLength(4);
+    // 模型类型下拉仍在
+    expect(container.querySelector('select')).not.toBeNull();
+  });
+
+  it('bare 模式编辑主机/用户名触发对应回调', () => {
+    const onHostChange = vi.fn();
+    const onUserChange = vi.fn();
+    const { container } = renderForm({ bare: true, onHostChange, onUserChange });
+
+    const inputs = Array.from(
+      container.querySelectorAll('input[type="text"]')
+    ) as HTMLInputElement[];
+    // host 与 user 是带 autocomplete=off 的前两个文本输入
+    const hostInput = inputs.find((el) => el.hasAttribute('autocomplete'));
+    const userInput = inputs.filter((el) => el.hasAttribute('autocomplete'))[1];
+    fireEvent.change(hostInput!, { target: { value: '192.168.1.9' } });
+    fireEvent.change(userInput!, { target: { value: 'tony' } });
+    expect(onHostChange).toHaveBeenCalledWith('192.168.1.9');
+    expect(onUserChange).toHaveBeenCalledWith('tony');
+  });
+});
+
+describe('RemoteConfigForm 一键获取：手填用户名验证闭环', () => {
+  const mockedClientInfo = vi.mocked(getMyPcClientInfo);
+  const mockedKnownHosts = vi.mocked(getMyPcKnownHosts);
+
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    mockedClientInfo.mockReset();
+    mockedKnownHosts.mockReset();
+    mockedKnownHosts.mockResolvedValue([]);
+  });
+
+  it('手填用户名 + 密码验证通过：填入 whoami 用户名并提示已验证', async () => {
+    mockedClientInfo.mockResolvedValue({
+      ip: '192.0.2.10',
+      is_loopback: false,
+      hostname: 'MacBook Pro (2)',
+      username: 'lyt',
+      verified: true,
+      ssh: 'ok',
+    });
+    const onUserChange = vi.fn();
+    renderForm({ compact: true, user: 'lyt', password: 'secret', onUserChange });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+
+    await waitFor(() =>
+      expect(mockedClientInfo).toHaveBeenCalledWith('secret', 'lyt'));
+    await waitFor(() => expect(onUserChange).toHaveBeenCalledWith('lyt'));
+    expect(
+      await screen.findByText('Verified and filled in: lyt')
+    ).toBeTruthy();
+  });
+
+  it('手填用户名验证失败：显示用户名+密码专用提示', async () => {
+    mockedClientInfo.mockResolvedValue({
+      ip: '192.0.2.10',
+      is_loopback: false,
+      hostname: 'MacBook Pro (2)',
+      username: 'lyt',
+      verified: false,
+      ssh: 'auth_failed',
+    });
+    renderForm({ compact: true, user: 'lyt', password: 'secret' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+
+    expect(
+      await screen.findByText(
+        'This username and password failed verification — check both and retry.'
+      )
+    ).toBeTruthy();
   });
 });

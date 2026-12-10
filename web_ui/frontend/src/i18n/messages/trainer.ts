@@ -41,6 +41,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.transferModel': '迁移模型（可选）',
     'trainer.transferPlaceholder': '基础模型路径',
     'trainer.advancedOptions': '高级选项',
+    'trainer.connectionAndModel': '连接与模型',
     'trainer.batchSize': '批大小',
     'trainer.trainTestSplit': '训练/测试划分',
     'trainer.maxEpochs': '最大轮数',
@@ -115,7 +116,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFillLoopback':
       '请在目标电脑（Mac/Windows）的浏览器打开本页，再点一键获取。',
     'trainer.autoFillNoUser':
-      '无法自动获取用户名：在 Mac 终端运行 whoami 查看。',
+      '无法自动获取用户名：在 Mac 终端运行 whoami 查看。手填后点「一键获取」验证并记住。',
     'trainer.autoFillFailed': '获取失败，请检查网络后重试，或手动填写。',
     'trainer.autoFillNeedPassword':
       '请先填写密码再点一键获取。',
@@ -128,6 +129,8 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.copied': '已复制',
     'trainer.autoFillAuthFailed':
       '用该密码未能通过任何候选用户名的验证——请确认密码正确后重试。',
+    'trainer.autoFillAuthFailedUser':
+      '该用户名和密码未能通过验证——请确认用户名和密码正确后重试。',
     'trainer.autoFillFromHistory': '已从连接记录填入这台电脑的信息（密码需手填）。',
     'trainer.remoteDirBase': '远程目录基路径',
     'trainer.pythonPath': 'Python 路径',
@@ -218,6 +221,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.transferModel': 'Transfer Model (optional)',
     'trainer.transferPlaceholder': 'path to base model',
     'trainer.advancedOptions': 'Advanced',
+    'trainer.connectionAndModel': 'Connection & Model',
     'trainer.batchSize': 'Batch Size',
     'trainer.trainTestSplit': 'Train/Test Split',
     'trainer.maxEpochs': 'Max Epochs',
@@ -292,7 +296,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFillLoopback':
       'Open this page in a browser on the target computer (Mac/Windows), then click Detect.',
     'trainer.autoFillNoUser':
-      'Could not detect the username: run whoami in Terminal on the Mac.',
+      'Could not detect the username: run whoami in Terminal on the Mac. Fill it in, then click Detect to verify and remember it.',
     'trainer.autoFillFailed': 'Detection failed. Check the network and retry, or fill it in manually.',
     'trainer.autoFillNeedPassword': 'Fill in the password first, then click Detect.',
     'trainer.autoFillVerified': 'Verified and filled in: {value}',
@@ -303,6 +307,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.copyCommand': 'Copy',
     'trainer.copied': 'Copied',
     'trainer.autoFillAuthFailed': 'No candidate username passed verification with this password — check the password and retry.',
+    'trainer.autoFillAuthFailedUser': 'This username and password failed verification — check both and retry.',
     'trainer.autoFillFromHistory': 'Connection details filled in from the saved record (password still needs to be entered).',
     'trainer.remoteDirBase': 'Remote Dir Base',
     'trainer.pythonPath': 'Python Path',

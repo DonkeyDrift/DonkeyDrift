@@ -11,10 +11,6 @@ import { Layout } from './Layout';
 // nav 自身 ml-4 的巧合值，重排/换行即碎（见 EnterButtons / Layout 注释）。
 
 vi.mock('@/services/api', () => ({
-  launchKimiCodeWeb: vi.fn(),
-  launchDsh: vi.fn(),
-  launchZcodeRemote: vi.fn(() => Promise.resolve({ status: 'ok' })),
-  fetchZcodeRemoteLink: vi.fn(() => Promise.resolve({ status: 'error', error: 'down' })),
   getDonkeyUrl: vi.fn(() => 'http://localhost:8090/'),
 }));
 

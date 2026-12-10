@@ -1,10 +1,18 @@
-## 2026-12-10 (329)
+## 2026-12-10 (330)
+
+- fix(web): 移除 DD 顶栏与 Donkey 菜单的 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #668）
+  - `web_ui/frontend/src/components/Layout.tsx`：桌面顶栏「⋯」溢出菜单与手机汉堡菜单移除 KimiCodeWebEntryLink / ZCodeEntryLink / DshEntryLink，仅保留 Donkey / Drifter Console / FindCar 入口；相关注释同步更新。
+  - `web_ui/frontend/src/components/EnterButtons.tsx`：删除三个入口组件、ZCode 远控链接逻辑（localStorage 凭证读写、链接归一化、行内录入表单、点击去抖）与 launcher 启动 hook；`web_ui/frontend/src/services/api.ts` 删除仅这三入口使用的 launchKimiCodeWeb / launchDsh / launchZcode / launchZcodeRemote / fetchZcodeRemoteLink 与相关类型；`i18n/messages/common.ts` 对应文案一并清理。
+  - `donkeycar/launcher/server.py`：Donkey 菜单（:8090）删除 11 号 Kimi Code Web 与 12 号 DeepSeek Harness 整项——menuItems、ddHidden 渲染守卫、selectItem 接线、页面内 launchKimiCodeWeb/launchDshWeb JS、overlay 文案与「数字键 1-12」帮助说明全部移除（编号 1-10 不递补）；6/7 号 DD 内嵌占位行逻辑保留；后端 launch 端点（/api/launch/kimi-code-web、/api/launch/dsh 等）保留不受影响。
+  - 验证：前端 66 files / 512 passed + 生产构建通过；launcher 相关 pytest 215 passed。
+
+## 2026-12-10 (331)
 
 - refactor(webui): 精简 DD / Drive / DC 页面冗余文案——长说明压成单句（文案类重构，直接处理）
   - `web_ui/frontend/src/i18n/messages/drive.ts`：`drive.simModeHint` 删除画质/帧率档解释、实测数字与 NN 输入说明，仅保留「改选即保存，重启驾驶后生效。」；`drive.virtualJoystickSubtitle`（驾驶控制：… → 摇杆 / 键盘 / 手柄 / 陀螺仪）、`drive.simCollectHint`、`drive.bridgeConfirmToBridgeBody` 同步精简。
   - `web_ui/frontend/src/i18n/messages/{console,driveviz,trainer,tublibrary,tubeditor,harness,aiconfig}.ts`：DEV 模式弹窗说明、SSH 环境修复指引（一键获取/终端命令）、NPU 转换提示、录制库刷新 tooltip、AI 筛选说明、Harness 更新确认、AI 配置副标题等长文案精简为短句，zh/en 同步。
   - 测试：`VideoStream.test.tsx` / `TubLibrary.test.tsx` 两处文案断言随新文案更新。
-  - 验证：前端 66 files / 537 passed。
+  - 验证：前端 67 files / 527 passed；`tsc --noEmit` 通过。
   - DC（Drifter Console，Firmware 仓库）同批精简并升 v1.10.41。
 
 ## 2026-12-10 (327)

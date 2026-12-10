@@ -15,11 +15,6 @@ vi.mock('./services/api', () => ({
   getImageUrl: vi.fn(),
   // 顶栏高级入口（EnterButtons）渲染期会取这些引用（Issue #175）
   discoverConnectorConsoles: vi.fn(),
-  launchKimiCodeWeb: vi.fn(),
-  launchDsh: vi.fn(),
-  launchZcode: vi.fn(),
-  launchZcodeRemote: vi.fn(),
-  launchClaudeCode: vi.fn(),
   getDonkeyUrl: vi.fn(() => 'http://localhost:8090/'),
 }));
 

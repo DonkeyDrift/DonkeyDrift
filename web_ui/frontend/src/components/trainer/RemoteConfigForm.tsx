@@ -9,8 +9,12 @@ import { MODEL_TYPES } from './modelTypes';
 interface RemoteConfigFormProps {
   titleKey?: string;
   icon?: React.ReactNode;
-  /** Compact mode: only show host / user / password / keyPath (used for "Lan Host"). */
+  /** 精简模式：隐藏远程目录/Python 路径（由探测/连接记忆自动填）。 */
   compact?: boolean;
+  /** 极简模式（局域网主机可见卡片）：只显示密码 + 一键获取，其余字段折叠进高级选项。 */
+  minimal?: boolean;
+  /** 无外壳模式（嵌在高级选项里）：只渲染主机/用户/私钥/模型字段，无卡片、标题、密码与一键获取。 */
+  bare?: boolean;
   host: string;
   onHostChange: (v: string) => void;
   user: string;
@@ -37,6 +41,8 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
   titleKey = 'trainer.cloudTraining',
   icon = <Cloud className="w-5 h-5" />,
   compact = false,
+  minimal = false,
+  bare = false,
   host,
   onHostChange,
   user,
@@ -63,13 +69,22 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
   const [showSshGuide, setShowSshGuide] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // Safari 对 type=password + 邻近用户名框必然弹「存储密码」提示（无视 autocomplete），
+  // 故恒用 type=text：隐藏态以 -webkit-text-security 遮罩（Safari/Chromium 支持）；
+  // 不支持遮罩的浏览器（Firefox 等）回退 type=password 保证密码不可见。
+  const maskSupported =
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('-webkit-text-security', 'disc');
+  const passwordInputType = showPassword || maskSupported ? 'text' : 'password';
+
   const handleAutoFillAll = async () => {
     setAllLoading(true);
     setAllHint(null);
     setAllHint2(null);
     setShowSshGuide(false);
     try {
-      const info = await getMyPcClientInfo(password || undefined);
+      const info = await getMyPcClientInfo(password || undefined, user.trim() || undefined);
       if (info.is_loopback || !info.ip) {
         setAllHint({ text: t('trainer.autoFillLoopback'), className: 'text-amber-400' });
         return;
@@ -100,7 +115,10 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         setAllHint2({ text: t('trainer.autoFillNoSsh'), className: 'text-amber-400' });
         setShowSshGuide(true);
       } else if (info.ssh === 'auth_failed') {
-        setAllHint2({ text: t('trainer.autoFillAuthFailed'), className: 'text-red-400' });
+        setAllHint2({
+          text: t(user.trim() ? 'trainer.autoFillAuthFailedUser' : 'trainer.autoFillAuthFailed'),
+          className: 'text-red-400',
+        });
       } else {
         setAllHint2({ text: t('trainer.autoFillNoUser'), className: 'text-amber-400' });
       }
@@ -132,6 +150,79 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
     }
   };
 
+  // 高级选项内嵌（bare）：无外壳，只渲染主机/用户/私钥/模型字段；
+  // 密码与一键获取留在外层可见卡片（minimal）里
+  if (bare) {
+    return (
+      <>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.host')}</label>
+            <input
+              type="text"
+              value={host}
+              onChange={(e) => onHostChange(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={t('trainer.hostPlaceholder')}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.user')}</label>
+            <input
+              type="text"
+              value={user}
+              onChange={(e) => onUserChange(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={t('trainer.userPlaceholder')}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs text-zinc-500">{t('trainer.keyPath')}</label>
+          <input
+            type="text"
+            value={keyPath}
+            placeholder="~/.ssh/id_rsa"
+            onChange={(e) => onKeyPathChange?.(e.target.value)}
+            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.modelName')}</label>
+            <input
+              type="text"
+              value={modelName}
+              onChange={(e) => onModelNameChange(e.target.value)}
+              placeholder={t('trainer.modelNamePlaceholder')}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.modelType')}</label>
+            <select
+              value={modelType}
+              onChange={(e) => onModelTypeChange(e.target.value)}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            >
+              {MODEL_TYPES.map((type) => (
+                <option key={type} value={type}>{type}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
     <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -139,7 +230,7 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
           icon={icon}
           title={t(titleKey)}
         />
-        {compact && (
+        {(compact || minimal) && (
           <button
             type="button"
             onClick={handleAutoFillAll}
@@ -154,7 +245,19 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
       {allHint && <p className={`text-xs ${allHint.className}`}>{allHint.text}</p>}
       {allHint2 && <p className={`text-xs ${allHint2.className}`}>{allHint2.text}</p>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+      {/* 极简模式：主机/用户名自动获取，只读展示目标，不渲染输入框 */}
+      {minimal && host && (
+        <p
+          data-testid="mypc-target-summary"
+          className="text-xs text-zinc-500 font-mono truncate"
+          title={user ? `${user}@${host}` : host}
+        >
+          {user ? `${user}@${host}` : host}
+        </p>
+      )}
+
+      {!minimal && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="space-y-1">
           <label className="text-xs text-zinc-500">{t('trainer.host')}</label>
           <input
@@ -182,15 +285,16 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
           />
         </div>
       </div>
+      )}
 
       <div className="space-y-1">
         <label className="text-xs text-zinc-500">{t('trainer.password')}</label>
         <div className="relative">
           <input
-            type={showPassword ? 'text' : 'password'}
+            type={passwordInputType}
             value={password}
             onChange={(e) => onPasswordChange(e.target.value)}
-            autoComplete="new-password"
+            autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
             spellCheck={false}
@@ -198,7 +302,7 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
             data-lpignore="true"
             data-form-type="other"
             placeholder={t('trainer.passwordPlaceholder')}
-            className="w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 pr-9 text-sm text-zinc-200 placeholder:text-zinc-700 focus:outline-none focus:border-cyan-600"
+            className={`w-full bg-zinc-950 border border-zinc-800 rounded px-3 py-2 pr-9 text-sm text-zinc-200 placeholder:text-zinc-700 focus:outline-none focus:border-cyan-600${maskSupported && !showPassword ? ' [-webkit-text-security:disc]' : ''}`}
           />
           <button
             type="button"
@@ -228,18 +332,20 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         )}
       </div>
 
-      <div className="space-y-1">
-        <label className="text-xs text-zinc-500">{t('trainer.keyPath')}</label>
-        <input
-          type="text"
-          value={keyPath}
-          placeholder="~/.ssh/id_rsa"
-          onChange={(e) => onKeyPathChange?.(e.target.value)}
-          className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-        />
-      </div>
+      {!minimal && (
+        <div className="space-y-1">
+          <label className="text-xs text-zinc-500">{t('trainer.keyPath')}</label>
+          <input
+            type="text"
+            value={keyPath}
+            placeholder="~/.ssh/id_rsa"
+            onChange={(e) => onKeyPathChange?.(e.target.value)}
+            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+          />
+        </div>
+      )}
 
-      {!compact && (
+      {!compact && !minimal && (
         <>
           <div className="space-y-1">
             <label className="text-xs text-zinc-500">{t('trainer.remoteDirBase')}</label>
@@ -263,31 +369,33 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         </>
       )}
 
-      {/* 模型配置：compact（我这台电脑）与完整（云端）模式都显示 */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <label className="text-xs text-zinc-500">{t('trainer.modelName')}</label>
-          <input
-            type="text"
-            value={modelName}
-            onChange={(e) => onModelNameChange(e.target.value)}
-            placeholder={t('trainer.modelNamePlaceholder')}
-            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-          />
+      {/* 模型配置：compact（我这台电脑）与完整（云端）模式都显示；minimal 折叠进高级选项 */}
+      {!minimal && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.modelName')}</label>
+            <input
+              type="text"
+              value={modelName}
+              onChange={(e) => onModelNameChange(e.target.value)}
+              placeholder={t('trainer.modelNamePlaceholder')}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs text-zinc-500">{t('trainer.modelType')}</label>
+            <select
+              value={modelType}
+              onChange={(e) => onModelTypeChange(e.target.value)}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+            >
+              {MODEL_TYPES.map((type) => (
+                <option key={type} value={type}>{type}</option>
+              ))}
+            </select>
+          </div>
         </div>
-        <div className="space-y-1">
-          <label className="text-xs text-zinc-500">{t('trainer.modelType')}</label>
-          <select
-            value={modelType}
-            onChange={(e) => onModelTypeChange(e.target.value)}
-            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-          >
-            {MODEL_TYPES.map((type) => (
-              <option key={type} value={type}>{type}</option>
-            ))}
-          </select>
-        </div>
-      </div>
+      )}
 
       <div className="text-xs text-zinc-600">{t('trainer.workingDir', { path: configPath })}</div>
     </div>

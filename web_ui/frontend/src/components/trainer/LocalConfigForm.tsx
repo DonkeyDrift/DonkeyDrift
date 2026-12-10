@@ -40,41 +40,6 @@ export const LocalConfigForm: React.FC<LocalConfigFormProps> = ({
         <div className="text-xs text-zinc-600">{t('trainer.workingDir', { path: configPath })}</div>
       </div>
 
-      <div className="space-y-1">
-        <label className="text-xs text-zinc-500">{t('trainer.modelName')}</label>
-        <input
-          type="text"
-          value={config.model}
-          onChange={(e) => onConfigChange({ model: e.target.value })}
-          placeholder={t('trainer.modelNamePlaceholder')}
-          className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-        />
-      </div>
-
-      <div className="space-y-1">
-        <label className="text-xs text-zinc-500">{t('trainer.modelType')}</label>
-        <select
-          value={config.modelType}
-          onChange={(e) => onConfigChange({ modelType: e.target.value })}
-          className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-        >
-          {MODEL_TYPES.map((type) => (
-            <option key={type} value={type}>{type}</option>
-          ))}
-        </select>
-      </div>
-
-      <div className="space-y-1">
-        <label className="text-xs text-zinc-500">{t('trainer.transferModel')}</label>
-        <input
-          type="text"
-          value={config.transfer}
-          onChange={(e) => onConfigChange({ transfer: e.target.value })}
-          placeholder={t('trainer.transferPlaceholder')}
-          className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-        />
-      </div>
-
       {/* Advanced: collapsible row (expanded = advanced overrides active, same semantics as the old checkbox) */}
       <div className="pt-2 border-t border-zinc-800">
         <button
@@ -88,7 +53,46 @@ export const LocalConfigForm: React.FC<LocalConfigFormProps> = ({
         </button>
 
         {config.advancedEnabled && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="space-y-4">
+            {/* 模型配置：与超参数一起折叠进高级选项，新手只看 Tub 选择器 */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs text-zinc-500">{t('trainer.modelName')}</label>
+                <input
+                  type="text"
+                  value={config.model}
+                  onChange={(e) => onConfigChange({ model: e.target.value })}
+                  placeholder={t('trainer.modelNamePlaceholder')}
+                  className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs text-zinc-500">{t('trainer.modelType')}</label>
+                <select
+                  value={config.modelType}
+                  onChange={(e) => onConfigChange({ modelType: e.target.value })}
+                  className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                >
+                  {MODEL_TYPES.map((type) => (
+                    <option key={type} value={type}>{type}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1 lg:col-span-2">
+                <label className="text-xs text-zinc-500">{t('trainer.transferModel')}</label>
+                <input
+                  type="text"
+                  value={config.transfer}
+                  onChange={(e) => onConfigChange({ transfer: e.target.value })}
+                  placeholder={t('trainer.transferPlaceholder')}
+                  className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="text-xs text-zinc-500">{t('trainer.batchSize')}</label>
               <input
@@ -183,6 +187,7 @@ export const LocalConfigForm: React.FC<LocalConfigFormProps> = ({
               />
               <span className="text-xs text-zinc-400">{t('trainer.createTfLite')}</span>
             </label>
+            </div>
           </div>
         )}
       </div>

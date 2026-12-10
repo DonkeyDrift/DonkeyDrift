@@ -177,9 +177,93 @@ def test_client_info_unreachable_aborts_verification():
     assert len(captured) == 1
 
 
+def test_client_info_provided_username_verified_and_remembered():
+    """用户手填用户名 + 密码验证通过：返回 whoami、verified=True 并写入连接记忆。"""
+    captured = []
+    with _build_client() as client, \
+         patch("routers.trainer._mdns_name_for_ip", return_value="MacBook Pro (2)"), \
+         patch("paramiko.SSHClient",
+               return_value=_fake_ssh_client(captured, whoami="lyt")), \
+         patch("routers.trainer.save_known_host") as save_mock:
+        resp = client.post(
+            "/api/trainer/mypc/client-info",
+            json={"password": PLACEHOLDER_PW, "username": "lyt"},
+            headers={"x-forwarded-for": CLIENT_IP},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ssh"] == "ok"
+    assert body["verified"] is True
+    assert body["username"] == "lyt"
+    # 只试用户手填的候选，不用主机名推导（'MacBook Pro (2)' 推导为空）
+    assert [c["username"] for c in captured] == ["lyt"]
+    save_mock.assert_called_once_with(CLIENT_IP, "lyt")
+
+
+def test_client_info_provided_username_auth_failed_not_remembered():
+    """手填用户名验证失败：ssh='auth_failed'，不写入连接记忆。"""
+    captured = []
+    with _build_client() as client, \
+         patch("routers.trainer._mdns_name_for_ip", return_value="MacBook Pro (2)"), \
+         patch("paramiko.SSHClient",
+               return_value=_fake_ssh_client(captured, fail="auth")), \
+         patch("routers.trainer.save_known_host") as save_mock:
+        resp = client.post(
+            "/api/trainer/mypc/client-info",
+            json={"password": PLACEHOLDER_PW, "username": "lyt"},
+            headers={"x-forwarded-for": CLIENT_IP},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ssh"] == "auth_failed"
+    assert body["verified"] is False
+    assert [c["username"] for c in captured] == ["lyt"]
+    save_mock.assert_not_called()
+
+
 def test_client_info_get_method_rejected():
     """安全回归：密码绝不走 GET query（会进访问日志），GET 必须 405。"""
     with _build_client() as client:
         resp = client.get("/api/trainer/mypc/client-info")
 
     assert resp.status_code == 405
+
+
+def test_username_guess_skips_numeric_conflict_suffix():
+    """mDNS 重名后缀 '(2)' 是纯数字词元，不能成为候选用户名。"""
+    from routers import trainer as trainer_router
+
+    hostname = "MacBook Pro (2)"
+    assert trainer_router._guess_username(hostname) == ""
+    assert trainer_router._username_candidates(hostname, "") == []
+
+
+def test_username_guess_keeps_letters_and_skips_digits():
+    """含数字词元时字母候选不受影响：tester/testers 仍在，数字被跳过。"""
+    from routers import trainer as trainer_router
+
+    hostname = "Testers-MacBook-Pro-2"
+    guess = trainer_router._guess_username(hostname)
+    assert guess == "tester"
+    assert trainer_router._username_candidates(hostname, guess) == [
+        "tester", "testers",
+    ]
+
+
+def test_client_info_no_candidates_skips_ssh_verification():
+    """主机名只剩设备词与数字词元（如 'MacBook Pro (2)'）：候选为空，
+    不发起 SSH 验证，ssh 返回空串——前端走「无法自动获取用户名」引导，
+    而不是误报密码错误。"""
+    with _build_client() as client, \
+         patch("routers.trainer._mdns_name_for_ip", return_value="MacBook Pro (2)"), \
+         patch("routers.trainer._verify_username_via_ssh",
+               side_effect=AssertionError("must not run SSH verification")):
+        resp = _post(client, password=PLACEHOLDER_PW)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["username"] == ""
+    assert body["verified"] is False
+    assert body["ssh"] == ""
