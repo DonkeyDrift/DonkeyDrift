@@ -131,6 +131,13 @@ def split_by_episode(meta: np.ndarray, val_frac: float = 0.1, seed: int = 0):
     """整局分层(sdsandbox bc_train.py:123-124 同法):val 抽整局,防相邻帧泄漏。"""
     eps = np.asarray(meta[:, 0], dtype=int)
     uniq = np.unique(eps)
+    # #664：单局数据时 n_val=max(1, round(1×val_frac))=1 会把唯一一局全分给
+    # val、训练集为空——随后静默导出未训练模型（self-check 只验灌权一致性
+    # 不验质量）。少于 2 局无法做整局分层，显式拒绝。
+    if len(uniq) < 2:
+        raise ValueError(
+            f"整局分层至少需要 2 个 episode，实际 {len(uniq)} 局——"
+            f"单局数据无法分出训练/验证集（#664）")
     rng = np.random.default_rng(seed)
     perm = rng.permutation(len(uniq))
     n_val = max(1, int(round(len(uniq) * val_frac)))
@@ -197,6 +204,12 @@ def train_bc(args) -> dict:
     train_mask, val_mask = split_by_episode(meta, val_frac=args.val_frac, seed=args.seed)
     Xtr, Ytr = X[train_mask], Y[train_mask]
     Xva, Yva = X[val_mask], Y[val_mask]
+    # #664 兜底：分层守卫之外再防一次空集（任何上游口径变化都不允许
+    # 静默训空/静默验空——空验证集的 MSE 也是 NaN 而非有用信号）。
+    if len(Xtr) == 0 or len(Xva) == 0:
+        raise SystemExit(
+            f"[bc] 训练/验证集为空（train={len(Xtr)}, val={len(Xva)}）——"
+            f"数据集至少需要 2 个 episode 才能做整局分层（#664）")
     print(f"[bc] 整局分层:train {len(Xtr)} / val {len(Xva)}")
 
     if args.mode == "state":
