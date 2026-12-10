@@ -1,3 +1,11 @@
+## 2026-12-10 (324)
+
+- fix(controller): PS4Joystick 按键表 0x13a/0x13b 重复定义——L3/R3 改映射 0x13d/0x13e（Issue #636）
+  - `donkeycar/parts/controller.py`：`PS4Joystick.button_names` 曾把 0x13a/0x13b 同时给 L3/R3 与 share/options，字典后写覆盖前写使 L3/R3 永远取不到；按 Linux input event codes 修正：share=0x13a(BTN_SELECT)、options=0x13b(BTN_START)、L3=0x13d(BTN_THUMBL)、R3=0x13e(BTN_THUMBR)，删除误绑 0x13d 的 'pad'（无消费方）。
+  - `donkeycar/tests/test_controller.py`：新增回归测试 `test_ps4_joystick_button_map_no_duplicates`（断言按键码无重复且 L3/R3/share/options 映射正确）。
+  - 验证：`pytest donkeycar/tests/test_controller.py` 3 passed。
+  - 同轮排查的 #637–#643 核实已在 Tony 既有提交修复（#513、#586、核心包/脚本批量审计），本轮关闭；#644–#646 位于未合并分支 `feat/rl-m4` 的 RL 代码，待该分支合入或用户指定修复位置后再修。
+
 ## 2026-12-06 (323)
 
 - fix(webrtc): 模拟器 Drive 预览解除画质/帧率人为上限——显示达到源分辨率与源帧率（Issue #631）
