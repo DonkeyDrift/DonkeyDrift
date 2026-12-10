@@ -258,7 +258,8 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
       {allHint && <p className={`text-xs ${allHint.className}`}>{allHint.text}</p>}
       {allHint2 && <p className={`text-xs ${allHint2.className}`}>{allHint2.text}</p>}
 
-      {/* 极简模式：主机/用户名自动获取，只读展示目标，不渲染输入框 */}
+      {/* 极简模式：主机自动获取、只读展示目标；用户名开放输入——
+          设备名推导不出用户名（如「MacBook Pro (2)」）时可直接手填 */}
       {minimal && host && (
         <p
           data-testid="mypc-target-summary"
@@ -267,6 +268,22 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         >
           {user ? `${user}@${host}` : host}
         </p>
+      )}
+
+      {minimal && (
+        <div className="space-y-1">
+          <label className="text-xs text-zinc-500">{t('trainer.user')}</label>
+          <input
+            type="text"
+            value={user}
+            onChange={(e) => onUserChange(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder={t('trainer.userPlaceholder')}
+            className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
+          />
+        </div>
       )}
 
       {!minimal && (

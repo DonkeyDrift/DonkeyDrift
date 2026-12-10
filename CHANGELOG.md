@@ -1,3 +1,10 @@
+## 2026-12-11 (334)
+
+- feat(trainer): 局域网主机可见卡片加回用户名输入框——自动获取失败时可直接手填（Issue #701）
+  - 背景：设备名推导不出用户名（如 Mac 改名成「MacBook Pro (2)」）时一键获取无法验证，用户手填用户名却要展开「高级选项」很不顺。
+  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：minimal 形态（局域网主机可见卡片）在目标摘要下方渲染用户名输入框（始终可编辑）；主机 IP 仍为只读摘要。自动获取/连接记忆命中时仍自动填入用户名，失败时用户直接在卡片上手填，随后「开始训练」经环境检测验证并记住（#692 含密码与设备身份）。
+  - 测试：`RemoteConfigForm.test.tsx` 更新 minimal 断言（1 个文本输入 = 用户名）并新增「编辑触发 onUserChange」用例；前端全量 67 文件 533 例全过、tsc 通过。
+
 ## 2026-12-10 (333)
 
 - fix(trainer): 车载电脑训练「Exit code: 1」——训练子进程被 editable 劫持加载旧代码 + Keras 3 无 `input_names` 崩溃（Issue #696）
