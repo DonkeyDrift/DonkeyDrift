@@ -132,6 +132,8 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFillAuthFailedUser':
       '该用户名和密码未能通过验证——请确认用户名和密码正确后重试。',
     'trainer.autoFillFromHistory': '已从连接记录填入这台电脑的信息（密码需手填）。',
+    'trainer.autoFillFromHistoryWithPassword':
+      '已从连接记录填入这台电脑的信息（含已保存的密码）。',
     'trainer.remoteDirBase': '远程目录基路径',
     'trainer.pythonPath': 'Python 路径',
     'trainer.keyPath': 'SSH 私钥路径（可选）',
@@ -309,6 +311,8 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFillAuthFailed': 'No candidate username passed verification with this password — check the password and retry.',
     'trainer.autoFillAuthFailedUser': 'This username and password failed verification — check both and retry.',
     'trainer.autoFillFromHistory': 'Connection details filled in from the saved record (password still needs to be entered).',
+    'trainer.autoFillFromHistoryWithPassword':
+      'Connection details and saved password filled in from the saved record.',
     'trainer.remoteDirBase': 'Remote Dir Base',
     'trainer.pythonPath': 'Python Path',
     'trainer.keyPath': 'SSH Key Path (optional)',

@@ -94,12 +94,25 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
       setAllHint({ text: t('trainer.autoFillApplied', { value: info.ip }), className: 'text-green-400' });
       try {
         const known = await getMyPcKnownHosts();
-        const match = known.find((k) => k.host === info.ip) || known.find((k) => k.reachable);
+        // 匹配优先级：设备身份（mDNS 主机名，换 IP 后仍命中）> IP 精确 > 22 端口可达
+        const match =
+          (info.hostname
+            ? known.find((k) => k.identity && k.identity === info.hostname)
+            : undefined) ||
+          known.find((k) => k.host === info.ip) ||
+          known.find((k) => k.reachable);
         if (match) {
           onUserChange(match.user);
-          // 安全约束：历史记录不存密码，密码永远由用户手填
           if (match.python_path) onPythonPathChange(match.python_path);
-          setAllHint2({ text: t('trainer.autoFillFromHistory'), className: 'text-green-400' });
+          if (match.password) onPasswordChange(match.password);
+          setAllHint2({
+            text: t(
+              match.password
+                ? 'trainer.autoFillFromHistoryWithPassword'
+                : 'trainer.autoFillFromHistory'
+            ),
+            className: 'text-green-400',
+          });
           return;
         }
       } catch {

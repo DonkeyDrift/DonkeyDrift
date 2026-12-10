@@ -18,6 +18,16 @@ vi.mock('@/i18n', () => ({
 vi.mock('../services/api', () => ({
   getTrainerConfig: vi.fn(() => Promise.reject(new Error('no conf'))),
   getMyPcKnownHosts: vi.fn(() => Promise.resolve([])),
+  getMyPcClientInfo: vi.fn(() =>
+    Promise.resolve({
+      ip: '',
+      is_loopback: true,
+      hostname: '',
+      username: '',
+      verified: false,
+      ssh: '',
+    })
+  ),
   listTrainerTubs: vi.fn(() => Promise.resolve({ tubs: [], current_tub_path: '' })),
   listFamilyTubSessions: vi.fn(() =>
     Promise.resolve({
@@ -83,10 +93,12 @@ vi.mock('../components/trainer/ProgressPanel', () => ({ ProgressPanel: () => nul
 vi.mock('../components/trainer/LogPanel', () => ({ LogPanel: () => null }));
 vi.mock('../components/trainer/ModelsList', () => ({ ModelsList: () => null }));
 
-import { probeMyPc, listFamilyTubSessions, listTrainerTubs } from '../services/api';
+import { probeMyPc, listFamilyTubSessions, listTrainerTubs, getMyPcKnownHosts, getMyPcClientInfo } from '../services/api';
 import type { FamilyTubSession } from '../services/api';
 
 const mockProbe = vi.mocked(probeMyPc);
+const mockGetMyPcKnownHosts = vi.mocked(getMyPcKnownHosts);
+const mockGetMyPcClientInfo = vi.mocked(getMyPcClientInfo);
 const mockListFamilyTubSessions = vi.mocked(listFamilyTubSessions);
 const mockListTrainerTubs = vi.mocked(listTrainerTubs);
 
@@ -150,6 +162,15 @@ beforeEach(() => {
     path: '/abs/data',
     family_root: '/abs',
     sessions: [],
+  });
+  mockGetMyPcKnownHosts.mockResolvedValue([]);
+  mockGetMyPcClientInfo.mockResolvedValue({
+    ip: '',
+    is_loopback: true,
+    hostname: '',
+    username: '',
+    verified: false,
+    ssh: '',
   });
   mockJobState.job = null;
   useStore.setState({
@@ -532,5 +553,100 @@ describe('TrainerPage mypc 高级选项折叠框', () => {
     expect(content).not.toContainElement(
       screen.getByTestId('remote-config-form')
     );
+  });
+});
+
+describe('TrainerPage mypc 连接记忆自动填充密码', () => {
+  it('页面开在目标电脑：按设备身份命中记录（IP 不同），连密码一起填进表单', async () => {
+    mockGetMyPcKnownHosts.mockResolvedValue([
+      {
+        host: '192.0.2.10',
+        user: 'tony',
+        python_path: '/py',
+        remote_dir_base: '~/p',
+        last_used_at: 1,
+        reachable: false,
+        password: 'saved-pw',
+        identity: 'tonys-mac.local',
+      },
+    ]);
+    mockGetMyPcClientInfo.mockResolvedValue({
+      ip: '192.0.2.77',
+      is_loopback: false,
+      hostname: 'tonys-mac.local',
+      username: '',
+      verified: false,
+      ssh: '',
+    });
+
+    render(<TrainerPage />);
+
+    await waitFor(() => {
+      const cfg = useStore.getState().trainerMyPcConfig;
+      expect(cfg.host).toBe('192.0.2.10');
+      expect(cfg.user).toBe('tony');
+      expect(cfg.password).toBe('saved-pw');
+      expect(cfg.pythonPath).toBe('/py');
+      expect(cfg.remoteDirBase).toBe('~/p');
+    });
+  });
+
+  it('client-info 是回环（页面在车上打开）：不按身份匹配，回退可达记录且无密码可填', async () => {
+    mockGetMyPcKnownHosts.mockResolvedValue([
+      {
+        host: '192.0.2.10',
+        user: 'tony',
+        python_path: '/py',
+        remote_dir_base: '~/p',
+        last_used_at: 1,
+        reachable: true,
+        password: 'saved-pw',
+        identity: 'tonys-mac.local',
+      },
+    ]);
+    mockGetMyPcClientInfo.mockResolvedValue({
+      ip: '127.0.0.1',
+      is_loopback: true,
+      hostname: '',
+      username: '',
+      verified: false,
+      ssh: '',
+    });
+
+    render(<TrainerPage />);
+
+    await waitFor(() => {
+      const cfg = useStore.getState().trainerMyPcConfig;
+      expect(cfg.host).toBe('192.0.2.10');
+      expect(cfg.user).toBe('tony');
+    });
+    // 回环路径不触发 client-info 身份匹配，但可达记录同样携带密码填充
+    expect(useStore.getState().trainerMyPcConfig.password).toBe('saved-pw');
+  });
+
+  it('用户已手动编辑过表单：自动填充不覆盖（含密码）', async () => {
+    mockGetMyPcKnownHosts.mockResolvedValue([
+      {
+        host: '192.0.2.10',
+        user: 'tony',
+        python_path: '/py',
+        remote_dir_base: '~/p',
+        last_used_at: 1,
+        reachable: true,
+        password: 'saved-pw',
+        identity: 'tonys-mac.local',
+      },
+    ]);
+
+    render(<TrainerPage />);
+
+    await waitFor(() => {
+      expect(useStore.getState().trainerMyPcConfig.user).toBe('tony');
+    });
+    // 用户随后手动改了密码：改动的表单值保留，不再被后续填充覆盖
+    await act(async () => {
+      useStore.getState().setTrainerMyPcConfig({ password: 'manual-pw' });
+    });
+    expect(useStore.getState().trainerMyPcConfig.password).toBe('manual-pw');
   });
 });

@@ -246,3 +246,95 @@ describe('RemoteConfigForm 一键获取：手填用户名验证闭环', () => {
     ).toBeTruthy();
   });
 });
+
+describe('RemoteConfigForm 一键获取：连接记忆匹配与密码填充', () => {
+  const mockClientInfo = vi.mocked(getMyPcClientInfo);
+  const mockKnownHosts = vi.mocked(getMyPcKnownHosts);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  const clickDetect = () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+
+  it('按设备身份（hostname）命中历史记录：目标电脑换 IP 后仍连密码一起填', async () => {
+    const onUserChange = vi.fn();
+    const onPythonPathChange = vi.fn();
+    const onPasswordChange = vi.fn();
+    mockClientInfo.mockResolvedValue({
+      ip: '192.0.2.77',
+      is_loopback: false,
+      hostname: 'tonys-mac.local',
+      username: '',
+      verified: false,
+      ssh: '',
+    });
+    mockKnownHosts.mockResolvedValue([
+      {
+        host: '192.0.2.10', // 旧 IP，不可达，但身份匹配
+        user: 'tony',
+        python_path: '/py',
+        remote_dir_base: '~/p',
+        last_used_at: 1,
+        reachable: false,
+        password: 'saved-pw',
+        identity: 'tonys-mac.local',
+      },
+    ]);
+    renderForm({
+      compact: true,
+      onUserChange,
+      onPythonPathChange,
+      onPasswordChange,
+    });
+
+    clickDetect();
+
+    await waitFor(() => expect(onPasswordChange).toHaveBeenCalledWith('saved-pw'));
+    expect(onUserChange).toHaveBeenCalledWith('tony');
+    expect(onPythonPathChange).toHaveBeenCalledWith('/py');
+    expect(
+      screen.getByText(
+        'Connection details and saved password filled in from the saved record.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('命中记录但无密码：不填密码，保持「密码需手填」提示', async () => {
+    const onPasswordChange = vi.fn();
+    mockClientInfo.mockResolvedValue({
+      ip: '192.0.2.10',
+      is_loopback: false,
+      hostname: '',
+      username: '',
+      verified: false,
+      ssh: '',
+    });
+    mockKnownHosts.mockResolvedValue([
+      {
+        host: '192.0.2.10',
+        user: 'tony',
+        python_path: '',
+        remote_dir_base: '',
+        last_used_at: 1,
+        reachable: true,
+        password: '',
+        identity: '',
+      },
+    ]);
+    renderForm({ compact: true, onPasswordChange });
+
+    clickDetect();
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Connection details filled in from the saved record (password still needs to be entered).'
+        )
+      ).toBeInTheDocument()
+    );
+    expect(onPasswordChange).not.toHaveBeenCalled();
+  });
+});

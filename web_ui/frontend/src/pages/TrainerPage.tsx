@@ -3,6 +3,7 @@ import { useStore } from '../store/useStore';
 import {
   getTrainerConfig,
   getMyPcKnownHosts,
+  getMyPcClientInfo,
   loadConfig,
   loadMyconfig,
   saveTrainingConfig,
@@ -162,11 +163,24 @@ export const TrainerPage = React.memo(function TrainerPage() {
         // use defaults if file doesn't exist yet
       })
       .then(() => getMyPcKnownHosts())
-      .then((hosts) => {
-        // 连接记忆自动填充：填「最近使用且当前在线」的电脑
-        // （host/user/python_path/remote_dir_base）。
-        // 安全约束：历史记录不存密码，密码永远由用户手填。
-        const rec = (hosts || []).find((h) => h.reachable);
+      .then(async (hosts) => {
+        // 连接记忆自动填充：优先「最近使用且当前在线」的电脑
+        // （host/user/python_path/remote_dir_base/password）。
+        // 若本页面开在目标电脑的浏览器里（client-info 非回环且主机名匹配
+        // 记录身份），改按设备身份命中——目标电脑换 IP 后仍能连密码一起填。
+        const list = hosts || [];
+        let rec = list.find((h) => h.reachable);
+        try {
+          const info = await getMyPcClientInfo();
+          if (!info.is_loopback && info.hostname) {
+            const idMatch = list.find(
+              (k) => k.identity && k.identity === info.hostname
+            );
+            if (idMatch) rec = idMatch;
+          }
+        } catch {
+          // client-info failed — keep the reachable fallback
+        }
         if (!rec || myPcEditedRef.current) return;
         setMyPcForm((f) => {
           if (myPcEditedRef.current) return f;
@@ -176,6 +190,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
             user: rec.user,
             pythonPath: rec.python_path || f.pythonPath,
             remoteDirBase: rec.remote_dir_base || f.remoteDirBase,
+            password: rec.password || f.password,
           };
           setTrainerMyPcConfig(next);
           return next;

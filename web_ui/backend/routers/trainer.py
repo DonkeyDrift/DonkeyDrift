@@ -202,10 +202,11 @@ async def probe_mypc(request: MyPcProbeRequest):
     )
     try:
         # SSH answered — remember this computer so the UI can pre-fill it.
-        # 安全约束：只记 host/user/python_path/remote_dir_base，绝不记密码。
         if any(c.name == "ssh" and c.status == "ok" for c in result.checks):
+            identity = await asyncio.to_thread(_reverse_resolve, request.host)
             save_known_host(request.host, request.user, result.python_path,
-                            request.remote_dir_base)
+                            request.remote_dir_base,
+                            password=request.password, identity=identity)
     except Exception:
         pass
     return {
@@ -541,8 +542,10 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
             if ssh == "ok" and verified_name:
                 username = verified_name
                 verified = True
-                # 验证通过即记住这台电脑（不存密码），之后一键获取直接命中连接记忆。
-                save_known_host(ip, verified_name)
+                # 验证通过即记住这台电脑（含密码与主机名身份），
+                # 之后一键获取/换 IP 后直接命中连接记忆自动填充。
+                save_known_host(ip, verified_name, password=password,
+                                identity=hostname)
         except Exception:
             verified = False
             ssh = ""
@@ -1090,12 +1093,14 @@ async def start_online_train(request: OnlineTrainRequest):
     return {"job_id": job.id, "status": job.status}
 
 
-def _remember_mypc_host(request: MyPcTrainRequest) -> None:
+async def _remember_mypc_host(request: MyPcTrainRequest) -> None:
     """开始/续训成功后记住这台电脑，供前端下次自动填充。
 
     python_path / remote_dir_base 从 conf 读（与 get_trainer_config 同一路径
-    解析方式）；安全约束：只记 host/user/python_path/remote_dir_base，
-    绝不记密码。任何失败都吞掉，绝不影响训练主流程。
+    解析方式）；password 与 identity（mDNS 反解主机名）一并入库——密码用于
+    下次自动填充（用户要求），identity 用于目标电脑换 IP 后仍能匹配旧记录。
+    mypc_known_hosts.json 在 .gitignore 中、不跨机复制。任何失败都吞掉，
+    绝不影响训练主流程。
     """
     try:
         if not request.ssh or not request.ssh.host:
@@ -1109,11 +1114,14 @@ def _remember_mypc_host(request: MyPcTrainRequest) -> None:
             if "Remote" in conf.sections():
                 python_path = conf["Remote"].get("python_path", "")
                 remote_dir_base = conf["Remote"].get("remote_dir_base", "")
+        identity = await asyncio.to_thread(_reverse_resolve, request.ssh.host)
         save_known_host(
             request.ssh.host,
             request.ssh.user or "",
             python_path,
             remote_dir_base,
+            password=request.ssh.password or "",
+            identity=identity,
         )
     except Exception:
         pass
@@ -1132,7 +1140,7 @@ async def start_mypc_train(request: MyPcTrainRequest):
             tub=request.tub,
         )
     )
-    _remember_mypc_host(request)
+    await _remember_mypc_host(request)
     return {"job_id": job.id, "status": job.status}
 
 
@@ -1153,7 +1161,7 @@ async def start_mypc_resume_train(request: MyPcTrainRequest):
             tub=request.tub,
         )
     )
-    _remember_mypc_host(request)
+    await _remember_mypc_host(request)
     return {"job_id": job.id, "status": job.status}
 
 

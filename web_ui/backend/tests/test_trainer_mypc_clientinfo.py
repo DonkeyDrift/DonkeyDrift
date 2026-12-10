@@ -198,7 +198,10 @@ def test_client_info_provided_username_verified_and_remembered():
     assert body["username"] == "lyt"
     # 只试用户手填的候选，不用主机名推导（'MacBook Pro (2)' 推导为空）
     assert [c["username"] for c in captured] == ["lyt"]
-    save_mock.assert_called_once_with(CLIENT_IP, "lyt")
+    save_mock.assert_called_once_with(
+        CLIENT_IP, "lyt",
+        password=PLACEHOLDER_PW, identity="MacBook Pro (2)",
+    )
 
 
 def test_client_info_provided_username_auth_failed_not_remembered():

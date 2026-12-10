@@ -409,7 +409,10 @@ export interface MyPcKnownHost {
   remote_dir_base: string;
   last_used_at: number;
   reachable: boolean;
-  // 安全约束：历史记录不含密码，前端永远不要从这里取密码
+  /** 已保存的 SSH 密码（2026-12-10 起入库，用于自动填充；空串 = 未保存） */
+  password: string;
+  /** 设备身份（mDNS 反解主机名）：目标电脑换 IP 后仍按此匹配旧记录 */
+  identity: string;
 }
 
 export async function getMyPcKnownHosts(): Promise<MyPcKnownHost[]> {
