@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import tarfile
 
 from donkeycar import utils
@@ -39,7 +40,7 @@ def test_drivesim(cardir, monkeypatch):
     # making the result environment-dependent (intermittent failure).
     monkeypatch.setenv("DRIVE_API_SERVER_URL",
                        "ws://127.0.0.1:9/api/drive/ws?role=car")
-    cmd = ['python', 'manage.py', 'drive']
+    cmd = [sys.executable, 'manage.py', 'drive']
     out, err, proc_id = utils.run_shell_command(cmd, cwd=cardir)
     print(err)
 
