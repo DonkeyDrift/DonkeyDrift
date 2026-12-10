@@ -3,13 +3,13 @@
 //
 // 命名约定（2026-09-04，以车上操作视角为准）：
 //   - myPc* key（tabMyPc / myPcTraining / myPcProbeReady 等）= 本机（This PC）：浏览器所在的电脑（内部枚举 mypc）。
-//     tabMyPc 标签按本机系统显示「本机（Mac）/（Windows）/（Linux）」（#677），tabMyPcNoOs 为无法识别系统时的回退。
+//     tabMyPc 标签按本机系统显示「本机 (Mac)/(Windows)/(Linux)」（#677，#691 半角括号），tabMyPcNoOs 为无法识别系统时的回退。
 //   - tabLocal = 车载 Linux 电脑（Car Linux Computer）：运行 Web UI 的车端电脑（内部枚举 local）。
 // key 名沿用历史 mypc/local 约定，不与显示语同步更名。
 export const trainer: { zh: Record<string, string>; en: Record<string, string> } = {
   zh: {
     'trainer.title': '训练器',
-    'trainer.tabMyPc': '本机（{os}）',
+    'trainer.tabMyPc': '本机 ({os})',
     'trainer.tabMyPcNoOs': '本机',
     'trainer.tabLocal': '车载 Linux 电脑',
     'trainer.tabCloud': '云端',
