@@ -480,16 +480,25 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
 
   return (
     <div className="space-y-4">
-      <DriveTargetCard
-        target={driveTarget}
-        carOnline={carState.online}
-        simConnected={simConnected}
-        onSelectTarget={setManualTarget}
-      />
+      {/* 驾驶目标工具条 + 第三视角漂移卡：宽屏并排（漂移卡在真车/模拟器选择框右边，
+          2:3 分栏给漂移相机表单留宽），窄屏上下堆叠；模拟器目标不显示漂移卡时工具条独占整行 */}
+      <div
+        className={cn(
+          'grid grid-cols-1 items-start gap-4',
+          driveTarget !== 'sim' && 'xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]',
+        )}
+      >
+        <DriveTargetCard
+          target={driveTarget}
+          carOnline={carState.online}
+          simConnected={simConnected}
+          onSelectTarget={setManualTarget}
+        />
+        {/* 模式卡随目标切换：真车/未知显示漂移卡；模拟器采集移到右侧抽屉把手（虚拟摇杆下侧） */}
+        {driveTarget !== 'sim' && <DriftCard />}
+      </div>
       {/* 手柄桥模式：仅真车目标下显示（ESP32 双槽位 车固件 ↔ RC_BLE_Bridge 切换） */}
       {driveTarget === 'car' && <GamepadBridgeCard />}
-      {/* 模式卡随目标切换：真车/未知显示漂移卡；模拟器采集移到右侧抽屉把手（虚拟摇杆下侧） */}
-      {driveTarget !== 'sim' && <DriftCard />}
       {/* 视频 + 遥测 | 右侧抽屉：任何屏宽保持左右并排，抽屉右缘常驻、随宽度连续缩放（008）；
           窄屏抽屉转悬浮半透明浮层，不再折叠到视频下方 */}
       <div ref={dockRowRef} className="relative flex flex-row items-start gap-3">

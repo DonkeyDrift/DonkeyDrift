@@ -1,3 +1,9 @@
+## 2026-12-10 (332)
+
+- refactor(webui): 第三视角漂移卡移到真车/模拟器选择框右边——宽屏并排（布局调整，直接处理）
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：`DriveTargetCard` 与 `DriftCard` 由上下堆叠改为宽屏（xl）2:3 分栏并排（漂移卡在右、留宽给相机接入表单），窄屏保持堆叠；模拟器目标不显示漂移卡时工具条独占整行；手柄桥卡仍为下方整行。
+  - 验证：`DriftCard`/`DriveTargetCard` 测试 35 passed；`tsc --noEmit` 通过。
+
 ## 2026-12-10 (330)
 
 - fix(web): 移除 DD 顶栏与 Donkey 菜单的 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #668）
