@@ -1,3 +1,14 @@
+## 2026-12-10 (326)
+
+- fix(auth): DC → DD 跳转被 401 拦截——跨端口 Referer 判跨站 + 副网卡 IP 不被认作本机（Issue #669）
+  - 症状：DC 页（Drifter Console）点「DonkeyDrifter」→ launcher `/launch/drive` 跳转页 → `http://<host>:8000/?token=…#/drive` 302 种 Cookie 后，浏览器跟随 302 到 `/#/drive` 被 401「需要访问令牌」页拦截；DC 内嵌终端（:8090）正常。
+  - 根因一：`_origin_clean()` 比较 netloc 时带端口——launcher 跳转页（:8090）与 DD（:8000）同主机不同端口，浏览器顶级导航/302 跟随携带 `Referer: http://<host>:8090/` 被判跨站，仅凭 Cookie 的通行路径被拒。
+  - 根因二：`_local_ips()` 只枚举到主网卡 IP（detect_lan_ip/gethostbyname/UDP 各自只返回一个 IP）——Tony 双网卡（有线 192.168.3.53 + WiFi 192.168.3.62）实测仅返回 `.53`；mDNS `tony007.local` 同时广播两个 IP，浏览器解析到 `.62` 时 `_host_is_self` 误判外站（防 DNS rebinding 的 Host 钳制误杀本机 IP）。
+  - `web_ui/backend/auth.py` / `donkeycar/launcher/auth.py`（同款策略）：新增 `_strip_netloc_port()`（含 `[v6]:port`）——`_origin_clean` 改按主机名判同源、端口不敏感；新增 `_interface_ips()` 用 `psutil.net_if_addrs()`（setup.cfg 既有依赖）枚举全部 IPv4 网卡地址，`_local_ips()` 优先并入、旧三种探测兜底。
+  - `donkeycar/launcher/server.py`：`LAUNCH_DRIVE_HTML` 加 `<meta name="referrer" content="no-referrer">`——跳转握手不再携带跨端口 Referer（与源判定放宽互为纵深防御）。
+  - 测试：`web_ui/backend/tests/test_api_auth.py` 新增 `TestOriginPortInsensitivity`（同主机跨端口判干净 / IPv6 剥端口 / 跨端口 Referer 凭 Cookie 放行 / 异主机同端口仍拒）与 `TestLocalIps`（多网卡全量枚举、副网卡 IP 进缓存）；`tests/test_launcher_auth.py` 新增镜像用例；`tests/test_launcher_drive_launch.py` 新增 `TestLaunchDriveHtml`（no-referrer 声明与 localhost 换 hostname 契约）。
+  - 验证：auth 相关三件套 105 passed；`test_tui_drive` + `test_drive_api_bridge_token` + `test_launcher_language_autodetect` + `test_launcher_terminal` 47 passed。实车 E2E（Tony 部署 + 浏览器全链路）见当天工程日志。
+
 ## 2026-12-10 (325)
 
 - fix(tests): 测试套件环境隔离——本机存在 drive_api.token 或无裸 python 时不再挂（Issue #661/#662）
