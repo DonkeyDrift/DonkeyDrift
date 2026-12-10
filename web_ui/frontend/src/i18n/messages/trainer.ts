@@ -113,17 +113,17 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFill': '一键获取',
     'trainer.autoFillApplied': '已填入：{value}',
     'trainer.autoFillLoopback':
-      '检测到你在本机浏览器打开页面——请在目标电脑（Mac/Windows）的浏览器里打开本页面，再点一键获取。',
+      '请在目标电脑（Mac/Windows）的浏览器打开本页，再点一键获取。',
     'trainer.autoFillNoUser':
-      '无法自动获取用户名：在 Mac 上打开“终端”输入 whoami 查看，或查看 系统设置 → 用户与群组。',
+      '无法自动获取用户名：在 Mac 终端运行 whoami 查看。',
     'trainer.autoFillFailed': '获取失败，请检查网络后重试，或手动填写。',
     'trainer.autoFillNeedPassword':
-      '请先填写密码再点一键获取——需要用密码登录验证才能拿到准确用户名。',
+      '请先填写密码再点一键获取。',
     'trainer.autoFillVerified': '已验证并填入：{value}',
     'trainer.autoFillNoSsh':
-      '连不上目标电脑的 SSH——请先在 Mac 上打开 系统设置 → 通用 → 共享 → 远程登录，然后重试。',
+      '连不上目标电脑的 SSH——请在 Mac 开启 系统设置 → 通用 → 共享 → 远程登录。',
     'trainer.enableSshGuide':
-      '也可以在 Mac 上打开“终端”（聚焦搜索搜“终端”），粘贴执行下面这条命令一键开启（会要求输入开机密码），完成后回来重新点一键获取：',
+      '或在 Mac 终端粘贴执行下面的命令一键开启（需输入开机密码），完成后重新点一键获取：',
     'trainer.copyCommand': '复制',
     'trainer.copied': '已复制',
     'trainer.autoFillAuthFailed':
@@ -163,7 +163,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.npuConvertCalibDataset': '内置校准集',
     'trainer.npuConvertCalibMax': '校准图片上限',
     'trainer.npuConvertMixSynth': '混入合成图数量',
-    'trainer.npuConvertMixSynthHint': '只喂真实帧时若输出单侧，反号输出会被量化截成 0；建议 ≥30',
+    'trainer.npuConvertMixSynthHint': '纯真实帧可能单侧输出（反号被量化截 0），建议 ≥30',
     'trainer.npuConvertTimeout': '超时（秒）',
     'trainer.npuConvertStart': '开始转换',
     'trainer.npuConvertStarting': '提交中…',
@@ -171,7 +171,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.npuConvertDone': '转换完成',
     'trainer.npuConvertFailed': '转换失败',
     'trainer.npuConvertStop': '停止转换',
-    'trainer.npuConvertCloseHint': '转换在后端继续进行，关闭窗口不会停止任务；完成后刷新模型列表即可看到 .aidem。',
+    'trainer.npuConvertCloseHint': '后台继续转换，关闭窗口不中断；完成后刷新模型列表可见 .aidem。',
     'trainer.npuConvertResult': '产物已下载到: {path}',
     'trainer.npuConvertLogTitle': '转换日志',
     'trainer.npuConvertSdkMissing': 'AIMO SDK（aplux_aimo）未安装，转换无法进行',
@@ -290,16 +290,16 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFill': 'Detect',
     'trainer.autoFillApplied': 'Filled in: {value}',
     'trainer.autoFillLoopback':
-      'Local browser detected. Open this page in a browser on the target computer (Mac/Windows), then click Detect.',
+      'Open this page in a browser on the target computer (Mac/Windows), then click Detect.',
     'trainer.autoFillNoUser':
-      'Could not detect the username. On the Mac, open Terminal and run `whoami`, or check System Settings → Users & Groups.',
+      'Could not detect the username: run whoami in Terminal on the Mac.',
     'trainer.autoFillFailed': 'Detection failed. Check the network and retry, or fill it in manually.',
-    'trainer.autoFillNeedPassword': 'Fill in the password first — accurate username detection verifies by logging in.',
+    'trainer.autoFillNeedPassword': 'Fill in the password first, then click Detect.',
     'trainer.autoFillVerified': 'Verified and filled in: {value}',
     'trainer.autoFillNoSsh':
-      'Cannot reach SSH on the target computer. On the Mac, enable System Settings → General → Sharing → Remote Login, then retry.',
+      'Cannot reach SSH on the target computer. On the Mac, enable System Settings → General → Sharing → Remote Login.',
     'trainer.enableSshGuide':
-      'Or on the Mac: open Terminal (search “Terminal” in Spotlight), paste and run this command (it will ask for your login password), then come back and click Detect again:',
+      'Or run this command in Terminal on the Mac (it asks for your login password), then click Detect again:',
     'trainer.copyCommand': 'Copy',
     'trainer.copied': 'Copied',
     'trainer.autoFillAuthFailed': 'No candidate username passed verification with this password — check the password and retry.',
@@ -338,7 +338,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.npuConvertCalibDataset': 'Built-in calibration set',
     'trainer.npuConvertCalibMax': 'Max calibration images',
     'trainer.npuConvertMixSynth': 'Synthetic images mixed in',
-    'trainer.npuConvertMixSynthHint': 'Single-sided real frames get inverted outputs quantized to 0; recommended ≥30',
+    'trainer.npuConvertMixSynthHint': 'Real frames alone may produce one-sided output (inverted values quantize to 0); use ≥30',
     'trainer.npuConvertTimeout': 'Timeout (seconds)',
     'trainer.npuConvertStart': 'Start Conversion',
     'trainer.npuConvertStarting': 'Submitting...',
@@ -346,7 +346,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.npuConvertDone': 'Conversion completed',
     'trainer.npuConvertFailed': 'Conversion failed',
     'trainer.npuConvertStop': 'Stop Conversion',
-    'trainer.npuConvertCloseHint': 'The conversion keeps running on the backend — closing this dialog will not stop it. Refresh the model list to see the .aidem once done.',
+    'trainer.npuConvertCloseHint': 'Conversion continues in the background; refresh the model list when done.',
     'trainer.npuConvertResult': 'Artifact downloaded to: {path}',
     'trainer.npuConvertLogTitle': 'Conversion Log',
     'trainer.npuConvertSdkMissing': 'AIMO SDK (aplux_aimo) not installed — conversion cannot proceed',

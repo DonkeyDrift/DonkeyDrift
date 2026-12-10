@@ -1,3 +1,12 @@
+## 2026-12-10 (329)
+
+- refactor(webui): 精简 DD / Drive / DC 页面冗余文案——长说明压成单句（文案类重构，直接处理）
+  - `web_ui/frontend/src/i18n/messages/drive.ts`：`drive.simModeHint` 删除画质/帧率档解释、实测数字与 NN 输入说明，仅保留「改选即保存，重启驾驶后生效。」；`drive.virtualJoystickSubtitle`（驾驶控制：… → 摇杆 / 键盘 / 手柄 / 陀螺仪）、`drive.simCollectHint`、`drive.bridgeConfirmToBridgeBody` 同步精简。
+  - `web_ui/frontend/src/i18n/messages/{console,driveviz,trainer,tublibrary,tubeditor,harness,aiconfig}.ts`：DEV 模式弹窗说明、SSH 环境修复指引（一键获取/终端命令）、NPU 转换提示、录制库刷新 tooltip、AI 筛选说明、Harness 更新确认、AI 配置副标题等长文案精简为短句，zh/en 同步。
+  - 测试：`VideoStream.test.tsx` / `TubLibrary.test.tsx` 两处文案断言随新文案更新。
+  - 验证：前端 66 files / 537 passed。
+  - DC（Drifter Console，Firmware 仓库）同批精简并升 v1.10.41。
+
 ## 2026-12-10 (327)
 
 - fix(webui): Drive 页摄像头画面与遥测曲线拉伸铺满、与下方 Tub Manager 左右对齐（Issue #675）
