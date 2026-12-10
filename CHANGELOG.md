@@ -13,6 +13,14 @@
   - **车载电脑（local）**：模型名称、模型类型、迁移模型移入表单内「高级选项」折叠区（与训练超参数同区，`advancedEnabled` 语义与 myconfig.py 写入行为不变）；可见部分只剩 Tub 选择器与工作目录提示。
   - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：新增 `minimal`（只留密码+一键获取+目标摘要）与 `bare`（无外壳字段块，嵌高级选项）两种形态，原 compact/完整形态与云端 tab 不变；`web_ui/frontend/src/pages/TrainerPage.tsx`：mypc 可见卡片改 minimal、高级选项嵌 bare 表单；`web_ui/frontend/src/components/trainer/LocalConfigForm.tsx`：模型字段并入高级选项折叠区；`web_ui/frontend/src/i18n/messages/trainer.ts` 新增 `connectionAndModel`。
   - 测试：新增 `LocalConfigForm.test.tsx`（折叠行为 4 例）；`RemoteConfigForm.test.tsx` 新增 minimal/bare 形态 5 例；`TrainerPage.test.tsx` 更新 RemoteConfigForm mock 并新增折叠关系断言 2 例。前端 vitest 全量 67 文件 547 例全过；Linux 验证（staged）通过（仅对照既有环境失败）。
+## 2026-12-10 (329)
+
+- fix(trainer): 一键获取补上手填用户名验证并记住的闭环（Issue #688）
+  - `web_ui/backend/routers/trainer.py`：`/mypc/client-info` 请求体新增可选 `username`——用户手填用户名时直接用它 + 密码做 SSH 验证（不再用主机名推导候选），成功返回远程 whoami 并 `save_known_host` 写入连接记忆（绝不存密码）；主机名推导命中的验证成功同样会记住，之后一键获取直接命中连接记忆。
+  - `web_ui/frontend/src/services/api.ts` / `RemoteConfigForm.tsx`：一键获取把当前用户名框的值传给后端；`auth_failed` 按是否手填过用户名区分文案（新增 `trainer.autoFillAuthFailedUser`）；`trainer.autoFillNoUser` 提示补充「手动填好用户名再点一次一键获取即可验证并记住」（zh/en 同步）。
+  - 测试：后端 `test_trainer_mypc_clientinfo.py` 新增 2 例（手填用户名验证成功并写入记忆 / 验证失败不写入）；前端 `RemoteConfigForm.test.tsx` 新增 2 例（验证成功填入 whoami 并提示 / 验证失败专用文案）。
+  - 实测：车端以 lyt + 正确密码 SSH 登录该 Mac（192.168.3.41 / 192.168.3.33）均成功 whoami=lyt；后端 37 passed，前端 67 files / 527 passed，生产构建通过。
+
 ## 2026-12-10 (328)
 
 - fix(trainer): 局域网主机一键获取不再把主机名重名后缀数字当用户名（Issue #681）

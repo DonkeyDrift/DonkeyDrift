@@ -116,7 +116,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFillLoopback':
       '检测到你在本机浏览器打开页面——请在目标电脑（Mac/Windows）的浏览器里打开本页面，再点一键获取。',
     'trainer.autoFillNoUser':
-      '无法自动获取用户名：在 Mac 上打开“终端”输入 whoami 查看，或查看 系统设置 → 用户与群组。',
+      '无法自动获取用户名：在 Mac 上打开“终端”输入 whoami 查看（或 系统设置 → 用户与群组），手动填好用户名再点一次「一键获取」即可验证并记住。',
     'trainer.autoFillFailed': '获取失败，请检查网络后重试，或手动填写。',
     'trainer.autoFillNeedPassword':
       '请先填写密码再点一键获取——需要用密码登录验证才能拿到准确用户名。',
@@ -129,6 +129,8 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.copied': '已复制',
     'trainer.autoFillAuthFailed':
       '用该密码未能通过任何候选用户名的验证——请确认密码正确后重试。',
+    'trainer.autoFillAuthFailedUser':
+      '该用户名和密码未能通过验证——请确认用户名和密码正确后重试。',
     'trainer.autoFillFromHistory': '已从连接记录填入这台电脑的信息（密码需手填）。',
     'trainer.remoteDirBase': '远程目录基路径',
     'trainer.pythonPath': 'Python 路径',
@@ -294,7 +296,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFillLoopback':
       'Local browser detected. Open this page in a browser on the target computer (Mac/Windows), then click Detect.',
     'trainer.autoFillNoUser':
-      'Could not detect the username. On the Mac, open Terminal and run `whoami`, or check System Settings → Users & Groups.',
+      'Could not detect the username. On the Mac, open Terminal and run `whoami` (or check System Settings → Users & Groups), fill it in, then click Detect again to verify and remember it.',
     'trainer.autoFillFailed': 'Detection failed. Check the network and retry, or fill it in manually.',
     'trainer.autoFillNeedPassword': 'Fill in the password first — accurate username detection verifies by logging in.',
     'trainer.autoFillVerified': 'Verified and filled in: {value}',
@@ -305,6 +307,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.copyCommand': 'Copy',
     'trainer.copied': 'Copied',
     'trainer.autoFillAuthFailed': 'No candidate username passed verification with this password — check the password and retry.',
+    'trainer.autoFillAuthFailedUser': 'This username and password failed verification — check both and retry.',
     'trainer.autoFillFromHistory': 'Connection details filled in from the saved record (password still needs to be entered).',
     'trainer.remoteDirBase': 'Remote Dir Base',
     'trainer.pythonPath': 'Python Path',

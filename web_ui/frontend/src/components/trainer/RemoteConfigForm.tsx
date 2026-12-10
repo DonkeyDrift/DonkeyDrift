@@ -84,7 +84,7 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
     setAllHint2(null);
     setShowSshGuide(false);
     try {
-      const info = await getMyPcClientInfo(password || undefined);
+      const info = await getMyPcClientInfo(password || undefined, user.trim() || undefined);
       if (info.is_loopback || !info.ip) {
         setAllHint({ text: t('trainer.autoFillLoopback'), className: 'text-amber-400' });
         return;
@@ -115,7 +115,10 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         setAllHint2({ text: t('trainer.autoFillNoSsh'), className: 'text-amber-400' });
         setShowSshGuide(true);
       } else if (info.ssh === 'auth_failed') {
-        setAllHint2({ text: t('trainer.autoFillAuthFailed'), className: 'text-red-400' });
+        setAllHint2({
+          text: t(user.trim() ? 'trainer.autoFillAuthFailedUser' : 'trainer.autoFillAuthFailed'),
+          className: 'text-red-400',
+        });
       } else {
         setAllHint2({ text: t('trainer.autoFillNoUser'), className: 'text-amber-400' });
       }

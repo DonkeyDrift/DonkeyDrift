@@ -1,9 +1,15 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, fireEvent, screen } from '@testing-library/react';
+import { render, fireEvent, screen, waitFor } from '@testing-library/react';
 import { LanguageProvider } from '@/i18n';
+import { getMyPcClientInfo, getMyPcKnownHosts } from '@/services/api';
 import { RemoteConfigForm } from './RemoteConfigForm';
+
+vi.mock('@/services/api', () => ({
+  getMyPcClientInfo: vi.fn(),
+  getMyPcKnownHosts: vi.fn(),
+}));
 
 const renderForm = (props = {}) =>
   render(
@@ -183,5 +189,60 @@ describe('RemoteConfigForm 高级选项内嵌模式（bare）', () => {
     fireEvent.change(userInput!, { target: { value: 'tony' } });
     expect(onHostChange).toHaveBeenCalledWith('192.168.1.9');
     expect(onUserChange).toHaveBeenCalledWith('tony');
+  });
+});
+
+describe('RemoteConfigForm 一键获取：手填用户名验证闭环', () => {
+  const mockedClientInfo = vi.mocked(getMyPcClientInfo);
+  const mockedKnownHosts = vi.mocked(getMyPcKnownHosts);
+
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    mockedClientInfo.mockReset();
+    mockedKnownHosts.mockReset();
+    mockedKnownHosts.mockResolvedValue([]);
+  });
+
+  it('手填用户名 + 密码验证通过：填入 whoami 用户名并提示已验证', async () => {
+    mockedClientInfo.mockResolvedValue({
+      ip: '192.0.2.10',
+      is_loopback: false,
+      hostname: 'MacBook Pro (2)',
+      username: 'lyt',
+      verified: true,
+      ssh: 'ok',
+    });
+    const onUserChange = vi.fn();
+    renderForm({ compact: true, user: 'lyt', password: 'secret', onUserChange });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+
+    await waitFor(() =>
+      expect(mockedClientInfo).toHaveBeenCalledWith('secret', 'lyt'));
+    await waitFor(() => expect(onUserChange).toHaveBeenCalledWith('lyt'));
+    expect(
+      await screen.findByText('Verified and filled in: lyt')
+    ).toBeTruthy();
+  });
+
+  it('手填用户名验证失败：显示用户名+密码专用提示', async () => {
+    mockedClientInfo.mockResolvedValue({
+      ip: '192.0.2.10',
+      is_loopback: false,
+      hostname: 'MacBook Pro (2)',
+      username: 'lyt',
+      verified: false,
+      ssh: 'auth_failed',
+    });
+    renderForm({ compact: true, user: 'lyt', password: 'secret' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+
+    expect(
+      await screen.findByText(
+        'This username and password failed verification — check both and retry.'
+      )
+    ).toBeTruthy();
   });
 });

@@ -393,10 +393,11 @@ export interface MyPcClientInfo {
   ssh: string; // '' | 'ok' | 'auth_failed' | 'unreachable'
 }
 
-export async function getMyPcClientInfo(password?: string): Promise<MyPcClientInfo> {
+export async function getMyPcClientInfo(password?: string, username?: string): Promise<MyPcClientInfo> {
   // POST + JSON body（而非 GET query）：密码绝不进访问日志
   const response = await api.post('/trainer/mypc/client-info', {
     password: password || '',
+    username: username || '',
   });
   return response.data;
 }
