@@ -43,22 +43,6 @@ export const common: { zh: Record<string, string>; en: Record<string, string> } 
     // GitHubLink
     'common.githubLink.label': 'DonkeyDrifter GitHub 仓库',
     // EnterButtons
-    'common.enterButtons.kimiCodeWeb': 'Kimi Code Web',
-    'common.enterButtons.kimiCodeWebTitle': '启动 kimi 并在新标签页打开 Kimi Code Web',
-    'common.enterButtons.kimiCodeWebStarting': '启动中…',
-    'common.enterButtons.kimiCodeWebFailed': '打开 Kimi Code Web 失败：{message}',
-    'common.enterButtons.kimiCodeWebNetworkError': '网络错误或请求超时（kimi 冷启动较慢，可稍后重试）',
-    'common.enterButtons.dsh': 'DeepSeek Harness',
-    'common.enterButtons.dshTitle': '启动 dsh 并在新标签页打开 DeepSeek Harness',
-    'common.enterButtons.dshStarting': '启动中…',
-    'common.enterButtons.dshFailed': '打开 DeepSeek Harness 失败：{message}',
-    'common.enterButtons.dshNetworkError': '网络错误或请求超时，可稍后重试',
-    'common.enterButtons.zcode': 'ZCode',
-    // ZCode 入口为远程控制链接（凭证仅存 localStorage，不入库）；点击时用已存
-    // sid/hash 现拼带全新 t 的链接（旧 t 会"手机连接已失效"），复制后直接打开
-    'common.enterButtons.zcodeTitle': '单击打开 ZCode 远程控制（自动复制链接），双击更新链接',
-    'common.enterButtons.zcodePrompt': '请粘贴 ZCode 桌面端「复制链接」给出的完整远控链接（形如 https://zcode.z.ai/remote/v4?sid=…&hash=…）',
-    'common.enterButtons.zcodeInvalid': '链接无效：必须是桌面端复制的完整链接（含 sid 与 hash 参数），未保存',
     'common.enterButtons.donkey': 'Donkey',
     'common.enterButtons.donkeyTitle': '打开 Donkey 菜单页',
     'common.enterButtons.drifterConsole': 'Drifter Console',
@@ -121,23 +105,6 @@ export const common: { zh: Record<string, string>; en: Record<string, string> } 
     // GitHubLink
     'common.githubLink.label': 'DonkeyDrifter on GitHub',
     // EnterButtons
-    'common.enterButtons.kimiCodeWeb': 'Kimi Code Web',
-    'common.enterButtons.kimiCodeWebTitle': 'Start kimi and open Kimi Code Web in a new tab',
-    'common.enterButtons.kimiCodeWebStarting': 'Starting…',
-    'common.enterButtons.kimiCodeWebFailed': 'Failed to open Kimi Code Web: {message}',
-    'common.enterButtons.kimiCodeWebNetworkError': 'Network error or request timed out (kimi starts slowly, please retry)',
-    'common.enterButtons.dsh': 'DeepSeek Harness',
-    'common.enterButtons.dshTitle': 'Start dsh and open DeepSeek Harness in a new tab',
-    'common.enterButtons.dshStarting': 'Starting…',
-    'common.enterButtons.dshFailed': 'Failed to open DeepSeek Harness: {message}',
-    'common.enterButtons.dshNetworkError': 'Network error or request timed out, please retry',
-    'common.enterButtons.zcode': 'ZCode',
-    // The ZCode entry opens the Remote Control link (a credential kept only in localStorage,
-    // never in the repo); each click rebuilds the link with a fresh `t` (stale `t` shows
-    // "Mobile Connection Invalid"), copies it, then opens it directly
-    'common.enterButtons.zcodeTitle': 'Click to open ZCode Remote Control (link auto-copied), double-click to update the link',
-    'common.enterButtons.zcodePrompt': 'Paste the full Remote Control link from the ZCode desktop "Copy link" button (e.g. https://zcode.z.ai/remote/v4?sid=…&hash=…)',
-    'common.enterButtons.zcodeInvalid': 'Invalid link: must be the full link copied from the desktop app (with sid and hash params) — not saved',
     'common.enterButtons.donkey': 'Donkey',
     'common.enterButtons.donkeyTitle': 'Open the Donkey menu page',
     'common.enterButtons.drifterConsole': 'Drifter Console',
