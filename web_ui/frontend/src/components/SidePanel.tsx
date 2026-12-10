@@ -46,8 +46,10 @@ export const SidePanel: React.FC = () => {
           </button>
         </div>
 
-        {/* Panel Content — inside overflow-hidden area */}
-        <div className="h-full bg-zinc-900 border-r border-zinc-800 shadow-float overflow-y-auto overflow-x-hidden">
+        {/* Panel Content — inside overflow-hidden area。
+            收起（w-0）时去掉右边框与浮层阴影：0 宽元素仍会画出 1px 竖线
+            （深色主题 rgba(255,255,255,0.07)、浅色主题 line-soft），左侧残留白线（#676） */}
+        <div className={`h-full bg-zinc-900 overflow-y-auto overflow-x-hidden ${isLoadersOpen ? 'border-r border-zinc-800 shadow-float' : ''}`}>
           <div className={`p-6 space-y-6 transition-opacity duration-300 ${isLoadersOpen ? 'opacity-100' : 'opacity-0'}`}>
             {isLoadersOpen && (
               <>
