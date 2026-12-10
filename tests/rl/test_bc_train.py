@@ -47,6 +47,14 @@ def test_split_by_episode_no_leak(bc_data_dir):
     assert train_mask.sum() + val_mask.sum() == len(meta)
 
 
+def test_split_by_episode_single_episode_rejected():
+    """#664：单局数据集必须显式拒绝——旧逻辑把唯一一局全分给 val，
+    训练集为空且静默导出未训练模型（self-check 只验灌权不验质量）。"""
+    meta = np.zeros((10, 1), dtype=np.float32)  # 10 帧全属 ep 0
+    with pytest.raises(ValueError):
+        bc_train.split_by_episode(meta)
+
+
 def test_state_bc_architecture_matches_sb3():
     """镜像对位:StateBC trunk/head 形状 == SB3 MlpPolicy 实际层。"""
     from stable_baselines3 import PPO
