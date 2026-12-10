@@ -537,13 +537,15 @@ class PS4Joystick(Joystick):
             0x139 : 'R1',
             0x136 : 'L2',
             0x137 : 'R2',
-            0x13a : 'L3',
-            0x13b : 'R3',
-
-            0x13d : 'pad',
             0x13a : 'share',
             0x13b : 'options',
             0x13c : 'PS',
+
+            # Linux input event codes: BTN_THUMBL=0x13d, BTN_THUMBR=0x13e.
+            # The old map reused 0x13a/0x13b for L3/R3, so the later
+            # share/options entries silently overwrote them.
+            0x13d : 'L3',
+            0x13e : 'R3',
         }
 
 
