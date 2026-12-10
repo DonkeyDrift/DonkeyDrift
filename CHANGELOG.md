@@ -6,32 +6,14 @@
   - `donkeycar/launcher/server.py`：Donkey 菜单（:8090）删除 11 号 Kimi Code Web 与 12 号 DeepSeek Harness 整项——menuItems、ddHidden 渲染守卫、selectItem 接线、页面内 launchKimiCodeWeb/launchDshWeb JS、overlay 文案与「数字键 1-12」帮助说明全部移除（编号 1-10 不递补）；6/7 号 DD 内嵌占位行逻辑保留；后端 launch 端点（/api/launch/kimi-code-web、/api/launch/dsh 等）保留不受影响。
   - 验证：前端 66 files / 512 passed + 生产构建通过；launcher 相关 pytest 215 passed。
 
-## 2026-12-10 (329)
+## 2026-12-10 (331)
 
-- feat(webui): Trainer 训练入口精简——局域网主机/车载电脑把低频字段折叠进「高级选项」（Issue #679）
-  - **局域网主机（mypc）**：可见卡片只保留「密码 + 一键获取」及只读目标摘要（`user@host`，主机已获取时展示）；IP、用户名、SSH 私钥路径、模型名称/类型全部折叠进已有「高级选项」折叠框（默认收起），新增「连接与模型」分区承载。host/user/python_path/remote_dir_base 仍由一键获取/连接记忆/环境检测自动填充，开始训练前的环境检测流程不变。
-  - **车载电脑（local）**：模型名称、模型类型、迁移模型移入表单内「高级选项」折叠区（与训练超参数同区，`advancedEnabled` 语义与 myconfig.py 写入行为不变）；可见部分只剩 Tub 选择器与工作目录提示。
-  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：新增 `minimal`（只留密码+一键获取+目标摘要）与 `bare`（无外壳字段块，嵌高级选项）两种形态，原 compact/完整形态与云端 tab 不变；`web_ui/frontend/src/pages/TrainerPage.tsx`：mypc 可见卡片改 minimal、高级选项嵌 bare 表单；`web_ui/frontend/src/components/trainer/LocalConfigForm.tsx`：模型字段并入高级选项折叠区；`web_ui/frontend/src/i18n/messages/trainer.ts` 新增 `connectionAndModel`。
-  - 测试：新增 `LocalConfigForm.test.tsx`（折叠行为 4 例）；`RemoteConfigForm.test.tsx` 新增 minimal/bare 形态 5 例；`TrainerPage.test.tsx` 更新 RemoteConfigForm mock 并新增折叠关系断言 2 例。前端 vitest 全量 67 文件 547 例全过；Linux 验证（staged）通过（仅对照既有环境失败）。
-## 2026-12-10 (329)
-
-- fix(trainer): 一键获取补上手填用户名验证并记住的闭环（Issue #688）
-  - `web_ui/backend/routers/trainer.py`：`/mypc/client-info` 请求体新增可选 `username`——用户手填用户名时直接用它 + 密码做 SSH 验证（不再用主机名推导候选），成功返回远程 whoami 并 `save_known_host` 写入连接记忆（绝不存密码）；主机名推导命中的验证成功同样会记住，之后一键获取直接命中连接记忆。
-  - `web_ui/frontend/src/services/api.ts` / `RemoteConfigForm.tsx`：一键获取把当前用户名框的值传给后端；`auth_failed` 按是否手填过用户名区分文案（新增 `trainer.autoFillAuthFailedUser`）；`trainer.autoFillNoUser` 提示补充「手动填好用户名再点一次一键获取即可验证并记住」（zh/en 同步）。
-  - 测试：后端 `test_trainer_mypc_clientinfo.py` 新增 2 例（手填用户名验证成功并写入记忆 / 验证失败不写入）；前端 `RemoteConfigForm.test.tsx` 新增 2 例（验证成功填入 whoami 并提示 / 验证失败专用文案）。
-  - 实测：车端以 lyt + 正确密码 SSH 登录该 Mac（192.168.3.41 / 192.168.3.33）均成功 whoami=lyt；后端 37 passed，前端 67 files / 527 passed，生产构建通过。
-
-## 2026-12-10 (328)
-
-- fix(trainer): 局域网主机一键获取不再把主机名重名后缀数字当用户名（Issue #681）
-  - `web_ui/backend/routers/trainer.py`：`_guess_username`/`_username_candidates` 跳过纯数字词元——Mac 与其它设备 mDNS 重名被系统追加 `(2)` 时，此前把 `2` 当唯一候选用户名去 SSH 登录，正确密码也全部验证失败、前端误报「密码错误」；修复后候选为空则跳过 SSH 验证（`ssh` 空串），前端走「无法自动获取用户名」引导（`trainer.autoFillNoUser`），手填用户名后由 known-hosts 连接记忆接管。
-  - `web_ui/backend/tests/test_trainer_mypc_clientinfo.py`：新增 3 个回归用例（重名后缀无候选 / 字母+数字混合保留字母候选 / 无候选不发起 SSH 验证）。
-  - 实测：本机 mDNS 名 `MacBook Pro (2)`，账号 `lyt` + 正确密码 SSH 成功而候选 `2` 必然失败；修复后该场景不再发起 SSH、不再弹红字。
-
-- fix(trainer): 密码框恒为 type=text + CSS 遮罩，根治 Safari 保存/强密码提示（Issue #682）
-  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：密码框不再用 `type=password`（Safari 对「用户名+密码」启发式必然弹存储/强密码提示，无视 autocomplete）；恒为 `type=text`，隐藏态挂 `[-webkit-text-security:disc]` 遮罩（Safari/Chromium），`CSS.supports` 不支持的浏览器回退 `type=password` 保隐私；`autocomplete` 改 `off`，保留 `data-1p-ignore`/`data-lpignore`/`data-form-type="other"` 与眼睛显隐切换，不新增依赖。
-  - `RemoteConfigForm.test.tsx`：原 new-password 断言改为遮罩路径（type=text + 遮罩类）与 Firefox 回退路径两条。
-  - 验证：前端 66 files / 538 passed；生产构建通过，`TrainerPage` 产物含 `webkit-text-security:disc`、不再含 `new-password`。
+- refactor(webui): 精简 DD / Drive / DC 页面冗余文案——长说明压成单句（文案类重构，直接处理）
+  - `web_ui/frontend/src/i18n/messages/drive.ts`：`drive.simModeHint` 删除画质/帧率档解释、实测数字与 NN 输入说明，仅保留「改选即保存，重启驾驶后生效。」；`drive.virtualJoystickSubtitle`（驾驶控制：… → 摇杆 / 键盘 / 手柄 / 陀螺仪）、`drive.simCollectHint`、`drive.bridgeConfirmToBridgeBody` 同步精简。
+  - `web_ui/frontend/src/i18n/messages/{console,driveviz,trainer,tublibrary,tubeditor,harness,aiconfig}.ts`：DEV 模式弹窗说明、SSH 环境修复指引（一键获取/终端命令）、NPU 转换提示、录制库刷新 tooltip、AI 筛选说明、Harness 更新确认、AI 配置副标题等长文案精简为短句，zh/en 同步。
+  - 测试：`VideoStream.test.tsx` / `TubLibrary.test.tsx` 两处文案断言随新文案更新。
+  - 验证：前端 67 files / 527 passed；`tsc --noEmit` 通过。
+  - DC（Drifter Console，Firmware 仓库）同批精简并升 v1.10.41。
 
 ## 2026-12-10 (327)
 

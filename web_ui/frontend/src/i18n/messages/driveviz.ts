@@ -14,9 +14,9 @@ export const driveviz: { zh: Record<string, string>; en: Record<string, string> 
     'driveViz.carOfflineWaiting': '车端离线：等待 DriveApiBridge 连接到 /api/drive/ws?role=car',
     'driveViz.connectingCamera': '正在连接摄像头...',
     'driveViz.cameraNotConnected': '摄像头未连接',
-    'driveViz.multiCarWarning': '检测到多个车端进程抢占连接：请关闭多余的 manage.py drive 进程后等待自动恢复',
+    'driveViz.multiCarWarning': '多个车端进程抢占连接：关闭多余的 manage.py drive 进程，等待自动恢复',
     'driveViz.renderThrottle': '渲染降频',
-    'driveViz.renderThrottleTooltip': '浏览器接收帧率正常但呈现帧率过低，可能因标签页后台、窗口遮挡或省电策略。请保持页面前台可见并开启硬件加速。',
+    'driveViz.renderThrottleTooltip': '接收帧率正常但呈现过低：可能因标签页后台、窗口遮挡或省电策略。保持页面在前台并开启硬件加速。',
     'driveViz.diagnostic': '诊断',
     'driveViz.fpsContentTooltip': '内容帧率 {content}fps（源出帧）；与呈现帧率不一致说明轨道在补重复帧（如模拟器只出 60 帧而声明 120）',
     // TelemetryChart
@@ -71,9 +71,9 @@ export const driveviz: { zh: Record<string, string>; en: Record<string, string> 
     'driveViz.carOfflineWaiting': 'Car offline: waiting for DriveApiBridge to connect to /api/drive/ws?role=car',
     'driveViz.connectingCamera': 'Connecting to camera...',
     'driveViz.cameraNotConnected': 'Camera not connected',
-    'driveViz.multiCarWarning': 'Multiple drive processes are fighting for the car connection: stop the extra manage.py drive process and wait for auto recovery',
+    'driveViz.multiCarWarning': 'Multiple drive processes are fighting for the car connection: stop the extra manage.py drive process; auto-recovery follows',
     'driveViz.renderThrottle': 'Render throttled',
-    'driveViz.renderThrottleTooltip': 'Browser receives frames at full rate but presents slowly. Keep the tab visible, avoid window occlusion, and enable hardware acceleration.',
+    'driveViz.renderThrottleTooltip': 'Receives frames at full rate but presents slowly: tab background, window occlusion, or power saving. Keep the tab visible and enable hardware acceleration.',
     'driveViz.diagnostic': 'DIAG',
     'driveViz.fpsContentTooltip': 'Content {content} fps (source); divergence means the track is padding repeat frames (e.g. sim emits 60 but track declares 120)',
     // TelemetryChart

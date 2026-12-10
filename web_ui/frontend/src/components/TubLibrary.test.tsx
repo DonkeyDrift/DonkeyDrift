@@ -1268,7 +1268,7 @@ describe('TubLibrary multi-select session filter', () => {
     expect(state.activeSessionRecords.map((r) => r['cam/image_array'])).toEqual([
       'cam_d0.jpg', 'cam_d1.jpg', 'cam_d2.jpg', 'cam_x0.jpg', 'cam_x1.jpg',
     ]);
-    expect(screen.getByText('跨 Tub 选择：编辑器为只读合并视图，编辑帧请切回单个 Tub')).toBeInTheDocument();
+    expect(screen.getByText('跨 Tub 选择：编辑器只读，编辑帧请切回单个 Tub')).toBeInTheDocument();
     // 播放器仍播合并序列（time-asc：B 3 帧 + A 2 帧 = 5 帧）
     await waitFor(() => {
       expect(screen.getByText(/1 \/ 5/)).toBeInTheDocument();

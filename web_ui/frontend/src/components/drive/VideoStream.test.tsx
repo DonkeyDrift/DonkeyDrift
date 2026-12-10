@@ -288,7 +288,7 @@ describe('VideoStream', () => {
     render(<VideoStream />);
 
     await waitFor(() => {
-      expect(screen.getByText('检测到多个车端进程抢占连接：请关闭多余的 manage.py drive 进程后等待自动恢复')).toBeInTheDocument();
+      expect(screen.getByText('多个车端进程抢占连接：关闭多余的 manage.py drive 进程，等待自动恢复')).toBeInTheDocument();
     });
     vi.unstubAllGlobals();
   });
