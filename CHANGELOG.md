@@ -4,6 +4,14 @@
   - `web_ui/frontend/src/pages/DrivePage.tsx`：`DriveTargetCard` 与 `DriftCard` 由上下堆叠改为宽屏（xl）2:3 分栏并排（漂移卡在右、留宽给相机接入表单），窄屏保持堆叠；模拟器目标不显示漂移卡时工具条独占整行；手柄桥卡仍为下方整行。
   - 验证：`DriftCard`/`DriveTargetCard` 测试 35 passed；`tsc --noEmit` 通过。
 
+- fix(webui): Drive 页回退曲线叠加布局——画面恢复 640 钳制、曲线恒叠加画面上（Issue #690）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：回退 #675——恢复 `DRIVE_VIDEO_MAX_WIDTH_PX` 与「按流原生像素」宽度上限（实车 320 源显示 640，不再铺满视频列）。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：曲线恒叠加在画面上（删除宽屏下置面板分支与 `CURVE_OVERLAY_MAX_W`）；曲线浮层与全屏按钮重新锚定 640 画面包装层（`max-w-[640px] mx-auto`），不再伸进两侧黑边；图例保持视频下方。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：恢复宽度钳制断言（320~640 / 原生像素 1280）。
+- fix(webui): Trainer 本机标签全角括号改半角「本机 (Mac)」（Issue #691）
+  - `web_ui/frontend/src/i18n/messages/trainer.ts` / `ModeTabs.tsx`：`本机（{os}）` → `本机 ({os})`，注释与测试断言同步。
+- 验证：前端 67 files / 527 tests 全绿；tsc 与生产构建通过；浏览器实测（1200px 视口）画面 640×480 居中、曲线浮层 616px 锚定画面内、标签显示「This PC (Mac)」。
+
 ## 2026-12-10 (330)
 
 - fix(web): 移除 DD 顶栏与 Donkey 菜单的 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #668）
