@@ -123,6 +123,34 @@ class Interpreter(ABC):
         return type(self).__name__
 
 
+def _model_input_names(model) -> list:
+    """Keras 2/3 兼容的模型输入名列表。
+
+    Keras 2 的 Functional 模型有 ``input_names``；Keras 3 只有 ``inputs``
+    （KerasTensor 列表，仍带 ``name`` 属性）。取不到名字时用序号兜底，
+    保证 zip(input_keys, ...) 键数量与输入一致。
+    """
+    names = getattr(model, 'input_names', None)
+    if names is not None:
+        return list(names)
+    return [
+        getattr(t, 'name', None) or f'input_{i}'
+        for i, t in enumerate(model.inputs)
+    ]
+
+
+def _model_output_names(model) -> list:
+    """Keras 2/3 兼容的模型输出名列表（Keras 3 无 input_names 但有
+    output_names；这里同样做防御式回退，防未来版本再变）。"""
+    names = getattr(model, 'output_names', None)
+    if names is not None:
+        return list(names)
+    return [
+        getattr(t, 'name', None) or f'output_{i}'
+        for i, t in enumerate(model.outputs)
+    ]
+
+
 class KerasInterpreter(Interpreter):
 
     def __init__(self):
@@ -141,8 +169,8 @@ class KerasInterpreter(Interpreter):
         if type(output_shape) is not list:
             output_shape = [output_shape]
 
-        self.input_keys = self.model.input_names
-        self.output_keys = self.model.output_names
+        self.input_keys = _model_input_names(self.model)
+        self.output_keys = _model_output_names(self.model)
         self.shapes = (dict(zip(self.input_keys, input_shape)),
                        dict(zip(self.output_keys, output_shape)))
 
@@ -329,8 +357,8 @@ class TensorRT(Interpreter):
             if ext == '.savedmodel':
                 # first load tf model format to extract input and output keys
                 model = tf.keras.models.load_model(model_path, compile=False)
-                self.input_keys = model.input_names
-                self.output_keys = model.output_names
+                self.input_keys = _model_input_names(model)
+                self.output_keys = _model_output_names(model)
                 converter \
                     = trt.TrtGraphConverterV2(input_saved_model_dir=model_path)
                 self.graph_func = converter.convert()
