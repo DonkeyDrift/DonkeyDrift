@@ -499,3 +499,18 @@ class TestLaunchDriveWithModel:
         assert result["status"] == "launched"
         car_cmd = popen.call_args_list[0].args[0]
         assert "--model" not in car_cmd
+
+
+class TestLaunchDriveHtml:
+    """跳转页握手契约（issue #669：跨端口 Referer 卡 DD Cookie 通行）。"""
+
+    def test_launch_drive_page_declares_no_referrer(self):
+        # 跳转页 → DD（:8000）的顶级导航不携带 Referer，避免 8090 源
+        # 被 DD 判为跨站而拒掉仅凭 Cookie 的后续请求
+        assert '<meta name="referrer" content="no-referrer">' in \
+            launcher_server.LAUNCH_DRIVE_HTML
+
+    def test_launch_drive_page_swaps_localhost_for_entry_host(self):
+        # 返回 URL 是 localhost 起头，页面跳转前换成当前 hostname
+        assert "d.url.replace('localhost',window.location.hostname)" in \
+            launcher_server.LAUNCH_DRIVE_HTML
