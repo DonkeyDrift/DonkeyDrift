@@ -52,10 +52,9 @@ const DOCK_MIN_SCALE = 0.62;
 const DOCK_MIN_VIDEO_W = 320;
 const DOCK_OVERLAY_OPACITY = 0.4; // 悬浮模式面板整体不透明度（设计方案确认值）
 
-// 遥测曲线单图布局：视频列实测宽度低于该值时曲线叠加回画面上（宽屏默认下置面板）。
-// 低于该列宽时下置面板与视频叠加过挤，叠加比下置更省竖向空间；全屏恒为叠加。
-// 画面/曲线已随列拉伸铺满（#675），该阈值不再与任何宽度钳制对齐，仅为布局切换点。
-const CURVE_OVERLAY_MAX_W = 640;
+// 遥测曲线恒叠加在摄像头画面上（#690 回退 #675）：画面过大时下置面板超出首屏，
+// 叠加可让画面与曲线同屏查看；全屏同样叠加。图例仍放视频下方保持可操作。
+
 
 export const DrivePage = React.memo(function DrivePage({ active = true }: DrivePageProps) {
   const { t, lang } = useTranslation();
@@ -181,9 +180,8 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   // 悬浮模式下面板顶对齐视频顶：实测工具栏高度让过（工具栏 mb-4 = 16px 间距）
   const [driveToolbarRef, driveToolbarH] = useElementHeight<HTMLDivElement>();
   const [fullscreen, setFullscreen] = useState(false);
-  // 视频容器：ref 供原生全屏用，实测宽度驱动曲线下置/叠加布局切换（与 dockOverlay 同模式，
-  // 不依赖 window.innerWidth，规避页面留白/滚动条偏差）
-  const [videoContainerRef, videoContainerW] = useElementWidth<HTMLDivElement>();
+  // 视频容器：ref 供原生全屏用（曲线恒叠加后无需再观测列宽切换布局，#690）
+  const [videoContainerRef] = useElementWidth<HTMLDivElement>();
   // 曲线显隐（合并单图后统一一套，不再分转向/油门两组）：默认核心驾驶信号，
   // 陀螺仪/加速度 6 条默认关、由图例勾选开启，避免单图 12 条线过密
   const [curveVisibleKeys, setCurveVisibleKeys] = useState<Set<string>>(
@@ -209,8 +207,8 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
     setCurveVisibleKeys(select ? new Set(CURVES.map((c) => c.key as string)) : new Set());
   }, []);
 
-  // 曲线布局模式：默认下置面板；视频列实测宽不足 CURVE_OVERLAY_MAX_W 或全屏时叠加到画面上
-  const curveOverlay = fullscreen || videoContainerW < CURVE_OVERLAY_MAX_W;
+  // 曲线布局模式：恒叠加在画面上（#690 回退 #675 的宽屏下置布局）
+  const curveOverlay = true;
 
   const toggleFullscreen = useCallback(() => {
     const el = videoContainerRef.current;
@@ -482,16 +480,25 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
 
   return (
     <div className="space-y-4">
-      <DriveTargetCard
-        target={driveTarget}
-        carOnline={carState.online}
-        simConnected={simConnected}
-        onSelectTarget={setManualTarget}
-      />
+      {/* 驾驶目标工具条 + 第三视角漂移卡：宽屏并排（漂移卡在真车/模拟器选择框右边，
+          2:3 分栏给漂移相机表单留宽），窄屏上下堆叠；模拟器目标不显示漂移卡时工具条独占整行 */}
+      <div
+        className={cn(
+          'grid grid-cols-1 items-start gap-4',
+          driveTarget !== 'sim' && 'xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]',
+        )}
+      >
+        <DriveTargetCard
+          target={driveTarget}
+          carOnline={carState.online}
+          simConnected={simConnected}
+          onSelectTarget={setManualTarget}
+        />
+        {/* 模式卡随目标切换：真车/未知显示漂移卡；模拟器采集移到右侧抽屉把手（虚拟摇杆下侧） */}
+        {driveTarget !== 'sim' && <DriftCard />}
+      </div>
       {/* 手柄桥模式：仅真车目标下显示（ESP32 双槽位 车固件 ↔ RC_BLE_Bridge 切换） */}
       {driveTarget === 'car' && <GamepadBridgeCard />}
-      {/* 模式卡随目标切换：真车/未知显示漂移卡；模拟器采集移到右侧抽屉把手（虚拟摇杆下侧） */}
-      {driveTarget !== 'sim' && <DriftCard />}
       {/* 视频 + 遥测 | 右侧抽屉：任何屏宽保持左右并排，抽屉右缘常驻、随宽度连续缩放（008）；
           窄屏抽屉转悬浮半透明浮层，不再折叠到视频下方 */}
       <div ref={dockRowRef} className="relative flex flex-row items-start gap-3">
@@ -584,9 +591,9 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
           </div>
 
           {/* 摄像头：画面比例跟随视频固有宽高比（未知前回退 4:3），显示宽度按视频
-              原生像素自适应（VideoStream 内按 videoWidth/devicePixelRatio 计算），
-              全屏铺满；遥测曲线合并为单图——宽屏下置面板、窄屏叠加在画面下方
-              （curveOverlay 实测切换）；右下角为原生全屏放大 */}
+              原生像素自适应（VideoStream 内按 videoWidth/devicePixelRatio 计算，
+              上限 640 起）；全屏铺满；遥测曲线恒叠加在画面下方（#690）；
+              右下角为原生全屏放大 */}
           <div
             ref={videoContainerRef}
             className={cn(
@@ -595,12 +602,12 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
             )}
           >
             {/* 画面尺寸包装：圆角/曲线浮层/全屏按钮锚定在这层、跟随画面而非整块
-                黑底容器——画面铺满视频列后两者同宽（#675），按钮仍贴画面右下角；
+                黑底容器（#690 回退：画面恢复 640 钳制居中，浮层只盖画面、不伸进两侧黑边）；
                 全屏时该层撑满整屏，浮层与按钮行为与原先一致 */}
             <div
               className={cn(
-                'relative flex w-full items-center justify-center',
-                fullscreen ? 'h-full' : 'rounded-lg overflow-hidden',
+                'relative flex items-center justify-center mx-auto',
+                fullscreen ? 'h-full w-full' : 'w-full max-w-[640px] rounded-lg overflow-hidden',
               )}
             >
               {active ? (
@@ -631,22 +638,11 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
               </button>
             </div>
           </div>
-          {/* 曲线（合并单图）：宽屏为视频下方面板（内置图例 + 全选，宽度与视频列/画面对齐，#675）；
-              窄屏叠加在画面上，合并后的图例放视频下方保持可操作；全屏时无外部内容 */}
-          {curveOverlay ? (
-            !fullscreen && (
-              <div className="mt-3 shrink-0">
-                <TelemetryLegend visibleKeys={curveVisibleKeys} onToggle={toggleCurve} onToggleAll={setCurveAll} />
-              </div>
-            )
-          ) : (
-            <div className="mt-3 shrink-0 w-full">
-              <TelemetryChart
-                active={active}
-                visibleKeys={curveVisibleKeys}
-                onToggleCurve={toggleCurve}
-                onToggleAllCurves={setCurveAll}
-              />
+          {/* 曲线（合并单图）：恒叠加在画面上（#690）；合并后的图例放视频下方保持可操作；
+              全屏时无外部内容 */}
+          {!fullscreen && (
+            <div className="mt-3 shrink-0">
+              <TelemetryLegend visibleKeys={curveVisibleKeys} onToggle={toggleCurve} onToggleAll={setCurveAll} />
             </div>
           )}
         </div>
