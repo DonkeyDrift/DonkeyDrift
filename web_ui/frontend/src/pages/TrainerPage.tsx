@@ -23,7 +23,7 @@ import { ModelsList } from '../components/trainer/ModelsList';
 import { useTrainingJob } from '../hooks/useTrainingJob';
 import { useMyPcProbe } from '../hooks/useMyPcProbe';
 import { useTranslation } from '@/i18n';
-import { Cpu, Database, SlidersHorizontal } from 'lucide-react';
+import { Cpu, Database, Network, SlidersHorizontal } from 'lucide-react';
 
 const TRAINING_KEYS = [
   'BATCH_SIZE',
@@ -480,6 +480,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
                 titleKey="trainer.myPcTraining"
                 icon={<Cpu className="w-5 h-5" />}
                 compact
+                minimal
                 host={myPcForm.host}
                 onHostChange={(v) => {
                   myPcEditedRef.current = true;
@@ -511,6 +512,41 @@ export const TrainerPage = React.memo(function TrainerPage() {
                 title={t('trainer.advancedOptions')}
                 externalOpen={job?.status === 'running'}
               >
+                {/* 连接与模型：主机/用户名/私钥/模型字段折叠在此（minimal 卡片只留密码+一键获取） */}
+                <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
+                  <SectionCardTitle
+                    icon={<Network className="w-5 h-5" />}
+                    title={t('trainer.connectionAndModel')}
+                  />
+                  <RemoteConfigForm
+                    bare
+                    host={myPcForm.host}
+                    onHostChange={(v) => {
+                      myPcEditedRef.current = true;
+                      setMyPcForm((f) => ({ ...f, host: v }));
+                    }}
+                    user={myPcForm.user}
+                    onUserChange={(v) => {
+                      myPcEditedRef.current = true;
+                      setMyPcForm((f) => ({ ...f, user: v }));
+                    }}
+                    password={myPcForm.password}
+                    onPasswordChange={(v) => {
+                      myPcEditedRef.current = true;
+                      setMyPcForm((f) => ({ ...f, password: v }));
+                    }}
+                    remoteDirBase={myPcForm.remoteDirBase}
+                    onRemoteDirBaseChange={(v) => setMyPcForm((f) => ({ ...f, remoteDirBase: v }))}
+                    modelName={myPcForm.modelName}
+                    onModelNameChange={(v) => setMyPcForm((f) => ({ ...f, modelName: v }))}
+                    modelType={myPcForm.modelType}
+                    onModelTypeChange={(v) => setMyPcForm((f) => ({ ...f, modelType: v }))}
+                    pythonPath={myPcForm.pythonPath}
+                    onPythonPathChange={(v) => setMyPcForm((f) => ({ ...f, pythonPath: v }))}
+                    keyPath={myPcForm.keyPath}
+                    onKeyPathChange={(v) => setMyPcForm((f) => ({ ...f, keyPath: v }))}
+                  />
+                </div>
                 <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
                   <SectionCardTitle
                     icon={<Database className="w-5 h-5" />}

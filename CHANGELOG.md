@@ -1,3 +1,10 @@
+## 2026-12-10 (329)
+
+- feat(webui): Trainer 训练入口精简——局域网主机/车载电脑把低频字段折叠进「高级选项」（Issue #679）
+  - **局域网主机（mypc）**：可见卡片只保留「密码 + 一键获取」及只读目标摘要（`user@host`，主机已获取时展示）；IP、用户名、SSH 私钥路径、模型名称/类型全部折叠进已有「高级选项」折叠框（默认收起），新增「连接与模型」分区承载。host/user/python_path/remote_dir_base 仍由一键获取/连接记忆/环境检测自动填充，开始训练前的环境检测流程不变。
+  - **车载电脑（local）**：模型名称、模型类型、迁移模型移入表单内「高级选项」折叠区（与训练超参数同区，`advancedEnabled` 语义与 myconfig.py 写入行为不变）；可见部分只剩 Tub 选择器与工作目录提示。
+  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：新增 `minimal`（只留密码+一键获取+目标摘要）与 `bare`（无外壳字段块，嵌高级选项）两种形态，原 compact/完整形态与云端 tab 不变；`web_ui/frontend/src/pages/TrainerPage.tsx`：mypc 可见卡片改 minimal、高级选项嵌 bare 表单；`web_ui/frontend/src/components/trainer/LocalConfigForm.tsx`：模型字段并入高级选项折叠区；`web_ui/frontend/src/i18n/messages/trainer.ts` 新增 `connectionAndModel`。
+  - 测试：新增 `LocalConfigForm.test.tsx`（折叠行为 4 例）；`RemoteConfigForm.test.tsx` 新增 minimal/bare 形态 5 例；`TrainerPage.test.tsx` 更新 RemoteConfigForm mock 并新增折叠关系断言 2 例。前端 vitest 全量 67 文件 547 例全过；Linux 验证（staged）通过（仅对照既有环境失败）。
 ## 2026-12-10 (328)
 
 - fix(trainer): 局域网主机一键获取不再把主机名重名后缀数字当用户名（Issue #681）
