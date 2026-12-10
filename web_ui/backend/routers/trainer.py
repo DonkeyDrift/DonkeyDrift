@@ -117,11 +117,14 @@ class StopRequest(BaseModel):
 
 
 class MyPcClientInfoRequest(BaseModel):
-    """一键获取本机信息：密码仅用于 SSH 验证候选用户名。
+    """一键获取本机信息：密码仅用于 SSH 验证用户名。
 
     走 POST body 而非 GET query——query 会进访问日志，密码绝不能落日志。
+    用户手填的 username 可选：提供时直接用该用户名验证，
+    不再用主机名推导候选。
     """
     password: str = ""
+    username: str = ""
 
 
 # ------------------------------------------------------------------
@@ -495,9 +498,13 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
     loopback), candidate usernames are verified by real SSH login:
     `verified` is True only on success (username then comes from remote
     `whoami`), and `ssh` reports 'ok' / 'auth_failed' / 'unreachable'
-    ('' when not attempted).
+    ('' when not attempted). A user-provided `username` takes precedence
+    over hostname-derived candidates, and a successful verification is
+    remembered via save_known_host so later one-click fills hit the
+    connection memory.
     """
     password = body.password
+    provided_username = body.username.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         ip = forwarded.split(",")[0].strip()
@@ -521,7 +528,10 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
     verified = False
     ssh = ""
 
-    candidates = _username_candidates(hostname, username) if hostname else []
+    if provided_username:
+        candidates = [provided_username]
+    else:
+        candidates = _username_candidates(hostname, username) if hostname else []
     if password and ip and not is_loopback and candidates:
         try:
             verified_name, ssh = await asyncio.wait_for(
@@ -531,6 +541,8 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
             if ssh == "ok" and verified_name:
                 username = verified_name
                 verified = True
+                # 验证通过即记住这台电脑（不存密码），之后一键获取直接命中连接记忆。
+                save_known_host(ip, verified_name)
         except Exception:
             verified = False
             ssh = ""

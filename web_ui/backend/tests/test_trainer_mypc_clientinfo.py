@@ -177,6 +177,52 @@ def test_client_info_unreachable_aborts_verification():
     assert len(captured) == 1
 
 
+def test_client_info_provided_username_verified_and_remembered():
+    """用户手填用户名 + 密码验证通过：返回 whoami、verified=True 并写入连接记忆。"""
+    captured = []
+    with _build_client() as client, \
+         patch("routers.trainer._mdns_name_for_ip", return_value="MacBook Pro (2)"), \
+         patch("paramiko.SSHClient",
+               return_value=_fake_ssh_client(captured, whoami="lyt")), \
+         patch("routers.trainer.save_known_host") as save_mock:
+        resp = client.post(
+            "/api/trainer/mypc/client-info",
+            json={"password": PLACEHOLDER_PW, "username": "lyt"},
+            headers={"x-forwarded-for": CLIENT_IP},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ssh"] == "ok"
+    assert body["verified"] is True
+    assert body["username"] == "lyt"
+    # 只试用户手填的候选，不用主机名推导（'MacBook Pro (2)' 推导为空）
+    assert [c["username"] for c in captured] == ["lyt"]
+    save_mock.assert_called_once_with(CLIENT_IP, "lyt")
+
+
+def test_client_info_provided_username_auth_failed_not_remembered():
+    """手填用户名验证失败：ssh='auth_failed'，不写入连接记忆。"""
+    captured = []
+    with _build_client() as client, \
+         patch("routers.trainer._mdns_name_for_ip", return_value="MacBook Pro (2)"), \
+         patch("paramiko.SSHClient",
+               return_value=_fake_ssh_client(captured, fail="auth")), \
+         patch("routers.trainer.save_known_host") as save_mock:
+        resp = client.post(
+            "/api/trainer/mypc/client-info",
+            json={"password": PLACEHOLDER_PW, "username": "lyt"},
+            headers={"x-forwarded-for": CLIENT_IP},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ssh"] == "auth_failed"
+    assert body["verified"] is False
+    assert [c["username"] for c in captured] == ["lyt"]
+    save_mock.assert_not_called()
+
+
 def test_client_info_get_method_rejected():
     """安全回归：密码绝不走 GET query（会进访问日志），GET 必须 405。"""
     with _build_client() as client:
