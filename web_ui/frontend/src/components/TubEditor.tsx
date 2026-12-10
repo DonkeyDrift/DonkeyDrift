@@ -1950,7 +1950,10 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
     []
   );
 
-  const chartCardClassName = 'relative flex min-h-[clamp(20rem,48vh,34rem)] flex-col';
+  // 图表卡片最小高度（#678）：并排布局下取 59vh 让图表在单屏内尽可能高
+  // （900px 视口 ≈ 300px 图表，保留框选操作空间），16rem 保底、34rem 封顶；
+  // 宽度 <xl 的堆叠布局同样适用
+  const chartCardClassName = 'relative flex min-h-[clamp(16rem,59vh,34rem)] flex-col';
 
   if (!records.length) {
     return (

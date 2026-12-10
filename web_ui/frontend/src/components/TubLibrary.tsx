@@ -1392,7 +1392,8 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,320px)_1fr] gap-4">
             {/* Left: recording list */}
-            <div className="flex flex-col min-h-0 max-h-[520px]">
+            {/* xl 并排布局下列表高度按视口收束（#678）：单屏内与播放器/编辑器共存 */}
+            <div className="flex flex-col min-h-0 max-h-[520px] xl:max-h-[min(520px,44vh)]">
               <div className="flex items-center justify-between mb-2 gap-2">
                 <span
                   className="text-xs text-zinc-400"
