@@ -1,3 +1,20 @@
+## 2026-12-10 (327)
+
+- fix(webui): Drive 页摄像头画面与遥测曲线拉伸铺满、与下方 Tub Manager 左右对齐（Issue #675）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：删除 `DRIVE_VIDEO_MAX_WIDTH_PX` 与「按流原生像素」的宽度上限——画面随视频列拉伸铺满（保留 4:3/固有比例与 320px 下限），全屏仍由 fullscreen 分支撑满调用方容器。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：遥测曲线面板去掉 `max-w-[640px]` 与视频列同宽；`CURVE_OVERLAY_MAX_W` 仅作叠加/下置布局切换点（注释同步）。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：两处宽度断言改为「无上限、随容器拉伸」，比例跟随流断言保留。
+  - 实测（1280 视口 / 1024 容器）：画面与曲线由 640px 居中（两侧黑边）变为 906px 铺满视频列，左缘与 Tub Manager 齐平；右侧摇杆把手为功能控件保持原状。
+
+- fix(webui): 左侧 Loaders 抽屉收起时移除左缘 1px 白线（Issue #676）
+  - `web_ui/frontend/src/components/SidePanel.tsx`：面板内容 div 的 `border-r` 与 `shadow-float` 改为仅展开时渲染——收起（w-0）时不再由 0 宽元素画出贯穿抽屉高度的 1px 竖线（深色主题 rgba(255,255,255,0.07)、浅色主题 line-soft），只保留文件夹触发按钮。
+
+- fix(webui): Trainer 目标标签改名——车载 Linux 电脑 / 本机（OS 动态显示）（Issue #677）
+  - `web_ui/frontend/src/i18n/messages/trainer.ts`：`trainer.tabLocal` 车载电脑 → 车载 Linux 电脑（en: Car Linux Computer）；`trainer.tabMyPc` 局域网主机 → 本机（{os}）/ This PC ({os})，按浏览器所在系统动态显示 Mac/Windows/Linux；新增无法识别系统时的回退键 `tabMyPcNoOs`（本机 / This PC）。
+  - `web_ui/frontend/src/components/trainer/ModeTabs.tsx`：mypc 标签按本机系统插值渲染；新增 `web_ui/frontend/src/lib/os.ts` 的 `detectLocalOs()`（platform/userAgent/userAgentData 三源探测）。
+  - `ModeTabs.test.tsx`：断言更新 + 新增 MacIntel 平台用例。
+  - 验证：前端 66 files / 537 passed；tsc 与生产构建通过；浏览器实测（Mac）mypc 标签显示「This PC (Mac)」、深/浅主题收起态均无残留竖线。
+
 ## 2026-12-10 (326)
 
 - fix(auth): DC → DD 跳转被 401 拦截——跨端口 Referer 判跨站 + 副网卡 IP 不被认作本机（Issue #669）
