@@ -121,7 +121,7 @@ describe('RemoteConfigForm 局域网主机极简模式（minimal）', () => {
     window.localStorage.clear();
   });
 
-  it('minimal 模式只显示密码与一键获取，不渲染主机/用户名/私钥/模型字段', () => {
+  it('minimal 模式显示密码、一键获取与用户名输入框，不渲染主机/私钥/模型字段', () => {
     const { container } = renderForm({ compact: true, minimal: true });
 
     // 密码框仍在
@@ -130,9 +130,27 @@ describe('RemoteConfigForm 局域网主机极简模式（minimal）', () => {
     expect(
       screen.getByRole('button', { name: 'Detect' })
     ).toBeInTheDocument();
-    // 其余字段全部折叠：无文本输入、无下拉
-    expect(container.querySelectorAll('input[type="text"]')).toHaveLength(0);
+    // 用户名输入框可见（自动获取失败可手填）；主机/私钥/模型字段折叠
+    const textInputs = Array.from(
+      container.querySelectorAll('input[type="text"]')
+    ) as HTMLInputElement[];
+    expect(textInputs).toHaveLength(1);
+    expect(textInputs[0]).toHaveAttribute('autocomplete', 'off');
     expect(container.querySelector('select')).toBeNull();
+  });
+
+  it('minimal 模式：编辑用户名输入框触发 onUserChange', () => {
+    const onUserChange = vi.fn();
+    const { container } = renderForm({
+      compact: true,
+      minimal: true,
+      onUserChange,
+    });
+    const userInput = container.querySelector(
+      'input[type="text"]'
+    ) as HTMLInputElement;
+    fireEvent.change(userInput, { target: { value: 'tony' } });
+    expect(onUserChange).toHaveBeenCalledWith('tony');
   });
 
   it('minimal 模式：host 已获取时展示只读目标摘要 user@host', () => {
