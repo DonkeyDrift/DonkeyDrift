@@ -53,8 +53,8 @@ const DOCK_MIN_VIDEO_W = 320;
 const DOCK_OVERLAY_OPACITY = 0.4; // 悬浮模式面板整体不透明度（设计方案确认值）
 
 // 遥测曲线单图布局：视频列实测宽度低于该值时曲线叠加回画面上（宽屏默认下置面板）。
-// 取值与 VideoStream 显示尺寸上限（DRIVE_VIDEO_MAX_WIDTH_PX=640）对齐——视频已到最大
-// 钳制宽度仍放不下下置面板的列宽以下，叠加比下置更省竖向空间；全屏恒为叠加。
+// 低于该列宽时下置面板与视频叠加过挤，叠加比下置更省竖向空间；全屏恒为叠加。
+// 画面/曲线已随列拉伸铺满（#675），该阈值不再与任何宽度钳制对齐，仅为布局切换点。
 const CURVE_OVERLAY_MAX_W = 640;
 
 export const DrivePage = React.memo(function DrivePage({ active = true }: DrivePageProps) {
@@ -595,8 +595,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
             )}
           >
             {/* 画面尺寸包装：圆角/曲线浮层/全屏按钮锚定在这层、跟随画面而非整块
-                黑底容器——宽屏有黑边时圆角不落黑边、按钮不飞出画面外；宽度上限由
-                VideoStream 按视频原生像素（videoWidth/devicePixelRatio）自算；
+                黑底容器——画面铺满视频列后两者同宽（#675），按钮仍贴画面右下角；
                 全屏时该层撑满整屏，浮层与按钮行为与原先一致 */}
             <div
               className={cn(
@@ -632,7 +631,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
               </button>
             </div>
           </div>
-          {/* 曲线（合并单图）：宽屏为视频下方面板（内置图例 + 全选，宽度与钳制后的画面对齐）；
+          {/* 曲线（合并单图）：宽屏为视频下方面板（内置图例 + 全选，宽度与视频列/画面对齐，#675）；
               窄屏叠加在画面上，合并后的图例放视频下方保持可操作；全屏时无外部内容 */}
           {curveOverlay ? (
             !fullscreen && (
@@ -641,7 +640,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
               </div>
             )
           ) : (
-            <div className="mt-3 shrink-0 mx-auto w-full max-w-[640px]">
+            <div className="mt-3 shrink-0 w-full">
               <TelemetryChart
                 active={active}
                 visibleKeys={curveVisibleKeys}

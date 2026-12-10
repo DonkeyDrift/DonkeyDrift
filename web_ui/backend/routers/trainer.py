@@ -405,12 +405,16 @@ def _reverse_resolve(ip: str) -> str:
 
 
 def _guess_username(hostname: str) -> str:
-    """Guess a login username from a hostname like 'Daniels-MacBook-Pro'."""
+    """Guess a login username from a hostname like 'Daniels-MacBook-Pro'.
+
+    Pure-digit tokens (e.g. the '(2)' suffix macOS appends on mDNS name
+    conflicts) can never be a login username and are skipped.
+    """
     name = hostname.lower()
     if name.endswith(".local"):
         name = name[:-len(".local")]
     for token in re.split(r"[^a-z0-9]+", name):
-        if not token or token in _DEVICE_WORDS:
+        if not token or token in _DEVICE_WORDS or token.isdigit():
             continue
         if token.endswith("s") and len(token) > 3:
             # macOS default naming uses the possessive ('Daniels-MacBook-Pro')
@@ -425,14 +429,15 @@ def _username_candidates(hostname: str, guess: str) -> List[str]:
     `guess` (the possessive-stripped _guess_username result) comes first;
     `raw` is the first non-device token of the hostname (lowercased,
     split on non-alphanumerics, .local stripped) without possessive
-    stripping. Empty entries are dropped.
+    stripping. Pure-digit tokens are never usernames and are skipped.
+    Empty entries are dropped.
     """
     raw = ""
     name = hostname.lower()
     if name.endswith(".local"):
         name = name[:-len(".local")]
     for token in re.split(r"[^a-z0-9]+", name):
-        if token and token not in _DEVICE_WORDS:
+        if token and token not in _DEVICE_WORDS and not token.isdigit():
             raw = token
             break
     candidates: List[str] = []
