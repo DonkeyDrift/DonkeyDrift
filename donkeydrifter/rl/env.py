@@ -166,6 +166,8 @@ class DonkeyDriftEnv(gym.Env):
             self._cte_gain = float(cte_anchor.get("cte_unit_gain", 1.0))
             if self._cte_gain == 0:
                 raise ValueError("cte_anchor.cte_unit_gain 为 0(除法无意义)")
+            if self._cte_offsets.size == 0:
+                raise ValueError("cte_anchor.offsets 为空(锚定按 node 取 offset 无意义)")
         # M2 D3:出生课程(SpawnCurriculum)。SB3 裸调 reset() 时不带 options,
         # 有课程则每 episode 内部采样 spawn_cfg(带符号 lateral 在训练侧生成)
         self._curriculum = spawn_curriculum
@@ -387,7 +389,7 @@ class DonkeyDriftEnv(gym.Env):
         try:
             cte_m = float(raw) / self._cte_gain
             anchored = cte_m - float(self._cte_offsets[int(node) % len(self._cte_offsets)])
-        except (TypeError, ValueError, IndexError):
+        except (TypeError, ValueError, IndexError, ZeroDivisionError):
             self._anchor_defects += 1
             return
         info["cte"] = anchored

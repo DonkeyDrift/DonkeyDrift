@@ -173,3 +173,20 @@ def test_anchor_missing_active_node_counts_defect(monkeypatch):
     env._apply_cte_anchor(env._cam.info)
     assert env._anchor_defects == before + 1
     assert env._cam.info["cte"] == -3.2  # 保持原值(不伪造)
+
+
+def test_anchor_empty_offsets_rejected_at_construction():
+    """#646：offsets 为空数组时构造期即拒绝（否则运行期 % 0 抛 ZeroDivisionError）。"""
+    with pytest.raises(ValueError):
+        DonkeyDriftEnv(sim_path="remote",
+                       cte_anchor={"mode": "line", "offsets": [],
+                                   "cte_unit_gain": GAIN})
+
+
+def test_anchor_runtime_zero_len_offsets_counts_defect(monkeypatch):
+    """#646 兜底：构造守卫被绕过（如运行期损坏）时，% 0 只计 defect、不逃逸。"""
+    env = _anchor_env(monkeypatch, cte_raw=-3.2, active_node=5)
+    env._cte_offsets = env._cte_offsets[:0]
+    before = env._anchor_defects
+    env._apply_cte_anchor(env._cam.info)
+    assert env._anchor_defects == before + 1
