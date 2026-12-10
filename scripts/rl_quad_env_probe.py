@@ -113,6 +113,7 @@ def main():
         try:
             from _sim_proc import launch_sim, stop_sim
             from stable_baselines3.common.vec_env import SubprocVecEnv
+            from donkeydrifter.rl import DonkeyDriftEnv
             procs = [launch_sim(DEFAULT_SIM_APP, port=p, headless=True,
                                 log_path=os.path.join(REPO_ROOT, "outputs",
                                                       f"sim_quadsb3_{p}.log"))

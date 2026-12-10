@@ -180,6 +180,7 @@ def main():
         last_t = time.perf_counter()
         t0 = t_start
         frames_ep = 0
+        steps_ep = 0
         with (teleop if teleop else _NullCtx()) as kt:
             while True:
                 now = time.perf_counter()
