@@ -17,7 +17,7 @@ const MODES: { value: TrainerMode; labelKey: string }[] = [
 
 export const ModeTabs: React.FC<ModeTabsProps> = ({ mode, onChange }) => {
   const { t } = useTranslation();
-  // mypc = 浏览器所在电脑：标签按本机系统显示「本机（Mac）/（Windows）/（Linux）」（#677）
+  // mypc = 浏览器所在电脑：标签按本机系统显示「本机 (Mac)/(Windows)/(Linux)」（#677，#691）
   const localOs = useMemo(() => detectLocalOs(), []);
 
   const labelOf = (value: TrainerMode, labelKey: string) => {

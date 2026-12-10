@@ -41,7 +41,7 @@ describe('ModeTabs', () => {
     setBrowserPlatform('MacIntel');
     renderTabs('mypc', vi.fn());
     const buttons = screen.getAllByRole('button');
-    expect(buttons[0]).toHaveTextContent('本机（Mac）');
+    expect(buttons[0]).toHaveTextContent('本机 (Mac)');
   });
 
   it('highlights the selected mode', () => {
