@@ -1,3 +1,11 @@
+## 2026-12-10 (331)
+
+- feat(trainer): 局域网主机连接记录保存密码，目标电脑换 IP 后仍自动填充（Issue #692）
+  - `web_ui/backend/mypc_history.py`：历史记录新增 `password` 与 `identity`（mDNS 反解主机名）字段，save/load 均保留；upsert 先按 host 键匹配，host 未命中时按 identity 匹配旧记录原地更新（换 IP 后密码/python_path/remote_dir_base 随身份迁移），空密码/空身份保留旧值；`mypc_known_hosts.json` 在 .gitignore 中、属凭据例外不跨机复制。
+  - `web_ui/backend/routers/trainer.py`：三个保存点（probe SSH 成功 / client-info 用户名验证通过 / 开始与续训 `_remember_mypc_host`）均带 password 与 identity 入库；`_remember_mypc_host` 转 async，反解走 `asyncio.to_thread` 不阻塞事件循环。
+  - 前端：`RemoteConfigForm` 一键获取匹配优先级改为「设备身份（主机名）> IP 精确 > 22 端口可达」，命中记录连密码一起填，含密码时显示新文案 `autoFillFromHistoryWithPassword`（旧记录无密码仍提示手填）；`TrainerPage` 打开页面时若 client-info 主机名命中记录身份，同样连密码自动填充（回环访问跳过身份匹配，回退可达记录）。
+  - 测试：`test_trainer_mypc_history.py` 将「绝不存密码」红线改写为「保存/加载密码 + 身份迁移保留密码 + 空密码保留旧值」4 例，endpoint/route 断言同步更新；`test_trainer_mypc_clientinfo.py` 更新 remember 调用断言；前端 `RemoteConfigForm.test.tsx` +2 例、`TrainerPage.test.tsx` +3 例。后端 803 过、前端 532 过；Linux 验证（staged）失败集与基线一致（零新增）。
+
 ## 2026-12-10 (330)
 
 - fix(web): 移除 DD 顶栏与 Donkey 菜单的 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #668）
