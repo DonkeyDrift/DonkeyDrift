@@ -64,7 +64,9 @@ export const TubManagerPage = memo(function TubManagerPage({ active }: { active:
         </div>
       )}
 
-      <div className="space-y-6">
+      {/* 录制库与编辑器并排融合（#678）：宽屏单屏完整可见、无需纵向滚动；
+          窄屏（<xl）保持纵向堆叠与各自内部滚动 */}
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
         <TubLibrary active={active} />
         <TubEditor active={active} />
       </div>

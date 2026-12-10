@@ -15,6 +15,15 @@
   - `ModeTabs.test.tsx`：断言更新 + 新增 MacIntel 平台用例。
   - 验证：前端 66 files / 537 passed；tsc 与生产构建通过；浏览器实测（Mac）mypc 标签显示「This PC (Mac)」、深/浅主题收起态均无残留竖线。
 
+## 2026-12-10 (328)
+
+- fix(tub): TM 录制库与 Tub 编辑器并排融合——单屏完整可见、免纵向滚动（Issue #678）
+  - 现象：录制库（列表+播放器+播放控制）与编辑器（数据曲线图）上下堆叠合计约 1100px，笔记本屏（≤900px 视口）必须上下滚动才能完成「看视频 → 图上框选/删除」连续操作。
+  - `web_ui/frontend/src/pages/TubManagerPage.tsx`：`space-y-6` 纵向堆叠改为 `grid grid-cols-1 xl:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]`——宽屏（≥1280px）录制库在左、编辑器在右并排；窄屏保持堆叠与各自内部滚动。
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：录制列表高度上限由固定 `max-h-[520px]` 改为 `xl:max-h-[min(520px,44vh)]`——并排布局下随视口收束。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：图表卡片最小高度 `clamp(20rem,48vh,34rem)` → `clamp(16rem,59vh,34rem)`——单屏内图表尽量高（1440×900 实测约 299px，保留框选操作空间）又不溢出视口。
+  - 验证：TubLibrary/TubEditor/playhead/aiclean/AiCleanModal 5 件套 61 passed；`npm run build`（tsc + vite）通过。浏览器实测（演示数据 3 场 ×150 帧）：1440×900 / 1366×768 / 1280×800 下 TM 整段底部 ≤ 视口、无横向滚动；1024 宽正常降为堆叠。
+
 ## 2026-12-10 (326)
 
 - fix(auth): DC → DD 跳转被 401 拦截——跨端口 Referer 判跨站 + 副网卡 IP 不被认作本机（Issue #669）
