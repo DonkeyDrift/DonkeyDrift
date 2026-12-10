@@ -1,3 +1,10 @@
+## 2026-12-10 (325)
+
+- fix(tests): 测试套件环境隔离——本机存在 drive_api.token 或无裸 python 时不再挂（Issue #661/#662）
+  - `donkeycar/tests/test_tui_drive.py`：`test_drive_command_reusing_live_instance_opens_browser` 与 `test_drive_command_uses_lan_ip_for_remote_terminal` 两个"无令牌"用例显式 monkeypatch `tui._drive_api_token` 返回空——此前任何真实跑过 drive 的开发机（`~/.donkeycar/drive_api.token` 存在）都会在 URL 里拼出 `?token=` 导致断言失败（CI 干净机器碰巧通过）；新增 `test_drive_command_appends_token_before_hash` 正向锁定 `?token=` 放 `#` 之前的行为。
+  - `donkeycar/tests/test_scripts.py`：`test_drivesim` 的 drive 子进程命令从裸 `python` 改为 `sys.executable`——macOS 默认 PATH 无 `python`，此前 FileNotFoundError。
+  - 验证：`test_tui_drive.py` 29 passed（含新正向用例）；`test_drivesim` 1 passed（真实拉起 drive 子进程，18.5s）。
+
 ## 2026-12-10 (324)
 
 - fix(controller): PS4Joystick 按键表 0x13a/0x13b 重复定义——L3/R3 改映射 0x13d/0x13e（Issue #636）
