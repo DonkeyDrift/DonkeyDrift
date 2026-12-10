@@ -7,7 +7,7 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 import { GitHubLink } from './GitHubLink';
 import { CarConnectorButton } from './CarConnectorButton';
 import { VersionBadge } from './VersionBadge';
-import { DonkeyEntryLink, DshEntryLink, DrifterConsoleEntryLink, FindCarEntryLink, KimiCodeWebEntryLink, ZCodeEntryLink } from './EnterButtons';
+import { DonkeyEntryLink, DrifterConsoleEntryLink, FindCarEntryLink } from './EnterButtons';
 import { ConsoleDevToggle, ConsoleMuteButton, ConsoleOtaButton } from './ConsoleControls';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { useTranslation } from '@/i18n';
@@ -34,7 +34,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const isDonkey = location.pathname === '/donkey';
   const isFullBleed = isConsole || isDonkey;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  // 桌面端「更多入口」溢出菜单（KCW / ZCode / DSH / FindCar）——顶栏拥挤时收起
+  // 桌面端「更多入口」溢出菜单（FindCar）——顶栏拥挤时收起
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
 
@@ -84,7 +84,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </div>
             {/* 桌面导航（≥lg）；手机/竖屏平板收进汉堡菜单。
                 流程页锚点（#178）；Car Connector 已改为右侧控制区图标按钮（Issue #406）；
-                高级入口（Donkey / Drift Console / Kimi Code Web / DeepSeek Harness）融入导航行但弱化样式，
+                高级入口（Donkey / Drift Console）融入导航行但弱化样式，
                 见 EnterButtons.tsx（Issue #175）。
                 条目间距由 gap-6 单一来源提供：display:contents 包装层提升出来的
                 链接同样是 flex item，自动吃到同一 gap，无需也不允许再叠 space-x */}
@@ -99,7 +99,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   {t(item.labelKey)}
                 </Link>
               ))}
-              {/* 高级工具入口收进「⋯」溢出菜单（顶栏空间让给主导航） */}
+              {/* FindCar 入口收进「⋯」溢出菜单（顶栏空间让给主导航） */}
               <Menu
                 open={moreMenuOpen}
                 onOpenChange={setMoreMenuOpen}
@@ -121,9 +121,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     <DonkeyEntryLink />
                     <DrifterConsoleEntryLink />
                   </div>
-                  <KimiCodeWebEntryLink />
-                  <ZCodeEntryLink />
-                  <DshEntryLink />
                   <FindCarEntryLink />
                 </div>
               </Menu>
@@ -161,8 +158,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <ConsoleDevToggle />
           </div>
         </div>
-        {/* 手机菜单面板：导航项 + 高级入口（Donkey / Drifter Console / Kimi Code Web /
-            DeepSeek Harness，弱化样式与桌面一致）；
+        {/* 手机菜单面板：导航项 + 高级入口（Donkey / Drifter Console，弱化样式与桌面一致）；
             主题/语言/版本号与 Car Connector 已移至标题区。
             Panel stays transparent so the header's frosted backdrop continues through it. */}
         {mobileMenuOpen && (
@@ -181,9 +177,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <div className="mt-1 border-t border-zinc-800/60">
                 <DonkeyEntryLink />
                 <DrifterConsoleEntryLink />
-                <KimiCodeWebEntryLink />
-                <ZCodeEntryLink />
-                <DshEntryLink />
                 <FindCarEntryLink />
               </div>
             </nav>

@@ -835,24 +835,6 @@ export const discoverConnectorConsoles = async () => {
   };
 };
 
-export interface LaunchKimiCodeWebResult {
-  status: string;
-  url?: string;
-  error?: string;
-}
-
-export const launchKimiCodeWeb = async (signal?: AbortSignal): Promise<LaunchKimiCodeWebResult> => {
-  // 转发到 launcher（:8090）的自动化端点；kimi 冷启动可达数十秒，launcher
-  // 端整体超时 120s，客户端须耐心等待（调用方用 AbortController 控制超时）。
-  // validateStatus 全放行：launcher 的业务错误（非 200）同样带 JSON
-  // {status, error} 体，交给调用方按 status 判断，不按 HTTP 状态码抛异常。
-  const response = await api.post('/launch/kimi-code-web', {}, {
-    signal,
-    validateStatus: () => true,
-  });
-  return response.data as LaunchKimiCodeWebResult;
-};
-
 export interface RestartDrivingResult {
   // 与 launcher（:8090）_launch_drive 返回一致：成功 {status:'launched', url, ...}，
   // 失败 {status:'error', error}；warning 为启动就绪探测超时等非致命提示
@@ -872,55 +854,6 @@ export const restartDriving = async (signal?: AbortSignal): Promise<RestartDrivi
     validateStatus: () => true,
   });
   return response.data as RestartDrivingResult;
-};
-
-export const launchDsh = async (signal?: AbortSignal): Promise<LaunchKimiCodeWebResult> => {
-  // 同 launchKimiCodeWeb：DeepSeek Harness（dsh web）经后端转发到 launcher
-  // 的 /api/launch/dsh；dsh 冷启动数秒、launcher 端整体超时 60s。
-  const response = await api.post('/launch/dsh', {}, {
-    signal,
-    validateStatus: () => true,
-  });
-  return response.data as LaunchKimiCodeWebResult;
-};
-
-export const launchZcode = async (signal?: AbortSignal): Promise<LaunchKimiCodeWebResult> => {
-  // zcode 端点不启动子进程、只返回 /terminal?cmd=zcode URL，毫秒级响应
-  const response = await api.post('/launch/zcode', {}, {
-    signal,
-    validateStatus: () => true,
-  });
-  return response.data as LaunchKimiCodeWebResult;
-};
-
-export const launchZcodeRemote = async (signal?: AbortSignal): Promise<LaunchKimiCodeWebResult> => {
-  // zcode-remote 唤醒端点：确保 Z Code 桌面端进程在线（不在则拉起），
-  // 毫秒级响应；点击「ZCode」远控入口时 fire-and-forget 调用，失败静默。
-  const response = await api.post('/launch/zcode-remote', {}, {
-    signal,
-    validateStatus: () => true,
-  });
-  return response.data as LaunchKimiCodeWebResult;
-};
-
-export interface ZcodeRemoteLinkResult {
-  status: string;
-  url?: string;
-  error?: string;
-}
-
-export const fetchZcodeRemoteLink = async (
-  signal?: AbortSignal,
-): Promise<ZcodeRemoteLinkResult> => {
-  // zcode-remote 取链端点：向本机 Z Code 桌面端实时取一条新鲜远控链接
-  // （未开启则代开启；桌面端不在线则拉起或用持久化凭证现拼）。点击
-  // 「ZCode」时调用，冷启动可能耗时数十秒，调用方需给足超时。
-  const response = await api.post('/zcode-remote/link', {}, {
-    signal,
-    timeout: 30000,
-    validateStatus: () => true,
-  });
-  return response.data as ZcodeRemoteLinkResult;
 };
 
 // Donkey 菜单/启动页由 launcher（:8090）服务，与后端 launch.py 的

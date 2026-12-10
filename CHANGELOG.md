@@ -1,3 +1,11 @@
+## 2026-12-10 (330)
+
+- fix(web): 移除 DD 顶栏与 Donkey 菜单的 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #668）
+  - `web_ui/frontend/src/components/Layout.tsx`：桌面顶栏「⋯」溢出菜单与手机汉堡菜单移除 KimiCodeWebEntryLink / ZCodeEntryLink / DshEntryLink，仅保留 Donkey / Drifter Console / FindCar 入口；相关注释同步更新。
+  - `web_ui/frontend/src/components/EnterButtons.tsx`：删除三个入口组件、ZCode 远控链接逻辑（localStorage 凭证读写、链接归一化、行内录入表单、点击去抖）与 launcher 启动 hook；`web_ui/frontend/src/services/api.ts` 删除仅这三入口使用的 launchKimiCodeWeb / launchDsh / launchZcode / launchZcodeRemote / fetchZcodeRemoteLink 与相关类型；`i18n/messages/common.ts` 对应文案一并清理。
+  - `donkeycar/launcher/server.py`：Donkey 菜单（:8090）删除 11 号 Kimi Code Web 与 12 号 DeepSeek Harness 整项——menuItems、ddHidden 渲染守卫、selectItem 接线、页面内 launchKimiCodeWeb/launchDshWeb JS、overlay 文案与「数字键 1-12」帮助说明全部移除（编号 1-10 不递补）；6/7 号 DD 内嵌占位行逻辑保留；后端 launch 端点（/api/launch/kimi-code-web、/api/launch/dsh 等）保留不受影响。
+  - 验证：前端 66 files / 512 passed + 生产构建通过；launcher 相关 pytest 215 passed。
+
 ## 2026-12-10 (329)
 
 - feat(webui): Trainer 训练入口精简——局域网主机/车载电脑把低频字段折叠进「高级选项」（Issue #679）

@@ -2307,7 +2307,7 @@ MENU_HTML = r"""<!DOCTYPE html>
         <section class="helpSection">
             <h3 data-i18n="help.groupKeys">键盘操作</h3>
             <ul class="helpList">
-                <li data-i18n="help.keyNumbers">数字键 1-12：选择对应菜单项</li>
+                <li data-i18n="help.keyNumbers">数字键 1-10：选择对应菜单项</li>
             </ul>
         </section>
     </div>
@@ -2339,12 +2339,10 @@ MENU_HTML = r"""<!DOCTYPE html>
                 'help.title': '帮助',
                 'help.close': '关闭帮助',
                 'help.groupKeys': '键盘操作',
-                'help.keyNumbers': '数字键 1-12：选择对应菜单项',
+                'help.keyNumbers': '数字键 1-10：选择对应菜单项',
                 'overlay.findingDc': '正在查找 Drifter Console...',
                 'overlay.dcNotFound': '未找到 Drifter Console（请确认车辆已开机并联网）',
                 'overlay.starting': '正在启动 DonkeyDrifter...',
-                'overlay.startingKimiWeb': '正在启动 Kimi Code Web（kimi 启动较慢，请耐心等待）...',
-                'overlay.startingDshWeb': '正在启动 DeepSeek Harness...',
                 'overlay.failed': '启动失败',
                 'overlay.success': '启动成功！正在跳转...',
                 'overlay.slow': '前端服务启动较慢，正在跳转...',
@@ -2376,12 +2374,10 @@ MENU_HTML = r"""<!DOCTYPE html>
                 'help.title': 'Help',
                 'help.close': 'Close help',
                 'help.groupKeys': 'Keyboard',
-                'help.keyNumbers': 'Number keys 1-12: select the corresponding menu item',
+                'help.keyNumbers': 'Number keys 1-10: select the corresponding menu item',
                 'overlay.findingDc': 'Locating Drifter Console...',
                 'overlay.dcNotFound': 'Drifter Console not found (make sure the car is powered on and connected)',
                 'overlay.starting': 'Starting DonkeyDrifter...',
-                'overlay.startingKimiWeb': 'Starting Kimi Code Web (kimi starts slowly, please wait)...',
-                'overlay.startingDshWeb': 'Starting DeepSeek Harness...',
                 'overlay.failed': 'Launch failed',
                 'overlay.success': 'Started! Redirecting...',
                 'overlay.slow': 'Frontend is slow to start, redirecting...',
@@ -2423,7 +2419,7 @@ MENU_HTML = r"""<!DOCTYPE html>
             return null;
         }
         // 内嵌在 DonkeyDrifter（:8000）时父页会经 iframe src 的 ?embedded=1
-        // 传入标记；仅内嵌模式下 7/11/12 才显示为“已并入顶栏”的占位行，
+        // 传入标记；仅内嵌模式下 6/7 才显示为“已并入顶栏”的占位行，
         // 单独打开 Donkey（:8090）时仍保留完整可点击入口。
         function readEmbedded() {
             try {
@@ -2562,9 +2558,8 @@ MENU_HTML = r"""<!DOCTYPE html>
         }
 
         // 菜单项数据（条目与 tui.py 保持一致，desc/catLabel 双语；
-        // issue #164：新增 12 号 DeepSeek Harness（常用）；
         // 用户指示：原 0 号「Drifter Console」移到 7 号、删掉 0 号位；
-        // 6 号改名 DonkeyDrifter（小字「打开 DonkeyDrifter」），编号 1-12
+        // 6 号改名 DonkeyDrifter（小字「打开 DonkeyDrifter」），编号 1-10
         const menuItems = [
             {no: 1,  cat: "manage", name: "Create Car",   descZh: "创建新的 DonkeyCar 项目",                descEn: "Create a new DonkeyCar project",                 favorite: false},
             {no: 2,  cat: "manage", name: "Open",         descZh: "打开已有 DonkeyCar 项目",                descEn: "Open an existing DonkeyCar project",             favorite: false},
@@ -2576,8 +2571,6 @@ MENU_HTML = r"""<!DOCTYPE html>
             {no: 8,  cat: "filter", name: "Donkey UI",    descZh: "启动数据筛选工具（Windows下需要WSL来运行）", descEn: "Start the data filtering tool (requires WSL on Windows)", favorite: true},
             {no: 9,  cat: "train",  name: "Train Local",  descZh: "本地训练",                               descEn: "Train locally",                                favorite: true},
             {no: 10, cat: "train",  name: "Train Online", descZh: "云端训练（train_online.conf）",          descEn: "Cloud training (train_online.conf)",             favorite: true},
-            {no: 11, cat: "manage", name: "Kimi Code Web", descZh: "打开 Kimi Code Web",                     descEn: "Open Kimi Code Web",                            favorite: true,  ddHidden: true},
-            {no: 12, cat: "manage", name: "DeepSeek Harness", descZh: "打开 DeepSeek Harness（DSH）",        descEn: "Open DeepSeek Harness (DSH)",                   favorite: true,  ddHidden: true},
         ];
         const catLabels = {
             manage: {zh: "管理", en: "Manage"},
@@ -2595,18 +2588,13 @@ MENU_HTML = r"""<!DOCTYPE html>
             const grid = document.getElementById('menu-grid');
             grid.innerHTML = '';
             menuItems.forEach(item => {
-                if (isEmbedded && item.ddHidden) {
-                    // DD 内嵌时 11/12 号彻底删除：整行（含序号）都不渲染；
-                    // 单独打开 Donkey 时仍为完整入口。
-                    return;
-                }
                 const div = document.createElement('div');
                 const isPlaceholder = item.placeholder || (isEmbedded && item.ddTopbarOnly);
                 div.className = isPlaceholder
                     ? 'menuItem placeholder' : 'menuItem';
                 div.dataset.no = item.no;
                 if (isPlaceholder) {
-                    // 占位行：DD 内嵌时与顶栏重复（7/11/12）或自身即 DD（6）的
+                    // 占位行：DD 内嵌时与顶栏重复（6/7）或自身即 DD（6）的
                     // 入口不再出现在 Donkey 菜单，不可点击、无分类 pill、无常用标、
                     // 样式置灰；仅在 ?embedded=1 时生效，单独打开 Donkey 时完整显示。
                     div.onclick = null;
@@ -2650,16 +2638,12 @@ MENU_HTML = r"""<!DOCTYPE html>
         }
 
         // 选择菜单项（issue #126：全部菜单项已接线）。6/7 在内嵌于
-        // DonkeyDrifter（?embedded=1）时为占位行（数字键/点击只给轻提示），
-        // 11/12 在内嵌时彻底删除（数字键无响应）；单独打开 Donkey 时
-        // 6/7/11/12 均恢复为完整入口（DonkeyDrifter / Drifter Console /
-        // Kimi Code Web / DeepSeek Harness）。
+        // DonkeyDrifter（?embedded=1）时为占位行（数字键/点击只给轻提示）；
+        // 单独打开 Donkey 时 6/7 恢复为完整入口（DonkeyDrifter /
+        // Drifter Console）。
         function selectItem(no) {
             const item = menuItems.find(m => m.no === no);
             if (!item) return;
-            if (isEmbedded && item.ddHidden) {
-                return;
-            }
             if (item.placeholder || (isEmbedded && item.ddTopbarOnly)) {
                 showError(uiLang === 'en'
                     ? (item.phDescEn || 'Merged into DonkeyDrifter top bar')
@@ -2688,10 +2672,6 @@ MENU_HTML = r"""<!DOCTYPE html>
                 launchTrainLocal();
             } else if (no === 10) {
                 launchTrainOnline();
-            } else if (no === 11) {
-                launchKimiCodeWeb();
-            } else if (no === 12) {
-                launchDshWeb();
             }
         }
 
@@ -2765,89 +2745,6 @@ MENU_HTML = r"""<!DOCTYPE html>
                         }, 1000);
                     }
                 } else if (data.status === 'error') {
-                    overlayText.textContent = t('overlay.failed');
-                    overlayError.textContent =
-                        data.error || t('overlay.unknownError');
-                    setTimeout(function() {
-                        overlay.classList.remove('show');
-                    }, 3000);
-                }
-            } catch (e) {
-                overlayText.textContent = t('overlay.failed');
-                overlayError.textContent =
-                    t('overlay.networkError') + ': ' + e.message;
-                setTimeout(function() {
-                    overlay.classList.remove('show');
-                }, 3000);
-            }
-        }
-
-        // 打开 Kimi Code Web（菜单 11 号）：POST /api/launch/kimi-code-web，
-        // 不传 cwd（空 JSON 体），由服务端缺省为 Projects 工作区（Path.home()
-        // 动态推导，不硬编码本机路径；issue 要求先进入 projects 主文件夹再
-        // 执行 kimi；目录不存在服务端会报错）。kimi 冷启动可达数十秒，
-        // 服务端整体超时 120s，浏览器 fetch 默认无超时、耐心等待即可；
-        // 拿到 URL 后当前标签页跳转。
-        async function launchKimiCodeWeb() {
-            const overlay = document.getElementById('overlay');
-            const overlayText = document.getElementById('overlay-text');
-            const overlayError = document.getElementById('overlay-error');
-            overlay.classList.add('show');
-            overlayText.textContent = t('overlay.startingKimiWeb');
-            overlayError.textContent = '';
-
-            try {
-                const resp = await fetch('/api/launch/kimi-code-web', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({})
-                });
-                const data = await resp.json();
-                if (resp.ok && data.status === 'ok' && data.url) {
-                    overlayText.textContent = t('overlay.success');
-                    window.location.href = data.url;
-                } else {
-                    overlayText.textContent = t('overlay.failed');
-                    overlayError.textContent =
-                        data.error || t('overlay.unknownError');
-                    setTimeout(function() {
-                        overlay.classList.remove('show');
-                    }, 3000);
-                }
-            } catch (e) {
-                overlayText.textContent = t('overlay.failed');
-                overlayError.textContent =
-                    t('overlay.networkError') + ': ' + e.message;
-                setTimeout(function() {
-                    overlay.classList.remove('show');
-                }, 3000);
-            }
-        }
-
-        // 打开 DeepSeek Harness（菜单 12 号，issue #164）：POST
-        // /api/launch/dsh，不传 cwd（空 JSON 体），由服务端缺省为
-        // Projects 工作区（与 kimi 同目录，Path.home() 动态推导）。
-        // 服务端整体超时 60s，浏览器 fetch 默认无超时、耐心等待即可；
-        // 拿到 URL 后当前标签页跳转。
-        async function launchDshWeb() {
-            const overlay = document.getElementById('overlay');
-            const overlayText = document.getElementById('overlay-text');
-            const overlayError = document.getElementById('overlay-error');
-            overlay.classList.add('show');
-            overlayText.textContent = t('overlay.startingDshWeb');
-            overlayError.textContent = '';
-
-            try {
-                const resp = await fetch('/api/launch/dsh', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({})
-                });
-                const data = await resp.json();
-                if (resp.ok && data.status === 'ok' && data.url) {
-                    overlayText.textContent = t('overlay.success');
-                    window.location.href = data.url;
-                } else {
                     overlayText.textContent = t('overlay.failed');
                     overlayError.textContent =
                         data.error || t('overlay.unknownError');
@@ -3159,20 +3056,12 @@ MENU_HTML = r"""<!DOCTYPE html>
                 return;
             }
 
-            // Handle "10"-"12" input: press 1 first, then within 400ms press 0 to select 10, 1 to select 11, 2 to select 12
+            // Handle "10" input: press 1 first, then within 400ms press 0 to select 10
             if (pendingDigit1 !== null) {
                 clearTimeout(pendingDigit1.timer);
                 pendingDigit1 = null;
                 if (key === '0') {
                     selectItem(10);
-                    return;
-                }
-                if (key === '1') {
-                    selectItem(11);
-                    return;
-                }
-                if (key === '2') {
-                    selectItem(12);
                     return;
                 }
             }
