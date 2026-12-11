@@ -9,10 +9,10 @@ export const DRIVE_VIDEO_MJPEG_FALLBACK_DELAY_MS = 3000;
 export const DRIVE_VIDEO_MJPEG_FIRST_FRAME_TIMEOUT_MS = 5000;
 // 画面比例：未知时回退 4:3（车端相机 320×240）；拿到视频固有分辨率后跟随实际比例
 export const DRIVE_VIDEO_ASPECT_RATIO = '4 / 3';
-// 显示尺寸下限与「未知分辨率时的默认上限」：宽度 320~640px ↔ 画面 320×240 ~ 640×480
-// （#690 回退 #675：画面不再铺满视频列，恢复 640 钳制，曲线叠加回画面）
+// 显示尺寸下限：320px ↔ 320×240 原生分辨率。上限不在组件内钳制：
+// 画面随视频列拉伸铺满、左右与下方 Tub Manager 等区域对齐（#703 确认最终形态），
+// 全屏时由 fullscreen 分支撑满调用方容器。
 export const DRIVE_VIDEO_MIN_WIDTH_PX = 320;
-export const DRIVE_VIDEO_MAX_WIDTH_PX = 640;
 
 interface VideoStreamProps {
   className?: string;
@@ -64,13 +64,6 @@ export const VideoStream = React.memo(function VideoStream({
   const degraded = forceMjpeg || mjpegFallbackAllowed;
   const [mjpegVisible, setMjpegVisible] = useState(!webRtcVisible);
   const browserFps = Math.round(metrics.browserFps || stats.browser_fps || 0);
-  // 显示尺寸按流的原生像素：上限 = max(640, 流宽 / devicePixelRatio)——HiDPI 屏上
-  // 1 CSS px = dpr 个设备像素，1280/1920 宽的流在 640/960 CSS px 容器里恰好 1:1
-  // 呈现、不再被无谓放大；未知分辨率沿用旧钳制（实车 320 源最多 2 倍放大）。
-  const devicePixelRatio = window.devicePixelRatio || 1;
-  const nativeMaxWidth = videoSize
-    ? Math.max(DRIVE_VIDEO_MAX_WIDTH_PX, Math.round(videoSize.width / devicePixelRatio))
-    : DRIVE_VIDEO_MAX_WIDTH_PX;
   // 比例跟随视频固有宽高比（模拟器预览可能 16:9 或高分辨率 4:3），未知前回退 4:3
   const displayAspectRatio = videoSize
     ? `${videoSize.width} / ${videoSize.height}`
@@ -275,7 +268,6 @@ export const VideoStream = React.memo(function VideoStream({
             aspectRatio: displayAspectRatio,
             width: '100%',
             minWidth: DRIVE_VIDEO_MIN_WIDTH_PX,
-            maxWidth: `${nativeMaxWidth}px`,
             height: 'auto',
           }}
     >

@@ -1,3 +1,11 @@
+## 2026-12-11 (335)
+
+- fix(webui): Drive 页画面左右拉满与下方区域对齐 + 曲线保持叠加画面上（Issue #703）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：再次去掉 640 宽度上限（宽度随容器拉伸，fullscreen 分支撑满调用方容器不变）；比例跟随流固有宽高比。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：画面包装层去掉 `max-w-[640px]` 恢复 `w-full`，曲线浮层随画面铺满视频列；曲线恒叠加（#690 行为）保持不变。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：宽度断言改为随容器拉伸。
+  - 验证：前端 67 files / 533 tests 全绿；tsc 与生产构建通过；浏览器实测（1200px 视口）画面 906px 铺满视频列、左缘与 Tub Manager 对齐，曲线浮层 882px 叠加在画面内、无下置面板。
+
 ## 2026-12-11 (334)
 
 - feat(trainer): 局域网主机可见卡片加回用户名输入框——自动获取失败时可直接手填（Issue #701）
