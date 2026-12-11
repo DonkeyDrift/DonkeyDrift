@@ -613,7 +613,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
               )}
             >
               {active ? (
-                <VideoStream objectFit="cover" fullscreen={fullscreen} incomingSignal={webRtcSignal} clientId={clientIdRef.current} />
+                <VideoStream objectFit={fullscreen ? 'cover' : 'contain'} fullscreen={fullscreen} incomingSignal={webRtcSignal} clientId={clientIdRef.current} />
               ) : (
                 <div className="w-full h-full min-h-[240px] bg-zinc-950 border border-zinc-800 rounded-lg" />
               )}

@@ -7,6 +7,14 @@
   - 测试：`DriveTargetCard.test.tsx` 新增 3 例（三项渲染 / 真车下选漂移不保存不重启 / 模拟器下选漂移按真车保存待重启）。
   - 验证：前端全量 536 passed；`tsc --noEmit` 通过；GitHub CI 全绿；Linux 验证（--commit）34 failed 均为既有失败（Keras 3 / gym is_connected / tubplot 环境项），零新增。
 
+## 2026-12-11 (336)
+
+- fix(webui): Drive 页摄像头区域适配屏幕高度——画面高度随视口走、最多占屏高 70%（Issue #708）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：非全屏 `maxHeight: 70vh`——画面高度不再随列宽无限放大（此前 906 宽 → 680 高超屏）；高度受限时 DrivePage 改传 `objectFit: contain`，内容完整显示、不裁切不变形；全屏分支不变。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：VideoStream objectFit 非全屏 contain、全屏 cover。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：新增 70vh 钳制断言。
+  - 验证：前端 67 files / 534 tests 全绿；tsc 与生产构建通过；浏览器实测（1200×756 视口）画面高 529px = 屏高 70%、objectFit contain、曲线浮层仍叠加画面内。
+
 ## 2026-12-11 (335)
 
 - feat(trainer): 局域网主机用户名输入框改为条件显示——一键获取「无法自动获取用户名」时才出现（Issue #707）
