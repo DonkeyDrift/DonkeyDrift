@@ -181,8 +181,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   const setTub = useStore((state) => state.setTub);
   const config = useStore((state) => state.config);
   const configPath = useStore((state) => state.configPath);
-  const isLoading = useStore((state) => state.isLoading);
-  const requestTubRefresh = useStore((state) => state.requestTubRefresh);
   const setCurrentIndex = useStore((state) => state.setCurrentIndex);
   const setActiveSession = useStore((state) => state.setActiveSession);
   const driveLoopHz = Number(config?.DRIVE_LOOP_HZ) || 60;
@@ -1349,7 +1347,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
 
   return (
     <>
-      <CardHeader>
+      <CardHeader className="p-4">
         <div className="flex items-start justify-between gap-2">
           <SectionCardTitle
             icon={<Clapperboard className="w-5 h-5" />}
@@ -1384,17 +1382,17 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
           </div>
         </div>
       </CardHeader>
-      <CardContent className="flex min-h-0 flex-1 flex-col">
+      <CardContent className="flex min-h-0 flex-col p-4 pt-0">
         {!tubPath ? (
           <div className="h-40 flex items-center justify-center text-zinc-500 text-sm">
             {t('tubLibrary.noTubLoaded')}
           </div>
         ) : (
-          <div className="grid min-h-0 grid-cols-1 gap-4 lg:flex-1 lg:grid-cols-[minmax(220px,320px)_1fr]">
+          <div className="grid min-h-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(220px,320px)_1fr]">
             {/* Left: recording list */}
-            {/* ≥lg 融合面板内列表高度由面板弹性分配（#678 上下融合），内部滚动；
+            {/* ≥lg 融合面板内列表高度与视频区同高（视频 32vh + 控制行，#709），内部滚动；
                 <lg 保持 520px 上限 */}
-            <div className="flex flex-col min-h-0 max-h-[520px] lg:max-h-none">
+            <div className="flex flex-col min-h-0 max-h-[520px] lg:max-h-[calc(clamp(200px,30vh,400px)+56px)]">
               <div className="flex items-center justify-between mb-2 gap-2">
                 <span
                   className="text-xs text-zinc-400"
@@ -1636,10 +1634,11 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
 
             {/* Right: player */}
             <div className="flex min-h-0 flex-col gap-3">
-              {/* ≥lg 视频区吃剩余高度、按帧比例反推宽度（上下融合单屏自适应）；
-                  <lg 保持按宽度 16:9 撑高 */}
+              {/* ≥lg 视频区固定视口比例高度（#709 用户反馈画面太矮）：
+                  30vh（200px 保底 / 400px 封顶），按帧比例反推宽度；
+                  编辑器图表吃剩余高度。<lg 保持按宽度 16:9 撑高 */}
               <div
-                className="w-full max-w-[640px] lg:w-auto lg:max-w-full lg:min-h-0 lg:flex-1 mx-auto bg-zinc-950 rounded-lg overflow-hidden border border-zinc-800 flex items-center justify-center relative"
+                className="w-full max-w-[640px] lg:w-auto lg:max-w-full lg:h-[clamp(200px,30vh,400px)] mx-auto bg-zinc-950 rounded-lg overflow-hidden border border-zinc-800 flex items-center justify-center relative"
                 style={{ aspectRatio: frameAspect != null ? String(frameAspect) : '16 / 9' }}
               >
                 <div className="absolute right-2 top-2 z-10 rounded-md border border-white/10 bg-zinc-900/80 px-2 py-1 text-center shadow-lg">
@@ -1660,8 +1659,10 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                 )}
               </div>
 
-              {/* ≥lg 统计/进度/播放控制合并为一行（上下融合，省一行高度给视频）；
-                  <lg 保持原三行布局 */}
+              {/* ≥lg 统计与播放控制合并为一行（上下融合）；
+                  帧拖动条已移除（与下方 Tub 编辑器时间轴重复，#709）；
+                  播放行不再放 Refresh/Delete（分别与库头部刷新、列表行删除重复，#709）。
+                  <lg 保持原两行布局 */}
               <div className="flex shrink-0 flex-col gap-3 lg:flex-row lg:items-center lg:gap-3">
                 <div className="flex items-center justify-between gap-4 lg:contents">
                   <RecordStats
@@ -1677,17 +1678,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                       : t('tubLibrary.selectHint')}
                   </div>
                 </div>
-
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(0, records.length - 1)}
-                  value={frame}
-                  disabled={!hasRecords}
-                  onChange={(e) => jumpToFrame(parseInt(e.target.value))}
-                  aria-label={t('tubLibrary.progressAria')}
-                  className="h-2 w-full lg:w-auto lg:min-w-0 lg:flex-1 rounded-lg appearance-none cursor-pointer accent-cyan-500 disabled:opacity-40"
-                />
 
                 <div className="flex items-center gap-2 shrink-0">
                 <Button
@@ -1739,26 +1729,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                 >
                   <span className="mr-1 text-xs">{t('tub.last')}</span>
                   <ChevronsRight className="w-4 h-4" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.refreshAria')}
-                  title={t('tub.refreshTitle')}
-                  disabled={isLoading}
-                  onClick={requestTubRefresh}
-                >
-                  <RotateCcw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  disabled={!selected || deleting}
-                  aria-label={t('tubLibrary.deleteAria')}
-                  onClick={() => selected && setPendingDelete(selected)}
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span className="ml-1 text-xs">{t('tubLibrary.delete')}</span>
                 </Button>
                 </div>
               </div>
