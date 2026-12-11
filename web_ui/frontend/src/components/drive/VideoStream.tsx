@@ -268,6 +268,9 @@ export const VideoStream = React.memo(function VideoStream({
             aspectRatio: displayAspectRatio,
             width: '100%',
             minWidth: DRIVE_VIDEO_MIN_WIDTH_PX,
+            // 适配屏幕高度（#708）：画面高度随视口走、最多占屏高 70%，任何屏幕都完整可见；
+            // 高度受限时配合 object-fit:contain 完整显示、不裁切不变形
+            maxHeight: '70vh',
             height: 'auto',
           }}
     >

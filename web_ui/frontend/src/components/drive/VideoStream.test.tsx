@@ -118,6 +118,13 @@ describe('VideoStream', () => {
     expect(box.style.minWidth).toBe(`${DRIVE_VIDEO_MIN_WIDTH_PX}px`);
   });
 
+  it('非全屏画面高度按屏幕高度钳制（70vh），任何屏幕完整可见（#708）', () => {
+    const { container } = render(<VideoStream />);
+    const box = container.firstElementChild as HTMLElement;
+    expect(box.style.maxHeight).toBe('70vh');
+    expect(box.style.aspectRatio).toBe(DRIVE_VIDEO_ASPECT_RATIO);
+  });
+
   it('全屏模式忽略原生像素钳制并铺满容器', () => {
     mockWebRtc.mockReturnValue({
       ...connectedState(),
