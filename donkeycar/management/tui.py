@@ -46,6 +46,28 @@ from donkeycar.webui_instance import (
     select_car_python,
     open_url_best_effort,
 )
+# data 目录清/备/复的纯文件操作核心（原 Clear/Backup/Restore 内联实现抽出，
+# 与 Mac 图形启动器 bridge 共用；本模块保留原下划线名字，旧测试导入不受影响）
+from donkeycar.management.data_ops import (
+    _human_readable_size,
+    _scan_directory,
+    _move_items_to_trash,
+    _restore_from_trash,
+    _delete_directory_contents,
+    _get_data_cache_dir,
+    _is_valid_archive,
+    _get_next_backup_path,
+    _list_backup_archives,
+    _is_safe_member,
+    _archive_member_stats,
+    clear_data as _clear_data_core,
+    make_clear_backup_zip,
+    create_backup_archive as _create_backup_archive_core,
+    restore_data_check as _restore_data_check_core,
+    restore_extract as _restore_extract_core,
+    migrate_nested_data as _migrate_nested_data_core,
+    restore_finalize as _restore_finalize_core,
+)
 
 
 def _lan_host():
@@ -318,160 +340,12 @@ def _auto_open_project(base_dir: Optional[Path] = None) -> bool:
     return _change_to_project(selected_project, "项目切换成功")
 
 
-def _human_readable_size(size_bytes: int) -> str:
-    units = ["B", "KB", "MB", "GB", "TB", "PB"]
-    size = float(size_bytes)
-    for unit in units:
-        if size < 1024 or unit == units[-1]:
-            return f"{size:.2f} {unit}"
-        size /= 1024
-
-def _scan_directory(path: Path) -> Tuple[int, int]:
-    file_count = 0
-    total_size = 0
-    if not path.exists():
-        return file_count, total_size
-    for root, _, files in os.walk(path):
-        for name in files:
-            try:
-                total_size += (Path(root) / name).stat().st_size
-            except OSError:
-                pass
-            file_count += 1
-    return file_count, total_size
-
-def _move_items_to_trash(data_dir: Path, trash_dir: Path) -> Tuple[List[Path], List[str]]:
-    moved = []
-    errors = []
-    trash_dir.mkdir(parents=True, exist_ok=True)
-    for item in data_dir.iterdir():
-        target = trash_dir / item.name
-        try:
-            shutil.move(str(item), str(target))
-            moved.append(target)
-        except Exception as e:
-            errors.append(f"{item}: {e}")
-    return moved, errors
-
-def _restore_from_trash(trash_dir: Path, data_dir: Path) -> List[str]:
-    errors = []
-    data_dir.mkdir(parents=True, exist_ok=True)
-    for item in trash_dir.iterdir():
-        target = data_dir / item.name
-        try:
-            shutil.move(str(item), str(target))
-        except Exception as e:
-            errors.append(f"{item}: {e}")
-    return errors
-
-def _delete_directory_contents(trash_dir: Path, progress_callback: Callable[[int], None]) -> List[str]:
-    errors = []
-    for root, dirs, files in os.walk(trash_dir, topdown=False):
-        for name in files:
-            path = Path(root) / name
-            try:
-                path.unlink()
-                progress_callback(1)
-            except Exception as e:
-                errors.append(f"{path}: {e}")
-        for name in dirs:
-            path = Path(root) / name
-            try:
-                path.rmdir()
-            except Exception as e:
-                errors.append(f"{path}: {e}")
-    return errors
-
-def _get_data_cache_dir() -> Path:
-    """获取数据备份缓存目录 (当前工作目录下的 data_cache)"""
-    return Path.cwd() / "data_cache"
-
-
 def _get_bundled_web_ui_path() -> Optional[Path]:
     """获取随源码仓库提供的 Web UI 目录。"""
     web_ui_path = Path(__file__).resolve().parents[2] / "web_ui"
     if (web_ui_path / "frontend").is_dir() and (web_ui_path / "backend").is_dir():
         return web_ui_path
     return None
-
-def _is_valid_archive(path: Path) -> bool:
-    """检查是否为有效的 tar.gz 文件"""
-    if not path.exists() or not path.is_file():
-        return False
-    try:
-        if not tarfile.is_tarfile(path):
-            return False
-        # 尝试打开并读取第一个成员以确认完整性
-        with tarfile.open(path, "r:gz") as tar:
-            tar.next()
-        return True
-    except Exception:
-        return False
-
-def _get_next_backup_path(cache_dir: Path, date_str: str) -> Path:
-    pattern = re.compile(rf"^data-{date_str}-(\d{{3}})\.tar\.gz$")
-    max_idx = 0
-    for item in cache_dir.glob(f"data-{date_str}-*.tar.gz"):
-        match = pattern.match(item.name)
-        if match:
-            idx = int(match.group(1))
-            max_idx = max(max_idx, idx)
-    next_idx = max_idx + 1
-    return cache_dir / f"data-{date_str}-{next_idx:03d}.tar.gz"
-
-def _list_backup_archives(cache_dir: Path) -> List[Dict[str, Any]]:
-    items = []
-    if not cache_dir.exists():
-        return items
-
-    # 列出 data 开头的 tar.gz 备份；非标准历史文件仍可展示但不参与序号解析。
-    pattern = re.compile(r"^data-(\d{6})-(\d{3})\.tar\.gz$")
-    for item in cache_dir.glob("data*.tar.gz"):
-        if not item.is_file():
-            continue
-
-        match = pattern.match(item.name)
-        if match:
-            date_str, seq = match.groups()
-        elif item.name.startswith("data-"):
-            continue
-        else:
-            date_str, seq = "N/A", "N/A"
-
-        size = 0
-        try:
-            size = item.stat().st_size
-        except OSError:
-            size = 0
-
-        items.append({
-            "path": item,
-            "date": date_str,
-            "seq": seq,
-            "size": size
-        })
-
-    items.sort(key=lambda x: x["path"].name)
-    return items
-
-def _is_safe_member(member: tarfile.TarInfo) -> bool:
-    name = member.name
-    member_path = Path(name)
-    if member_path.is_absolute():
-        return False
-    if ".." in member_path.parts:
-        return False
-    return True
-
-def _archive_member_stats(tar: tarfile.TarFile) -> Tuple[int, int]:
-    total_files = 0
-    total_size = 0
-    for member in tar.getmembers():
-        if member.isfile():
-            total_files += 1
-            total_size += member.size
-    return total_files, total_size
-
 
 def _restore_terminal():
     """强制恢复终端回显和规范模式，防止子进程或信号中断导致终端状态丢失。"""
@@ -742,48 +616,28 @@ class ClearDataCommand(DonkeyCommand):
 
         backup_path = None
         if Confirm.ask("是否创建备份（推荐）?", default=False):
-            backup_dir = Path("./data_backups")
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            archive_base = backup_dir / f"data_backup_{timestamp}"
             try:
                 console.print("[dim]正在创建备份...[/dim]")
-                backup_path = shutil.make_archive(str(archive_base), "zip", root_dir=data_dir)
+                backup_path = make_clear_backup_zip(data_dir)
                 console.print(f"[green]备份已创建: {backup_path}[/green]")
             except Exception as e:
                 console.print(f"[red]备份失败: {e}[/red]")
                 backup_path = None
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        trash_dir = data_dir.parent / f".data_trash_{timestamp}"
-        moved, move_errors = _move_items_to_trash(data_dir, trash_dir)
-
-        if move_errors:
-            _restore_from_trash(trash_dir, data_dir)
-            console.print(Panel(
-                "[red]移动数据到临时区失败，已尝试回滚。[/red]\n"
-                + "\n".join(move_errors[:10]),
-                title="操作失败",
-                border_style="red"
-            ))
-            self.history_mgr.add_action_log("clear_data", "failed", {
-                "stage": "move_to_trash",
-                "errors": move_errors[:20]
-            })
-            Prompt.ask("按回车键返回菜单...")
-            return
-
         total_files = file_count
         progress_queue: queue.Queue = queue.Queue()
 
         def worker():
-            errors = _delete_directory_contents(trash_dir, lambda n: progress_queue.put(("progress", n)))
-            progress_queue.put(("done", errors))
+            # 纯文件操作核心（data_ops.clear_data）：移临时区 → 删除 → 失败回滚
+            result = _clear_data_core(
+                data_dir,
+                progress_callback=lambda n: progress_queue.put(("progress", n)))
+            progress_queue.put(("done", result))
 
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
 
-        errors: List[str] = []
+        result = None
         with Progress(
             TextColumn("{task.description}"),
             BarColumn(),
@@ -801,21 +655,34 @@ class ClearDataCommand(DonkeyCommand):
                 if msg[0] == "progress":
                     progress.advance(task_id, msg[1])
                 elif msg[0] == "done":
-                    errors = msg[1]
+                    result = msg[1]
             if total_files == 0:
                 progress.advance(task_id, 1)
 
-        if not errors:
-            try:
-                shutil.rmtree(trash_dir, ignore_errors=False)
-            except Exception as e:
-                errors.append(f"{trash_dir}: {e}")
+        if result is None:
+            result = {"status": "failed", "reason": "unknown",
+                      "errors": ["clear_data 核心未返回结果"],
+                      "restore_errors": [], "files": file_count,
+                      "size": total_size, "removed": 0}
 
-        if errors:
-            restore_errors = _restore_from_trash(trash_dir, data_dir)
+        if result["status"] == "failed" and result.get("reason") == "move_to_trash":
+            console.print(Panel(
+                "[red]移动数据到临时区失败，已尝试回滚。[/red]\n"
+                + "\n".join(result["errors"][:10]),
+                title="操作失败",
+                border_style="red"
+            ))
+            self.history_mgr.add_action_log("clear_data", "failed", {
+                "stage": "move_to_trash",
+                "errors": result["errors"][:20]
+            })
+            Prompt.ask("按回车键返回菜单...")
+            return
+
+        if result["status"] != "success":
             detail = {
-                "errors": errors[:20],
-                "restore_errors": restore_errors[:20],
+                "errors": result["errors"][:20],
+                "restore_errors": result["restore_errors"][:20],
                 "backup_path": backup_path
             }
             console.print(Panel(
@@ -835,8 +702,8 @@ class ClearDataCommand(DonkeyCommand):
                 border_style="green"
             ))
             self.history_mgr.add_action_log("clear_data", "success", {
-                "files": file_count,
-                "size": total_size,
+                "files": result["files"],
+                "size": result["size"],
                 "backup_path": backup_path
             })
 
@@ -901,33 +768,22 @@ class BackupDataCommand(DonkeyCommand):
         archive_path = _get_next_backup_path(cache_dir, date_str)
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        try:
-            with Progress(
-                TextColumn("{task.description}"),
-                BarColumn(),
-                TextColumn("{task.completed}/{task.total}"),
-                TimeElapsedColumn(),
-                TimeRemainingColumn()
-            ) as progress:
-                total = max(1, file_count)
-                task_id = progress.add_task("正在备份 data...", total=total)
-                with tarfile.open(archive_path, "w:gz") as tar:
-                    for root, dirs, files in os.walk(data_dir):
-                        for name in dirs:
-                            dir_path = Path(root) / name
-                            rel = dir_path.relative_to(data_dir)
-                            tar.add(dir_path, arcname=str(rel))
-                        for name in files:
-                            file_path = Path(root) / name
-                            rel = file_path.relative_to(data_dir)
-                            tar.add(file_path, arcname=str(rel))
-                            progress.advance(task_id, 1)
-        except Exception as e:
-            if archive_path.exists():
-                try:
-                    archive_path.unlink()
-                except Exception:
-                    pass
+        with Progress(
+            TextColumn("{task.description}"),
+            BarColumn(),
+            TextColumn("{task.completed}/{task.total}"),
+            TimeElapsedColumn(),
+            TimeRemainingColumn()
+        ) as progress:
+            total = max(1, file_count)
+            task_id = progress.add_task("正在备份 data...", total=total)
+            # 纯文件操作核心（data_ops.create_backup_archive）：tar.gz 打包
+            result = _create_backup_archive_core(
+                data_dir, archive_path,
+                progress_callback=lambda n: progress.advance(task_id, n))
+
+        if result["status"] != "success":
+            e = result.get("error") or "unknown"
             console.print(Panel(f"[red]备份失败: {e}[/red]", title="操作失败", border_style="red"))
             self.history_mgr.add_action_log("backup_data", "failed", {"error": str(e)})
             Prompt.ask("按回车键返回菜单...")
@@ -1023,84 +879,44 @@ class RestoreDataCommand(DonkeyCommand):
         data_dir = Path("./data")
         data_dir.mkdir(parents=True, exist_ok=True)
 
-        try:
-            with tarfile.open(selected, "r:gz") as tar:
-                total_files, total_size = _archive_member_stats(tar)
-        except Exception as e:
-            console.print(Panel(f"[red]无法读取备份文件: {e}[/red]", title="操作失败", border_style="red"))
-            self.history_mgr.add_action_log("restore_data", "failed", {"reason": "tar_open_failed", "error": str(e)})
-            Prompt.ask("按回车键返回菜单...")
-            return
+        data_dir = Path("./data")
 
-        try:
-            usage = shutil.disk_usage(data_dir)
-            if usage.free < int(total_size * 1.1) + 1024 * 1024:
+        # 前置检查（data_ops.restore_data_check）：归档统计 + 空间
+        check = _restore_data_check_core(selected, data_dir)
+        if check["status"] != "success":
+            reason = check["reason"]
+            if reason == "tar_open_failed":
+                console.print(Panel(f"[red]无法读取备份文件: {check['error']}[/red]", title="操作失败", border_style="red"))
+                self.history_mgr.add_action_log("restore_data", "failed", {"reason": "tar_open_failed", "error": str(check["error"])})
+            elif reason == "disk_full":
                 console.print(Panel(
                     "[red]当前磁盘空间不足以恢复备份。[/red]\n"
-                    f"需要: {_human_readable_size(int(total_size * 1.1))}，可用: {_human_readable_size(usage.free)}",
+                    f"需要: {_human_readable_size(int(check['total_size'] * 1.1))}，可用: {_human_readable_size(check['free'] or 0)}",
                     title="空间不足",
                     border_style="red"
                 ))
                 self.history_mgr.add_action_log("restore_data", "failed", {"reason": "disk_full"})
-                Prompt.ask("按回车键返回菜单...")
-                return
-        except Exception as e:
-            console.print(Panel(f"[red]无法检查磁盘空间: {e}[/red]", title="操作失败", border_style="red"))
-            self.history_mgr.add_action_log("restore_data", "failed", {"reason": "disk_check_failed", "error": str(e)})
+            else:
+                console.print(Panel(f"[red]无法检查磁盘空间: {check['error']}[/red]", title="操作失败", border_style="red"))
+                self.history_mgr.add_action_log("restore_data", "failed", {"reason": "disk_check_failed", "error": str(check["error"])})
             Prompt.ask("按回车键返回菜单...")
             return
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        trash_dir = data_dir.parent / f".data_restore_trash_{timestamp}"
-        moved, move_errors = _move_items_to_trash(data_dir, trash_dir)
-        if move_errors:
-            _restore_from_trash(trash_dir, data_dir)
-            console.print(Panel(
-                "[red]移动现有 data 到临时区失败，已尝试回滚。[/red]\n"
-                + "\n".join(move_errors[:10]),
-                title="操作失败",
-                border_style="red"
-            ))
-            self.history_mgr.add_action_log("restore_data", "failed", {
-                "stage": "move_to_trash",
-                "errors": move_errors[:20]
-            })
-            Prompt.ask("按回车键返回菜单...")
-            return
+        total_files, total_size = check["total_files"], check["total_size"]
 
-        errors: List[str] = []
+        # 解压核心（data_ops.restore_extract）：现有 data 移临时区 + 解压
         progress_queue: queue.Queue = queue.Queue()
 
         def worker():
-            try:
-                with tarfile.open(selected, "r:gz") as tar:
-                    members = tar.getmembers()
-                    # Check if archive members are prefixed with 'data/'
-                    # This handles archives created with 'tar czf backup.tar.gz data/'
-                    has_data_prefix = False
-                    if members:
-                        has_data_prefix = all(m.name == 'data' or m.name.startswith('data/') for m in members)
-                    
-                    extract_path = data_dir.parent if has_data_prefix else data_dir
-
-                    for member in members:
-                        if not _is_safe_member(member):
-                            errors.append(f"{member.name}: unsafe_path")
-                            continue
-                        if member.isdir():
-                            target_dir = extract_path / member.name
-                            target_dir.mkdir(parents=True, exist_ok=True)
-                        else:
-                            tar.extract(member, extract_path)
-                            if member.isfile():
-                                progress_queue.put(("progress", 1))
-            except Exception as e:
-                errors.append(str(e))
-            progress_queue.put(("done", None))
+            r = _restore_extract_core(
+                selected, data_dir,
+                progress_callback=lambda n: progress_queue.put(("progress", n)))
+            progress_queue.put(("done", r))
 
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
 
+        extract_result = None
         with Progress(
             TextColumn("{task.description}"),
             BarColumn(),
@@ -1118,17 +934,52 @@ class RestoreDataCommand(DonkeyCommand):
                 if msg[0] == "progress":
                     progress.advance(task_id, msg[1])
                 elif msg[0] == "done":
-                    break
+                    extract_result = msg[1]
             if total_files == 0:
                 progress.advance(task_id, 1)
 
-        # 完整性检查：自动修复嵌套的 data 目录
-        migrator = DataMigrator()
-        migration_report = {}
+        if extract_result is None:
+            extract_result = {
+                "status": "failed", "reason": "unknown",
+                "error": "restore_extract 核心未返回结果",
+                "errors": [], "trash_dir": None, "total_files": total_files,
+            }
+
+        if extract_result["status"] != "success":
+            if extract_result.get("reason") == "move_to_trash":
+                console.print(Panel(
+                    "[red]移动现有 data 到临时区失败，已尝试回滚。[/red]\n"
+                    + "\n".join(extract_result["errors"][:10]),
+                    title="操作失败",
+                    border_style="red"
+                ))
+                self.history_mgr.add_action_log("restore_data", "failed", {
+                    "stage": "move_to_trash",
+                    "errors": extract_result["errors"][:20]
+                })
+            else:
+                console.print(Panel(
+                    f"[red]无法读取备份文件: {extract_result.get('error')}[/red]",
+                    title="操作失败", border_style="red"))
+                self.history_mgr.add_action_log("restore_data", "failed", {
+                    "reason": extract_result.get("reason"),
+                    "error": str(extract_result.get("error"))
+                })
+            Prompt.ask("按回车键返回菜单...")
+            return
+
+        errors: List[str] = list(extract_result["errors"])
+        trash_dir = extract_result["trash_dir"]
+
+        # 完整性检查（data_ops.migrate_nested_data）：自动修复嵌套的 data 目录
+        migration_report: Dict[str, Any] = {}
         try:
             with console.status("[bold green]正在检查数据完整性并整理目录..."):
-                migration_report = migrator.flatten_nested_data(data_dir)
-            
+                migration_report, migrate_exc = _migrate_nested_data_core(data_dir)
+            if migrate_exc is not None:
+                migration_report = {}
+                raise migrate_exc
+
             if migration_report.get("moved_files", 0) > 0:
                 console.print(f"[yellow]提示: 检测到嵌套的 data 目录，已自动迁移 {migration_report['moved_files']} 个文件[/yellow]")
                 if migration_report.get("errors"):
@@ -1137,33 +988,31 @@ class RestoreDataCommand(DonkeyCommand):
             errors.append(f"Data migration failed: {e}")
             console.print(f"[red]数据完整性检查失败: {e}[/red]")
 
-        restored_files, _ = _scan_directory(data_dir)
-        if errors or (total_files > 0 and restored_files == 0):
-            _restore_from_trash(trash_dir, data_dir)
+        # 收尾（data_ops.restore_finalize）：完整性判定 + 失败回滚
+        result = _restore_finalize_core(
+            data_dir, trash_dir, errors, total_files, migration_report)
+        restored_files = result["restored_files"]
+
+        if result["status"] != "success":
             console.print(Panel(
                 "[red]恢复过程中出现错误，已尝试回滚。[/red]\n"
                 "建议:\n"
                 "- 检查备份文件是否损坏\n"
                 "- 检查目录权限\n"
-                + (f"- 迁移错误: {migration_report.get('errors')}" if migration_report.get('errors') else ""),
+                + (f"- 迁移错误: {result['migration_errors']}" if result['migration_errors'] else ""),
                 title="恢复失败",
                 border_style="red"
             ))
             self.history_mgr.add_action_log("restore_data", "failed", {
-                "errors": errors[:20],
+                "errors": result["errors"][:20],
                 "restored_files": restored_files,
-                "migration_errors": migration_report.get("errors")
+                "migration_errors": result["migration_errors"]
             })
         else:
-            try:
-                shutil.rmtree(trash_dir, ignore_errors=True)
-            except Exception:
-                pass
-            
             success_msg = f"[bold green]✓ 恢复完成[/bold green]\n文件数量: {restored_files}"
-            if migration_report.get("moved_files", 0) > 0:
-                success_msg += f"\n[dim]自动修复嵌套目录，迁移文件: {migration_report['moved_files']}[/dim]"
-                
+            if result["migrated_files"] > 0:
+                success_msg += f"\n[dim]自动修复嵌套目录，迁移文件: {result['migrated_files']}[/dim]"
+
             console.print(Panel(
                 success_msg,
                 title="操作完成",
@@ -1172,9 +1021,10 @@ class RestoreDataCommand(DonkeyCommand):
             self.history_mgr.add_action_log("restore_data", "success", {
                 "backup": selected.name,
                 "files": restored_files,
-                "migrated_files": migration_report.get("moved_files", 0)
+                "migrated_files": result["migrated_files"]
             })
 
+        Prompt.ask("按回车键返回菜单...")
         Prompt.ask("按回车键返回菜单...")
 
 from donkeycar.management.train_online import OnlineTrainer

@@ -1,0 +1,168 @@
+import Foundation
+import SwiftUI
+
+/// UI 共享状态：bridge 连接、菜单、日志。
+/// 所有 @Published 变更都在主线程（MainActor）执行。
+final class AppState: ObservableObject {
+
+    static let shared = AppState()
+
+    enum ConnectionStatus: Equatable {
+        case connecting
+        case connected
+        case disconnected
+        case reconnecting
+
+        var label: String {
+            switch self {
+            case .connecting: return "连接中"
+            case .connected: return "已连接"
+            case .disconnected: return "已断开"
+            case .reconnecting: return "重连中"
+            }
+        }
+    }
+
+    @Published var menuItems: [MenuItem] = []
+    @Published var connectionStatus: ConnectionStatus = .connecting
+    /// bridge 崩溃/异常横幅（nil 表示无横幅）。
+    @Published var bridgeBanner: String? = nil
+    @Published var logLines: [LogLine] = []
+
+    private(set) var client: BridgeClient?
+    private var logSequence = 0
+    private let maxLogLines = 2000
+
+    // MARK: - bridge 生命周期
+
+    /// 启动（或重启）bridge 并拉取菜单。
+    func startBridge() {
+        if let client, client.isRunning {
+            return
+        }
+        connectionStatus = (client == nil) ? .connecting : .reconnecting
+        bridgeBanner = nil
+
+        let client = BridgeClient(configuration: .resolve())
+        client.onEvent = { [weak self] event in
+            DispatchQueue.main.async {
+                self?.handle(event)
+            }
+        }
+        client.onExit = { [weak self] status in
+            DispatchQueue.main.async {
+                self?.handleBridgeExit(status: status)
+            }
+        }
+
+        do {
+            try client.start()
+        } catch {
+            self.client = nil
+            connectionStatus = .disconnected
+            bridgeBanner = "bridge 启动失败：\(String(describing: error))"
+            return
+        }
+
+        self.client = client
+        Task { @MainActor in
+            await self.fetchMenu()
+        }
+    }
+
+    /// 横幅上的「重启 bridge」。
+    func restartBridge() {
+        connectionStatus = .reconnecting
+        bridgeBanner = nil
+        // 旧 bridge 基本已退出（横幅场景）；仍在跑则先按退出链路清场。
+        Task { @MainActor in
+            if let old = self.client, old.isRunning {
+                let coordinator = TerminationCoordinator(client: old)
+                await coordinator.terminate()
+            }
+            self.client = nil
+            self.startBridge()
+        }
+    }
+
+    /// App 退出：走 TerminationCoordinator 清场（10s→SIGTERM→SIGKILL）。
+    func performAppTermination() async {
+        guard let client, client.isRunning else { return }
+        let coordinator = TerminationCoordinator(client: client)
+        await coordinator.terminate()
+    }
+
+    // MARK: - 菜单与请求
+
+    @discardableResult
+    func fetchMenu() async -> Bool {
+        guard let client else { return false }
+        do {
+            let data = try await client.request("menu")
+            let menu = try data.decoded(MenuData.self)
+            menuItems = menu.items
+            connectionStatus = .connected
+            bridgeBanner = nil
+            return true
+        } catch {
+            connectionStatus = .disconnected
+            bridgeBanner = "无法获取菜单：\(String(describing: error))"
+            return false
+        }
+    }
+
+    /// op=preview。
+    func preview(itemId: String, values: [String: String]) async throws -> PreviewData {
+        guard let client else { throw BridgeClientError.notRunning }
+        let data = try await client.request("preview", params: BridgeOps.itemParams(itemId: itemId, values: values))
+        return try data.decoded(PreviewData.self)
+    }
+
+    /// op=run。
+    func run(itemId: String, values: [String: String]) async throws -> RunData {
+        guard let client else { throw BridgeClientError.notRunning }
+        let data = try await client.request("run", params: BridgeOps.itemParams(itemId: itemId, values: values))
+        return try data.decoded(RunData.self)
+    }
+
+    // MARK: - 事件处理（主线程）
+
+    private func handle(_ event: BridgeEvent) {
+        switch event {
+        case .log(let log):
+            appendLog(source: log.source.rawValue, stream: log.stream.rawValue, text: log.text)
+        case .status(let status):
+            appendLog(source: "bridge", stream: "stdout", text: "[status/\(status.domain.rawValue)] \(jsonText(status.data))")
+        case .procExit(let exit):
+            var text = "[\(exit.source.rawValue)] 进程退出 code=\(exit.code.map(String.init) ?? "nil") signal=\(exit.signal.map(String.init) ?? "nil")"
+            if exit.signal != nil {
+                text += "（可能残留子进程，请检查 bridge 日志）"
+            }
+            appendLog(source: exit.source.rawValue, stream: "stdout", text: text)
+        }
+    }
+
+    private func handleBridgeExit(status: Int32) {
+        connectionStatus = .disconnected
+        bridgeBanner = "bridge 进程已退出（status=\(status)），功能不可用。"
+    }
+
+    private func appendLog(source: String, stream: String, text: String) {
+        logSequence += 1
+        logLines.append(LogLine(
+            id: logSequence,
+            date: Date(),
+            source: source,
+            stream: stream,
+            text: text
+        ))
+        if logLines.count > maxLogLines {
+            logLines.removeFirst(logLines.count - maxLogLines)
+        }
+    }
+
+    private func jsonText(_ value: JSONValue) -> String {
+        guard let data = try? JSONEncoder().encode(value) else { return "<\(value)>" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
