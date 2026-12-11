@@ -6,6 +6,15 @@
   - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：宽度断言改为随容器拉伸。
   - 验证：前端 67 files / 533 tests 全绿；tsc 与生产构建通过；浏览器实测（1200px 视口）画面 906px 铺满视频列、左缘与 Tub Manager 对齐，曲线浮层 882px 叠加在画面内、无下置面板。
 
+## 2026-12-11 (336)
+
+- fix(tub): TM 录制库与 Tub 编辑器上下融合为同一面板、高度随视口自适应——单屏完整可见（Issue #678）
+  - 用户反馈：上一版（PR #683）左右分栏不符合需求（要上下排列），且只部署了 Mac 本机、漏了车端入口；本版改为上下融合并两端部署。
+  - `web_ui/frontend/src/pages/TubManagerPage.tsx`：两张卡片合并为一个共享 `Card`，≥lg 高度 `calc(100vh-11rem)`——上为录制库（列表+播放器）、下为 Tub 编辑器，两区弹性分配、内部滚动；<lg 自然高度堆叠。
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：去掉独立 Card 外壳融入共享面板；视频区 ≥lg 吃剩余高度、按帧比例反推宽度；统计/进度/播放控制 ≥lg 合并为一行（统计块 60→44px）；列表高度由面板分配、内部滚动。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：去掉独立 Card 外壳；标题与工具合并为一行（与录制库以分隔线相隔）；图表 ≥lg `min-h-0` 弹性、<lg 保持 40vh。
+  - 验证：vitest 5 件套 61 passed；tsc + `npm run build` 通过。Playwright（系统 Chrome + 演示数据 3 场×150 帧）实测：1440×900 / 1366×768 / 1280×800 下 TM 整段底部 ≤ 视口、上下排列、无横向滚动、视频帧与曲线正常渲染；390px 手机端无横向溢出。
+
 ## 2026-12-11 (334)
 
 - feat(trainer): 局域网主机可见卡片加回用户名输入框——自动获取失败时可直接手填（Issue #701）

@@ -1,6 +1,7 @@
 import { memo, useEffect } from 'react';
 import { TubEditor } from '../components/TubEditor';
 import { TubLibrary } from '../components/TubLibrary';
+import { Card } from '../components/ui/Card';
 import { useStore } from '../store/useStore';
 import { getApiErrorMessage, loadTub } from '../services/api';
 import { useTranslation } from '@/i18n';
@@ -64,12 +65,14 @@ export const TubManagerPage = memo(function TubManagerPage({ active }: { active:
         </div>
       )}
 
-      {/* 录制库与编辑器并排融合（#678）：宽屏单屏完整可见、无需纵向滚动；
-          窄屏（<xl）保持纵向堆叠与各自内部滚动 */}
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
+      {/* 上下融合为同一面板（#678 用户反馈：要上下排列、不要左右分栏）：
+          ≥lg 面板高度随视口自适应——上为录制库（列表+播放器）、下为 Tub 编辑器
+          （工具行+图表），两区各自弹性分配/内部滚动，单屏完整可见无需页面滚动；
+          <lg 保持自然高度堆叠，页面可滚 */}
+      <Card className="flex flex-col lg:h-[calc(100vh-11rem)]">
         <TubLibrary active={active} />
         <TubEditor active={active} />
-      </div>
+      </Card>
     </>
   );
 });

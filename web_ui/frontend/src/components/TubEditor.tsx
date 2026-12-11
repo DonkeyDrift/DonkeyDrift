@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Card, CardContent, CardHeader } from './ui/Card';
+import { CardContent } from './ui/Card';
 import { SectionCardTitle } from './ui/SectionCardTitle';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
@@ -1950,21 +1950,19 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
     []
   );
 
-  // 图表卡片最小高度（#678）：并排布局下取 59vh 让图表在单屏内尽可能高
-  // （900px 视口 ≈ 300px 图表，保留框选操作空间），16rem 保底、34rem 封顶；
-  // 宽度 <xl 的堆叠布局同样适用
-  const chartCardClassName = 'relative flex min-h-[clamp(16rem,59vh,34rem)] flex-col';
+  // 上下融合布局（#678 用户反馈要上下排列）：外壳由 TubManagerPage 共享 Card 提供，
+  // 本组件只渲染标题/工具行与图表内容，≥lg 高度由共享面板弹性分配
 
   if (!records.length) {
     return (
-      <Card className={chartCardClassName}>
-        <CardHeader>
+      <>
+        <div className="border-t border-zinc-800 px-6 pt-4">
           <SectionCardTitle
             icon={<LineChart className="w-5 h-5" />}
             title={t('tubEditor.title')}
           />
-        </CardHeader>
-        <CardContent>
+        </div>
+        <CardContent className="flex-1">
             <div
               id="empty-chart"
               className="empty-chart-placeholder flex h-[150px] w-full items-center justify-center rounded-lg border border-dashed border-zinc-700 text-sm text-zinc-400"
@@ -1973,7 +1971,7 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
               {t('tubEditor.emptyState')}
             </div>
           </CardContent>
-      </Card>
+      </>
     );
   }
 
@@ -1981,8 +1979,8 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
 
   return (
     <>
-    <Card className={chartCardClassName}>
-      <CardHeader className="relative flex flex-col items-start justify-between gap-4 space-y-0">
+    {/* 标题与工具合并为一行（上下融合面板内，#678），与上方录制库以分隔线隔开 */}
+    <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-800 px-6 pt-4">
         <SectionCardTitle
           icon={<LineChart className="w-5 h-5" />}
           title={t('tubEditor.title')}
@@ -2002,7 +2000,7 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
             </span>
           )}
         </SectionCardTitle>
-        <div className="flex w-full max-w-full flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
           <div className="ml-auto flex flex-col items-end gap-1">
             <div className="flex min-h-[30px] flex-wrap items-center justify-end gap-2">
               <div className="relative">
@@ -2190,12 +2188,12 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
             </Button>
           </div>
         </div>
-      </CardHeader>
+    </div>
       <CardContent className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           ref={containerRef}
           data-testid="tub-editor-chart"
-          className={`relative min-h-[12rem] w-full flex-1 ${containerCursorClass} touch-none select-none`}
+          className={`relative min-h-[40vh] lg:min-h-0 w-full flex-1 ${containerCursorClass} touch-none select-none`}
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
           onMouseDown={handleMouseDown}
@@ -2337,7 +2335,6 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
           )}
         </div>
       </CardContent>
-    </Card>
     {aiCleanModalOpen && aiCleanSegments.length > 0 && (
       <TubEditorAiCleanModal
         segments={aiCleanSegments}
