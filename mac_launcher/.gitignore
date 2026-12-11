@@ -1,3 +1,6 @@
 .build/
 build/
 .swiftpm/
+Resources/AppIcon-1024.png
+Resources/AppIcon.icns
+Resources/AppIcon.iconset/
