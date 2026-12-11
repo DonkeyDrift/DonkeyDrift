@@ -604,12 +604,12 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
             )}
           >
             {/* 画面尺寸包装：圆角/曲线浮层/全屏按钮锚定在这层、跟随画面而非整块
-                黑底容器（#690 回退：画面恢复 640 钳制居中，浮层只盖画面、不伸进两侧黑边）；
+                黑底容器——画面铺满视频列（#703：左右拉满与下方区域对齐），浮层与画面同宽；
                 全屏时该层撑满整屏，浮层与按钮行为与原先一致 */}
             <div
               className={cn(
-                'relative flex items-center justify-center mx-auto',
-                fullscreen ? 'h-full w-full' : 'w-full max-w-[640px] rounded-lg overflow-hidden',
+                'relative flex items-center justify-center',
+                fullscreen ? 'h-full w-full' : 'w-full rounded-lg overflow-hidden',
               )}
             >
               {active ? (

@@ -1,11 +1,28 @@
-## 2026-12-11 (335)
+## 2026-12-11 (337)
 
 - feat(webui): 驾驶目标选择器新增第三项「第三视角漂移」——选中显示漂移卡
   - `web_ui/frontend/src/components/drive/DriveTargetCard.tsx`：分段选择器由「真车 | 模拟器」扩为「真车 | 模拟器 | 第三视角漂移」；新增 `backendTarget` prop 区分后端实际目标与 drift 视图。已是真车目标时选漂移仅切换 UI 显示漂移卡（不改配置、无需重启）；模拟器目标下选漂移按真车保存（DONKEY_GYM=false）并待重启。
   - `web_ui/frontend/src/pages/DrivePage.tsx`：`manualTarget` 支持 `drift`；漂移卡改为仅 drift 选项显示（此前真车目标下常显）；撤销 #332 的并排布局，恢复目标工具条整行 + 卡片整行的上下结构。
   - `web_ui/frontend/src/i18n/messages/drive.ts`：新增 `drive.targetDrift`（第三视角漂移 / Overhead Drift）；副标题改为「真车 / 模拟器 / 第三视角漂移」。
   - 测试：`DriveTargetCard.test.tsx` 新增 3 例（三项渲染 / 真车下选漂移不保存不重启 / 模拟器下选漂移按真车保存待重启）。
-  - 验证：前端全量 536 passed；`tsc --noEmit` 通过。
+  - 验证：前端全量 536 passed；`tsc --noEmit` 通过；GitHub CI 全绿；Linux 验证（--commit）34 failed 均为既有失败（Keras 3 / gym is_connected / tubplot 环境项），零新增。
+
+## 2026-12-11 (335)
+
+- fix(webui): Drive 页画面左右拉满与下方区域对齐 + 曲线保持叠加画面上（Issue #703）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：再次去掉 640 宽度上限（宽度随容器拉伸，fullscreen 分支撑满调用方容器不变）；比例跟随流固有宽高比。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：画面包装层去掉 `max-w-[640px]` 恢复 `w-full`，曲线浮层随画面铺满视频列；曲线恒叠加（#690 行为）保持不变。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：宽度断言改为随容器拉伸。
+  - 验证：前端 67 files / 533 tests 全绿；tsc 与生产构建通过；浏览器实测（1200px 视口）画面 906px 铺满视频列、左缘与 Tub Manager 对齐，曲线浮层 882px 叠加在画面内、无下置面板。
+
+## 2026-12-11 (336)
+
+- fix(tub): TM 录制库与 Tub 编辑器上下融合为同一面板、高度随视口自适应——单屏完整可见（Issue #678）
+  - 用户反馈：上一版（PR #683）左右分栏不符合需求（要上下排列），且只部署了 Mac 本机、漏了车端入口；本版改为上下融合并两端部署。
+  - `web_ui/frontend/src/pages/TubManagerPage.tsx`：两张卡片合并为一个共享 `Card`，≥lg 高度 `calc(100vh-11rem)`——上为录制库（列表+播放器）、下为 Tub 编辑器，两区弹性分配、内部滚动；<lg 自然高度堆叠。
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：去掉独立 Card 外壳融入共享面板；视频区 ≥lg 吃剩余高度、按帧比例反推宽度；统计/进度/播放控制 ≥lg 合并为一行（统计块 60→44px）；列表高度由面板分配、内部滚动。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：去掉独立 Card 外壳；标题与工具合并为一行（与录制库以分隔线相隔）；图表 ≥lg `min-h-0` 弹性、<lg 保持 40vh。
+  - 验证：vitest 5 件套 61 passed；tsc + `npm run build` 通过。Playwright（系统 Chrome + 演示数据 3 场×150 帧）实测：1440×900 / 1366×768 / 1280×800 下 TM 整段底部 ≤ 视口、上下排列、无横向滚动、视频帧与曲线正常渲染；390px 手机端无横向溢出。
 
 ## 2026-12-11 (334)
 
