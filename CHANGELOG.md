@@ -1,5 +1,12 @@
 ## 2026-12-11 (335)
 
+- feat(trainer): 局域网主机用户名输入框改为条件显示——一键获取「无法自动获取用户名」时才出现（Issue #707）
+  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：minimal 卡片默认仍只显示「密码 + 一键获取 + 目标摘要」；新增 `showUserInput` 状态，一键获取走「无法自动获取用户名」分支时显示用户名输入框（手填后可再点一键获取验证，或直接开始训练经环境检测记住）；每次一键获取开头重置为隐藏。
+  - `web_ui/frontend/src/i18n/messages/trainer.ts`：`autoFillNoUser` 文案衔接输入框（「请在下方用户名框手填……」）。
+  - 测试：`RemoteConfigForm.test.tsx` 默认无用户名框断言 + 「获取失败出现输入框可编辑」+「命中连接记忆不出现」3 例重写；前端全量 67 文件 534 例全过。
+
+## 2026-12-11 (335)
+
 - fix(webui): Drive 页画面左右拉满与下方区域对齐 + 曲线保持叠加画面上（Issue #703）
   - `web_ui/frontend/src/components/drive/VideoStream.tsx`：再次去掉 640 宽度上限（宽度随容器拉伸，fullscreen 分支撑满调用方容器不变）；比例跟随流固有宽高比。
   - `web_ui/frontend/src/pages/DrivePage.tsx`：画面包装层去掉 `max-w-[640px]` 恢复 `w-full`，曲线浮层随画面铺满视频列；曲线恒叠加（#690 行为）保持不变。

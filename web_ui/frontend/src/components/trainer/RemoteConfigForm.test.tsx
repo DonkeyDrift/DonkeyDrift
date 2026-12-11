@@ -121,7 +121,7 @@ describe('RemoteConfigForm 局域网主机极简模式（minimal）', () => {
     window.localStorage.clear();
   });
 
-  it('minimal 模式显示密码、一键获取与用户名输入框，不渲染主机/私钥/模型字段', () => {
+  it('minimal 模式默认只有密码与一键获取，不渲染用户名/主机/私钥/模型字段', () => {
     const { container } = renderForm({ compact: true, minimal: true });
 
     // 密码框仍在
@@ -130,27 +130,86 @@ describe('RemoteConfigForm 局域网主机极简模式（minimal）', () => {
     expect(
       screen.getByRole('button', { name: 'Detect' })
     ).toBeInTheDocument();
-    // 用户名输入框可见（自动获取失败可手填）；主机/私钥/模型字段折叠
-    const textInputs = Array.from(
-      container.querySelectorAll('input[type="text"]')
-    ) as HTMLInputElement[];
-    expect(textInputs).toHaveLength(1);
-    expect(textInputs[0]).toHaveAttribute('autocomplete', 'off');
+    // 默认无用户名输入框；主机/私钥/模型字段折叠
+    expect(container.querySelectorAll('input[type="text"]')).toHaveLength(0);
     expect(container.querySelector('select')).toBeNull();
   });
 
-  it('minimal 模式：编辑用户名输入框触发 onUserChange', () => {
+  it('一键获取「无法自动获取用户名」时显示用户名输入框，可编辑并触发 onUserChange', async () => {
+    const mockClientInfo = vi.mocked(getMyPcClientInfo);
+    const mockKnownHosts = vi.mocked(getMyPcKnownHosts);
+    mockClientInfo.mockResolvedValue({
+      ip: '192.168.1.5',
+      is_loopback: false,
+      hostname: 'MacBook Pro (2)',
+      username: '',
+      verified: false,
+      ssh: '',
+    });
+    mockKnownHosts.mockResolvedValue([]);
     const onUserChange = vi.fn();
     const { container } = renderForm({
       compact: true,
       minimal: true,
+      password: 'pw',
       onUserChange,
     });
+
+    expect(container.querySelectorAll('input[type="text"]')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+
+    await waitFor(() =>
+      expect(
+        container.querySelector('input[type="text"]')
+      ).not.toBeNull()
+    );
     const userInput = container.querySelector(
       'input[type="text"]'
     ) as HTMLInputElement;
     fireEvent.change(userInput, { target: { value: 'tony' } });
     expect(onUserChange).toHaveBeenCalledWith('tony');
+  });
+
+  it('一键获取命中连接记忆时不显示用户名输入框', async () => {
+    const mockClientInfo = vi.mocked(getMyPcClientInfo);
+    const mockKnownHosts = vi.mocked(getMyPcKnownHosts);
+    mockClientInfo.mockResolvedValue({
+      ip: '192.168.1.5',
+      is_loopback: false,
+      hostname: 'tonys-mac.local',
+      username: '',
+      verified: false,
+      ssh: '',
+    });
+    mockKnownHosts.mockResolvedValue([
+      {
+        host: '192.168.1.5',
+        user: 'tony',
+        python_path: '/py',
+        remote_dir_base: '~/p',
+        last_used_at: 1,
+        reachable: true,
+        password: 'saved-pw',
+        identity: 'tonys-mac.local',
+      },
+    ]);
+    const { container } = renderForm({
+      compact: true,
+      minimal: true,
+      password: 'pw',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Connection details and saved password filled in from the saved record.'
+        )
+      ).toBeInTheDocument()
+    );
+    expect(container.querySelectorAll('input[type="text"]')).toHaveLength(0);
   });
 
   it('minimal 模式：host 已获取时展示只读目标摘要 user@host', () => {

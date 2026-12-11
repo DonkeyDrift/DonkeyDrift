@@ -66,6 +66,9 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
   const [allHint, setAllHint] = useState<{ text: string; className: string } | null>(null);
   const [allHint2, setAllHint2] = useState<{ text: string; className: string } | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  // 用户名输入框条件显示：默认隐藏（极简卡片只有密码+一键获取），
+  // 一键获取「无法自动获取用户名」时才出现，供用户手填
+  const [showUserInput, setShowUserInput] = useState(false);
   const [showSshGuide, setShowSshGuide] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -83,6 +86,7 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
     setAllHint(null);
     setAllHint2(null);
     setShowSshGuide(false);
+    setShowUserInput(false);
     try {
       const info = await getMyPcClientInfo(password || undefined, user.trim() || undefined);
       if (info.is_loopback || !info.ip) {
@@ -133,6 +137,8 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
           className: 'text-red-400',
         });
       } else {
+        // 获取用户名失败：显示用户名输入框，用户手填后可再点一键获取验证
+        setShowUserInput(true);
         setAllHint2({ text: t('trainer.autoFillNoUser'), className: 'text-amber-400' });
       }
     } catch {
@@ -258,8 +264,7 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
       {allHint && <p className={`text-xs ${allHint.className}`}>{allHint.text}</p>}
       {allHint2 && <p className={`text-xs ${allHint2.className}`}>{allHint2.text}</p>}
 
-      {/* 极简模式：主机自动获取、只读展示目标；用户名开放输入——
-          设备名推导不出用户名（如「MacBook Pro (2)」）时可直接手填 */}
+      {/* 极简模式：主机自动获取、只读展示目标 */}
       {minimal && host && (
         <p
           data-testid="mypc-target-summary"
@@ -270,7 +275,8 @@ export const RemoteConfigForm: React.FC<RemoteConfigFormProps> = ({
         </p>
       )}
 
-      {minimal && (
+      {/* 用户名输入框仅在「无法自动获取用户名」时出现，供用户手填 */}
+      {minimal && showUserInput && (
         <div className="space-y-1">
           <label className="text-xs text-zinc-500">{t('trainer.user')}</label>
           <input
