@@ -1980,7 +1980,7 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
   return (
     <>
     {/* 标题与工具合并为一行（上下融合面板内，#678），与上方录制库以分隔线隔开 */}
-    <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-800 px-6 pt-4">
+    <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-800 px-4 pt-3">
         <SectionCardTitle
           icon={<LineChart className="w-5 h-5" />}
           title={t('tubEditor.title')}
@@ -2189,7 +2189,7 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
           </div>
         </div>
     </div>
-      <CardContent className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <CardContent className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-4 pt-0">
         <div
           ref={containerRef}
           data-testid="tub-editor-chart"

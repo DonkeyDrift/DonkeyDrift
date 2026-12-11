@@ -30,6 +30,13 @@
   - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：宽度断言改为随容器拉伸。
   - 验证：前端 67 files / 533 tests 全绿；tsc 与生产构建通过；浏览器实测（1200px 视口）画面 906px 铺满视频列、左缘与 Tub Manager 对齐，曲线浮层 882px 叠加在画面内、无下置面板。
 
+## 2026-12-11 (337)
+
+- fix(tub): TM 融合面板精简与视频加高——去重复控件、摄像头画面按视口比例加高（Issue #709）
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：删除播放器帧拖动条（与 Tub 编辑器时间轴重复，编辑器时间轴双向联动可拖帧）；删除播放行 Refresh 图标（与库头部 Refresh 重复）与 Delete 按钮（与列表行删除图标重复），播放行只剩 首/上一帧/播放/下一帧/尾 五键；视频区 ≥lg 由弹性改为固定视口比例高度 `clamp(200px,30vh,400px)`（用户反馈画面太矮），编辑器图表吃剩余高度；库头部/内容 padding 收敛为 p-4；列表高度与视频区同高。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：工具行与内容 padding 收敛（px-4/pt-3、CardContent p-4），让出高度给图表。
+  - 验证：vitest 5 件套 61 passed；tsc + `npm run build` 通过。Playwright（系统 Chrome + 演示数据 3 场×150 帧）：1440×900 视频 268px + 图表 220px（原 215/166），1366×768 视频 228px + 图表 128px（原 149/76），两档单屏装下、无横向滚动；库区 range 控件为 0、播放行 5 键；编辑器时间轴拖到 80 帧 → 库联动到 Frame 81。
+
 ## 2026-12-11 (336)
 
 - fix(tub): TM 录制库与 Tub 编辑器上下融合为同一面板、高度随视口自适应——单屏完整可见（Issue #678）
