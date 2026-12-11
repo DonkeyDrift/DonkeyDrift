@@ -14,8 +14,8 @@ import {
 } from '../../services/api';
 import { useTranslation } from '@/i18n';
 
-/** 驾驶目标：真车 / 模拟器 / 未知（无遥测且配置未加载时）。 */
-export type DriveTarget = 'car' | 'sim' | 'unknown';
+/** 驾驶目标：真车 / 模拟器 / 第三视角漂移（真车视图）/ 未知（无遥测且配置未加载时）。 */
+export type DriveTarget = 'car' | 'sim' | 'drift' | 'unknown';
 
 /** 模拟器预览画质档（模拟器渲染分辨率，4:3 与 NN 输入同比例）。 */
 export type SimQuality = 'balanced' | 'high' | 'max';
@@ -75,14 +75,16 @@ const modeFromConfig = (config: Record<string, unknown> | null | undefined): Sim
 };
 
 interface DriveTargetCardProps {
-  /** 当前派生目标（DrivePage 由遥测/配置/手动选择派生） */
+  /** 当前派生目标（DrivePage 由遥测/配置/手动选择派生，含 drift 视图） */
   target: DriveTarget;
+  /** 后端实际驾驶目标（不含 drift 视图），用于判断选漂移时是否需把模拟器配置切回真车 */
+  backendTarget?: 'car' | 'sim' | 'unknown';
   /** 车端驾驶进程是否在线 */
   carOnline: boolean;
   /** 模拟器连接状态（遥测 sim_connected；null 表示未见过该字段） */
   simConnected: boolean | null;
   /** 保存新目标成功后回调（DrivePage 置 manualTarget 并切换模式卡渲染） */
-  onSelectTarget: (t: 'car' | 'sim') => void;
+  onSelectTarget: (t: 'car' | 'sim' | 'drift') => void;
 }
 
 /** 行内提示类型：错误红、成功绿、信息青。 */
@@ -106,6 +108,7 @@ interface Notice {
  */
 export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
   target,
+  backendTarget,
   carOnline,
   simConnected,
   onSelectTarget,
@@ -170,16 +173,24 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
       ? t('drive.targetCar')
       : target === 'sim'
         ? t('drive.targetSim')
-        : t('drive.targetUnknown');
+        : target === 'drift'
+          ? t('drive.targetDrift')
+          : t('drive.targetUnknown');
 
-  // 点分段按钮切换目标：翻转 DONKEY_GYM 写入 myconfig.py。
+  // 点分段按钮切换目标：真车/模拟器翻转 DONKEY_GYM 写入 myconfig.py；
+  // 第三视角漂移是真车视图——已是真车目标时只切 UI 显示漂移卡（无需改配置/重启），
+  // 当前是模拟器目标时按真车保存（DONKEY_GYM=false）并待重启。
   // SIM_HOST 保留配置现值；切模拟器且现值为空时先局域网发现 DonkeySim，
   // 找不到则提示手动配置、不保存。
   const handleSelect = useCallback(
-    async (next: 'car' | 'sim') => {
+    async (next: 'car' | 'sim' | 'drift') => {
       if (next === target || saving || restarting) return;
       setNotice(null);
       setRestartFailed(false);
+      if (next === 'drift' && backendTarget !== 'sim') {
+        onSelectTarget('drift');
+        return;
+      }
       if (!configPath) {
         setNotice({ type: 'error', message: t('drive.targetLoadConfigFirst') });
         return;
@@ -227,7 +238,7 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
         setSaving(false);
       }
     },
-    [target, saving, restarting, configPath, config, onSelectTarget, t],
+    [target, backendTarget, saving, restarting, configPath, config, onSelectTarget, t],
   );
 
   // 保存模拟器地址（点选列表 / 手动输入共用）：写 myconfig.py 的 SIM_HOST +
@@ -380,13 +391,13 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
           </span>
         )}
 
-        {/* 分段切换：真车 | 模拟器（当前目标高亮） */}
+        {/* 分段切换：真车 | 模拟器 | 第三视角漂移（当前目标高亮） */}
         <div
           className="inline-flex rounded-lg border border-zinc-700 bg-zinc-800/60 p-1 gap-1"
           role="group"
           aria-label={t('drive.targetSwitchAria')}
         >
-          {(['car', 'sim'] as const).map((option) => (
+          {(['car', 'sim', 'drift'] as const).map((option) => (
             <button
               key={option}
               type="button"
@@ -398,7 +409,7 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700'
               } ${saving ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
-              {option === 'car' ? t('drive.targetCar') : t('drive.targetSim')}
+              {option === 'car' ? t('drive.targetCar') : option === 'sim' ? t('drive.targetSim') : t('drive.targetDrift')}
             </button>
           ))}
         </div>

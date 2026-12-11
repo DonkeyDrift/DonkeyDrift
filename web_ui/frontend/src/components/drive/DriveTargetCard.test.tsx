@@ -366,4 +366,41 @@ describe('DriveTargetCard', () => {
     // 待重启提示保留，允许重试
     expect(screen.getByText('已保存，需重启驾驶生效')).toBeInTheDocument();
   });
+
+  // ---- 第三视角漂移：分段选择器第三项（真车视图）----
+  it('分段选择器渲染「真车 / 模拟器 / 第三视角漂移」三项', () => {
+    renderCard({ target: 'car' });
+    expect(screen.getByRole('button', { name: '真车' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '模拟器' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '第三视角漂移' })).toBeInTheDocument();
+  });
+
+  it('真车目标下点「第三视角漂移」只切换视图，不保存不重启', async () => {
+    const onSelect = vi.fn();
+    renderCard({ target: 'car', backendTarget: 'car', onSelectTarget: onSelect });
+
+    fireEvent.click(screen.getByRole('button', { name: '第三视角漂移' }));
+
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith('drift'));
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(mockRestart).not.toHaveBeenCalled();
+    expect(screen.queryByText('已保存，需重启驾驶生效')).not.toBeInTheDocument();
+  });
+
+  it('模拟器目标下点「第三视角漂移」按真车保存并待重启', async () => {
+    mockSave.mockResolvedValue({ status: true, message: 'ok' });
+    const onSelect = vi.fn();
+    renderCard({ target: 'sim', backendTarget: 'sim', onSelectTarget: onSelect });
+
+    fireEvent.click(screen.getByRole('button', { name: '第三视角漂移' }));
+
+    await waitFor(() =>
+      expect(mockSave).toHaveBeenCalledWith({
+        path: '/tmp/mycar',
+        config: { SIM_HOST: '192.168.3.100', DONKEY_GYM: false, ...buildSimPreset('high', 120) },
+      }),
+    );
+    expect(onSelect).toHaveBeenCalledWith('drift');
+    expect(await screen.findByText('已保存，需重启驾驶生效')).toBeInTheDocument();
+  });
 });

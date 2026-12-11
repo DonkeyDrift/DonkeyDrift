@@ -1,3 +1,12 @@
+## 2026-12-11 (335)
+
+- feat(webui): 驾驶目标选择器新增第三项「第三视角漂移」——选中显示漂移卡
+  - `web_ui/frontend/src/components/drive/DriveTargetCard.tsx`：分段选择器由「真车 | 模拟器」扩为「真车 | 模拟器 | 第三视角漂移」；新增 `backendTarget` prop 区分后端实际目标与 drift 视图。已是真车目标时选漂移仅切换 UI 显示漂移卡（不改配置、无需重启）；模拟器目标下选漂移按真车保存（DONKEY_GYM=false）并待重启。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：`manualTarget` 支持 `drift`；漂移卡改为仅 drift 选项显示（此前真车目标下常显）；撤销 #332 的并排布局，恢复目标工具条整行 + 卡片整行的上下结构。
+  - `web_ui/frontend/src/i18n/messages/drive.ts`：新增 `drive.targetDrift`（第三视角漂移 / Overhead Drift）；副标题改为「真车 / 模拟器 / 第三视角漂移」。
+  - 测试：`DriveTargetCard.test.tsx` 新增 3 例（三项渲染 / 真车下选漂移不保存不重启 / 模拟器下选漂移按真车保存待重启）。
+  - 验证：前端全量 536 passed；`tsc --noEmit` 通过。
+
 ## 2026-12-11 (334)
 
 - feat(trainer): 局域网主机可见卡片加回用户名输入框——自动获取失败时可直接手填（Issue #701）
