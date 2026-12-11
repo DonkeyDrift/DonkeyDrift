@@ -90,7 +90,7 @@ struct MainSplitView: View {
             case .generic:
                 GenericCommandView(appState: appState, item: item)
             case .custom:
-                CustomItemPlaceholderView(item: item)
+                customDetail(for: item)
             }
         } else {
             VStack(spacing: 8) {
@@ -100,6 +100,33 @@ struct MainSplitView: View {
                     .foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // MARK: - custom 项分发（Wave 2 全量实现）
+
+    @ViewBuilder
+    private func customDetail(for item: MenuItem) -> some View {
+        switch item.id {
+        case "drive":
+            DriveView(appState: appState, item: item)
+        case "web":
+            WebView(appState: appState, item: item)
+        case "open":
+            OpenProjectView(appState: appState, item: item)
+        case "clear_data":
+            DataClearView(appState: appState, item: item)
+        case "backup_data":
+            DataBackupView(appState: appState, item: item)
+        case "restore_data":
+            DataRestoreView(appState: appState, item: item)
+        case "drifter_console":
+            DrifterView(appState: appState, item: item)
+        case "train_online":
+            TrainOnlineView(appState: appState, item: item)
+        default:
+            // 未知 custom id 的兜底（当前 8 项已全覆盖）。
+            CustomItemPlaceholderView(item: item)
         }
     }
 

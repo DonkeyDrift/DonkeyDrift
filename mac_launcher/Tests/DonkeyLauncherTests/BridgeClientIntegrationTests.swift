@@ -174,4 +174,63 @@ final class BridgeClientIntegrationTests: XCTestCase {
         }
         await client.shutdown()
     }
+
+    // MARK: - Wave 2 op 与 fake_bridge 联调
+
+    func testWave2LaunchOpsAgainstFakeBridge() async throws {
+        let client = try spawnFakeBridge()
+        let collector = EventCollector()
+        client.onEvent = { collector.record($0) }
+
+        // drive.status：解析 + canned running 状态。
+        let driveStatus = try await client.request("drive.status")
+        let drive = try driveStatus.decoded(DriveStatusInfo.self)
+        XCTAssertTrue(drive.running)
+        XCTAssertEqual(drive.web.pid, 4242)
+        XCTAssertEqual(drive.car.pid, 4243)
+        XCTAssertEqual(drive.url, "http://127.0.0.1:8000/drive")
+
+        // web.status：解析 + owned 标记。
+        let webStatus = try await client.request("web.status")
+        let web = try webStatus.decoded(WebStatusInfo.self)
+        XCTAssertTrue(web.running)
+        XCTAssertTrue(web.owned)
+        XCTAssertEqual(web.backendPort, 8000)
+
+        // projects.scan：列表解析。
+        let projectsData = try await client.request("projects.scan")
+        let projects = try projectsData.decoded(ProjectsInfo.self)
+        XCTAssertEqual(projects.projects.count, 2)
+        XCTAssertEqual(projects.projects.first?.name, "mycar")
+
+        // data.list_backups：path/bytes/mtime 解析。
+        let backupsData = try await client.request("data.list_backups")
+        let backups = try backupsData.decoded(BackupsInfo.self)
+        XCTAssertEqual(backups.archives.count, 2)
+        XCTAssertEqual(backups.archives[0].bytes, 524288)
+        XCTAssertEqual(backups.archives[0].mtime, 1765000000, accuracy: 0.001)
+
+        // drifter.discover：URL 解析。
+        let drifterData = try await client.request("drifter.discover")
+        let drifter = try drifterData.decoded(DrifterInfo.self)
+        XCTAssertEqual(drifter.url, "http://192.168.1.50:8080")
+
+        // drive.start：stage 事件流 + 启动结果。
+        let startData = try await client.request("drive.start")
+        let start = try startData.decoded(DriveStartInfo.self)
+        XCTAssertFalse(start.reused)
+        XCTAssertEqual(start.webPid, 4242)
+        let stages = collector.events.compactMap { event -> String? in
+            guard case .status(let status) = event,
+                  status.domain == .drive,
+                  let stage = status.data["stage"]?.stringValue else { return nil }
+            return stage
+        }
+        XCTAssertEqual(
+            stages, ["sweeped", "starting_web", "web_ready", "starting_car", "launched"])
+
+        await client.shutdown()
+        let exited = await TestSupport.waitUntil(timeout: 5) { !client.isRunning }
+        XCTAssertTrue(exited, "shutdown 后 bridge 进程应退出")
+    }
 }

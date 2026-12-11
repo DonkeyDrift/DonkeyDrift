@@ -318,12 +318,19 @@ def test_open_project_valid_and_invalid(isolate, monkeypatch, tmp_path):
 
 
 def test_spawn_env_prepends_venv_and_unbuffered(isolate):
-    env = launch_ops.spawn_env()
+    import shutil
     import sys as _sys
     from pathlib import Path as _Path
-    venv_bin = str(_Path(_sys.executable).resolve().parent)
-    assert env["PATH"].startswith(venv_bin)
+
+    env = launch_ops.spawn_env()
+    # PATH 前置的是 venv 的 bin（sys.prefix/bin），不是解析符号链接后的
+    # 基础解释器目录——resolve() 跳出 venv 会让 donkey 解析不到。
+    venv_bin = _Path(launch_ops._venv_bin_dir())
+    assert env["PATH"].startswith(str(venv_bin))
     assert env["PYTHONUNBUFFERED"] == "1"
+    # 回归锚点：子进程环境里必须能解析到 donkey CLI
+    if venv_bin.name == "bin" and (venv_bin / "donkey").exists():
+        assert shutil.which("donkey", path=env["PATH"]) == str(venv_bin / "donkey")
 
 
 # ---------------------------------------------------------------------------

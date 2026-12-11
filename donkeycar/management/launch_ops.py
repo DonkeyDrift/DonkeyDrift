@@ -106,13 +106,27 @@ def _reset_state_for_tests():
 # 通用工具
 # ---------------------------------------------------------------------------
 
+def _venv_bin_dir() -> str:
+    """当前 Python 环境的可执行目录（venv 的 bin/Scripts）。
+
+    注意不能 ``Path(sys.executable).resolve().parent``——venv 的 python 是
+    指向基础解释器的符号链接，resolve() 会跳出 venv，PATH 前置了解释器
+    真实目录，``donkey`` 便解析不到（E2E 实测踩坑）。以 sys.prefix 判定。
+    """
+    in_venv = (getattr(sys, "base_prefix", sys.prefix) != sys.prefix
+               or getattr(sys, "real_prefix", None) is not None)
+    if in_venv:
+        subdir = "Scripts" if os.name == "nt" else "bin"
+        return str(Path(sys.prefix) / subdir)
+    return str(Path(sys.executable).parent)
+
+
 def spawn_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     """子进程环境：PATH 前置当前解释器目录（固定 donkey CLI =
     <venv>/bin/donkey），并强制 PYTHONUNBUFFERED（stdout 走管道读行时
     不加会整块缓冲，log 事件延迟到进程结束）。"""
     env = os.environ.copy()
-    venv_bin = str(Path(sys.executable).resolve().parent)
-    env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")
+    env["PATH"] = _venv_bin_dir() + os.pathsep + env.get("PATH", "")
     env["PYTHONUNBUFFERED"] = "1"
     if extra:
         env.update(extra)

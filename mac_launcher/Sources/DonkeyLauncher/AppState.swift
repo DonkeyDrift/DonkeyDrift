@@ -23,14 +23,26 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// status 事件心跳（seq 自增，视图 onChange 消费）。
+    struct StatusTick: Equatable {
+        let seq: Int
+        let domain: StatusDomain
+        let data: JSONValue
+    }
+
     @Published var menuItems: [MenuItem] = []
     @Published var connectionStatus: ConnectionStatus = .connecting
     /// bridge 崩溃/异常横幅（nil 表示无横幅）。
     @Published var bridgeBanner: String? = nil
     @Published var logLines: [LogLine] = []
+    /// domain=drive 的最新 status 事件（轮询之外的第二条状态来源）。
+    @Published fileprivate(set) var driveStatusTick: StatusTick? = nil
+    /// domain=web 的最新 status 事件。
+    @Published fileprivate(set) var webStatusTick: StatusTick? = nil
 
     private(set) var client: BridgeClient?
     private var logSequence = 0
+    private var statusSequence = 0
     private let maxLogLines = 2000
 
     // MARK: - bridge 生命周期
@@ -125,6 +137,12 @@ final class AppState: ObservableObject {
         return try data.decoded(RunData.self)
     }
 
+    /// 通用 op 请求（Wave 2 各功能视图共用）。
+    func request(_ op: String, params: JSONValue = .object([:])) async throws -> JSONValue {
+        guard let client else { throw BridgeClientError.notRunning }
+        return try await client.request(op, params: params)
+    }
+
     // MARK: - 事件处理（主线程）
 
     private func handle(_ event: BridgeEvent) {
@@ -133,6 +151,16 @@ final class AppState: ObservableObject {
             appendLog(source: log.source.rawValue, stream: log.stream.rawValue, text: log.text)
         case .status(let status):
             appendLog(source: "bridge", stream: "stdout", text: "[status/\(status.domain.rawValue)] \(jsonText(status.data))")
+            statusSequence += 1
+            let tick = StatusTick(seq: statusSequence, domain: status.domain, data: status.data)
+            switch status.domain {
+            case .drive:
+                driveStatusTick = tick
+            case .web:
+                webStatusTick = tick
+            case .task:
+                break // task 域只进日志
+            }
         case .procExit(let exit):
             var text = "[\(exit.source.rawValue)] 进程退出 code=\(exit.code.map(String.init) ?? "nil") signal=\(exit.signal.map(String.init) ?? "nil")"
             if exit.signal != nil {

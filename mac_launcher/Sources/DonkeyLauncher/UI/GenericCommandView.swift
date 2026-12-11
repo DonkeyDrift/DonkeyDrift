@@ -144,7 +144,7 @@ struct GenericCommandView: View {
             let data = try await appState.preview(itemId: item.id, values: collectedValues)
             previewCommand = data.command.joined(separator: " ")
         } catch {
-            operationError = describe(error)
+            operationError = BridgeErrorText.describe(error)
         }
     }
 
@@ -159,23 +159,8 @@ struct GenericCommandView: View {
                 previewCommand = data.command.joined(separator: " ")
             }
         } catch {
-            operationError = describe(error)
+            operationError = BridgeErrorText.describe(error)
         }
         isRunning = false
-    }
-
-    private func describe(_ error: Error) -> String {
-        if let requestError = error as? BridgeRequestError {
-            return "bridge 返回错误 [\(requestError.code)]：\(requestError.message)"
-        }
-        if let clientError = error as? BridgeClientError {
-            switch clientError {
-            case .notRunning: return "bridge 未运行"
-            case .spawnFailed(let reason): return "bridge 启动失败：\(reason)"
-            case .brokenPipe: return "与 bridge 的连接已断开"
-            case .processExited: return "bridge 进程已退出"
-            }
-        }
-        return "操作失败：\(String(describing: error))"
     }
 }

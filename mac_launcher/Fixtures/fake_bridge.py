@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """DonkeyLauncher 的假 bridge（开发/测试用）。
 
-按 NDJSON 协议实现 menu / preview / run / shutdown：
+按 NDJSON 协议实现全部 Wave 1/2 op（menu/preview/run、drive/web、项目、
+data 清备复、drifter、train_online、shutdown）：
 - stdin/stdout 每行一个 JSON 对象（UTF-8，行末 \\n）；
 - 仅使用标准库，任何 python3 可运行；
 - 菜单数据与 donkeycar/management/tui.py 的 TUI 菜单逐项对齐
-  （编号/分类/名称/描述/kind/options）。
+  （编号/分类/名称/描述/kind/options）；
+- 状态类 op 返回 canned 数据（含 drive/web stage 事件流），不启动任何真实进程。
 
-不实现真实功能；其余 op 返回 error code=unsupported_op。
+其余未知 op 返回 error code=unsupported_op。
 """
 
 import json
 import sys
+import time
 
 
 def _opt(name, prompt, default, required, help_text):
@@ -166,6 +169,10 @@ def log_event(stream, source, text):
     })
 
 
+def status_event(domain, data):
+    send({"type": "event", "event": "status", "domain": domain, "data": data})
+
+
 def fake_command(item_id, params):
     """返回假 argv：参数按键名排序，便于断言稳定。"""
     cmd = ["donkey", item_id or "unknown"]
@@ -194,6 +201,94 @@ def handle(req):
             log_event("stderr", "task", "[fake_bridge] 模拟错误输出（无实际子进程）")
             send({"type": "event", "event": "proc_exit", "source": "task", "code": 0, "signal": None})
             result_ok(req_id, {"exit_code": 0, "command": cmd})
+    # ── drive / web ──────────────────────────────────────────────
+    elif op == "drive.status":
+        # canned：模拟一个正在运行的实例，便于 UI 开发看到完整状态卡。
+        result_ok(req_id, {
+            "running": True,
+            "web": {"running": True, "pid": 4242},
+            "car": {"running": True, "pid": 4243},
+            "url": "http://127.0.0.1:8000/drive",
+            "instance": {"pid": 4242, "frontend_port": 8000, "backend_port": 8000},
+        })
+    elif op == "drive.start":
+        # 模拟真实 stage 流（sweeped→starting_web→web_ready→starting_car→launched）。
+        for stage in ("sweeped", "starting_web", "web_ready", "starting_car"):
+            status_event("drive", {"stage": stage})
+            time.sleep(0.05)
+        url = "http://127.0.0.1:8000/drive"
+        status_event("drive", {"stage": "launched", "url": url, "reused": False,
+                               "web_pid": 4242, "car_pid": 4243,
+                               "backend_port": 8000})
+        result_ok(req_id, {"url": url, "reused": False, "web_pid": 4242,
+                           "car_pid": 4243, "backend_port": 8000})
+    elif op == "drive.stop":
+        stopped = ["car"]
+        if params.get("stop_web"):
+            stopped.append("web")
+        result_ok(req_id, {"stopped": stopped})
+    elif op == "web.status":
+        result_ok(req_id, {"running": True, "pid": 5242, "owned": True,
+                           "backend_port": 8000, "url": "http://127.0.0.1:8000/"})
+    elif op == "web.start":
+        status_event("web", {"stage": "starting", "backend_port": 8000})
+        time.sleep(0.05)
+        url = "http://127.0.0.1:8000/"
+        status_event("web", {"stage": "ready", "url": url, "pid": 5242,
+                             "backend_port": 8000})
+        result_ok(req_id, {"url": url, "pid": 5242, "backend_port": 8000})
+    elif op == "web.stop":
+        result_ok(req_id, {"stopped": ["web"]})
+
+    # ── 项目 ─────────────────────────────────────────────────────
+    elif op == "projects.scan":
+        result_ok(req_id, {"projects": [
+            {"path": "/Users/demo/projects/mycar", "name": "mycar"},
+            {"path": "/Users/demo/projects/driftcar", "name": "driftcar"},
+        ]})
+    elif op == "project.open":
+        path = params.get("path")
+        if not path:
+            result_err(req_id, "invalid_params", "缺少 path")
+        else:
+            result_ok(req_id, {"project": path})
+
+    # ── data 清 / 备 / 复 ────────────────────────────────────────
+    elif op == "data.clear":
+        if params.get("confirm") is not True:
+            result_err(req_id, "confirm_required", "data.clear 需要 confirm:true")
+        else:
+            result_ok(req_id, {"removed": 42})
+    elif op == "data.backup":
+        result_ok(req_id, {
+            "archive": "/Users/demo/.donkeycar/backups/mycar_data_20261211_100000.tar.gz",
+            "bytes": 1048576,
+        })
+    elif op == "data.list_backups":
+        result_ok(req_id, {"archives": [
+            {"path": "/Users/demo/.donkeycar/backups/mycar_data_20261210_090000.tar.gz",
+             "bytes": 524288, "mtime": 1765000000},
+            {"path": "/Users/demo/.donkeycar/backups/mycar_data_20261211_090000.tar.gz",
+             "bytes": 1572864, "mtime": 1765440000},
+        ]})
+    elif op == "data.restore":
+        if not params.get("archive"):
+            result_err(req_id, "invalid_params", "缺少 archive")
+        else:
+            result_ok(req_id, {"restored": True})
+
+    # ── drifter / 云端训练 ────────────────────────────────────────
+    elif op == "drifter.discover":
+        result_ok(req_id, {"url": "http://192.168.1.50:8080"})
+    elif op == "train_online.run":
+        if params.get("confirm") is not True:
+            result_err(req_id, "confirm_required", "train_online.run 需要 confirm:true")
+        else:
+            log_event("stdout", "task", "[fake_bridge] 模拟云端训练：打包 → 上传")
+            log_event("stdout", "task", "[fake_bridge] 模拟云端训练：训练中…")
+            log_event("stderr", "task", "[fake_bridge] 模拟警告：无真实网络上传")
+            result_ok(req_id, {"exit_code": 0})
+
     elif op == "shutdown":
         result_ok(req_id, None)
         sys.exit(0)
