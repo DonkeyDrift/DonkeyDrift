@@ -7,9 +7,9 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.main.async {
-            AppState.shared.startBridge()
-        }
+        // NSApplicationDelegate 为 MainActor 隔离，直接调用即可
+        //（AppState 整类 @MainActor，勿再经非隔离闭包中转）。
+        AppState.shared.startBridge()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

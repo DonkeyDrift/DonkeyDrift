@@ -2,7 +2,12 @@ import Foundation
 import SwiftUI
 
 /// UI 共享状态：bridge 连接、菜单、日志。
-/// 所有 @Published 变更都在主线程（MainActor）执行。
+/// 整类 @MainActor 隔离：所有 @Published 变更强制在主线程执行。
+/// （2026-12-11 实测教训：不加隔离时 fetchMenu 等 async 方法按 Swift
+/// 并发语义跑在协作线程池，@Published 回写与主线程事件回调的 Combine
+/// publisher 锁互锁，主线程死锁在 ObservableObjectPublisher.send()，
+/// menu 请求永远发不出——「正在连接 bridge…」假死。）
+@MainActor
 final class AppState: ObservableObject {
 
     static let shared = AppState()
@@ -57,12 +62,12 @@ final class AppState: ObservableObject {
 
         let client = BridgeClient(configuration: .resolve())
         client.onEvent = { [weak self] event in
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 self?.handle(event)
             }
         }
         client.onExit = { [weak self] status in
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 self?.handleBridgeExit(status: status)
             }
         }
