@@ -116,7 +116,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFillLoopback':
       '请在目标电脑（Mac/Windows）的浏览器打开本页，再点一键获取。',
     'trainer.autoFillNoUser':
-      '无法自动获取用户名：在 Mac 终端运行 whoami 查看。手填后点「一键获取」验证并记住。',
+      '无法自动获取用户名——请在下方用户名框手填（Mac 终端运行 whoami 查看），再点「一键获取」验证并记住。',
     'trainer.autoFillFailed': '获取失败，请检查网络后重试，或手动填写。',
     'trainer.autoFillNeedPassword':
       '请先填写密码再点一键获取。',
@@ -298,7 +298,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFillLoopback':
       'Open this page in a browser on the target computer (Mac/Windows), then click Detect.',
     'trainer.autoFillNoUser':
-      'Could not detect the username: run whoami in Terminal on the Mac. Fill it in, then click Detect to verify and remember it.',
+      'Could not detect the username — fill it in the username box below (run whoami in Terminal on the Mac), then click Detect to verify and remember it.',
     'trainer.autoFillFailed': 'Detection failed. Check the network and retry, or fill it in manually.',
     'trainer.autoFillNeedPassword': 'Fill in the password first, then click Detect.',
     'trainer.autoFillVerified': 'Verified and filled in: {value}',
