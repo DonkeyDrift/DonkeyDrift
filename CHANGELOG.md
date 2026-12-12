@@ -1,3 +1,13 @@
+## 2026-12-12 (342)
+
+- fix(tub): TM 播放器区再精简——纯画面 + 播放控制移至编辑器时间轴下方（Issue #721）
+  - 用户反馈：库区「第 1 / 9733 帧」与编辑器「本录制 9733 帧」重复；转向/油门数值块删除；首条/末条/播放等控制挪到下方时间轴下面。
+  - `web_ui/frontend/src/store/useStore.ts`：新增 `tubPlaybackPlaying` 与 setter（TM 回放专用，区别于 Pilot Arena 的 isPlaying，不持久化）；**附带竞态修复**——`setTub` 仅在换 tub 时清空 activeSession（同 tub 刷新保留挂接）：启动自动恢复加载时库的会话挂接可能先于 setTub 完成，旧逻辑后到的 setTub 无差别清空会让编辑器掉回全局视图、播放行误禁用。
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：删除 RecordStats 数值块、帧号标签、播放按钮行与 jumpToFrame/statValue/formatStatValue（含相关图标导入），库区只剩纯视频；回放标志改订阅 store（空格键语义不变）；列表高度与视频区同高。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：新增 `TubPlaybackControls`（首/上一帧/播放/下一帧/尾），置于时间轴下方；按钮只读写 store（currentIndex 点击时按需读取、不订阅，避免回放期 ~30fps 全局帧同步触发重渲染）；可播放条件 = 已挂接会话且有帧。
+  - 测试：`TubLibrary.test.tsx` 播放相关用例改经 store 驱动与断言（墙钟组桩 `performance.now` 接入虚拟时间轴，解决帧同步 30ms 节流导致的断言失灵）。
+  - 验证：vitest（store/TubLibrary/TubEditor/playhead）68 passed；tsc + `npm run build` 通过。Playwright 实测：库区无数值块/帧号/播放按钮、播放行位于时间轴下方、Play→Stop 画面推进、停止冻结、首帧跳回、单屏装下无横向滚动；编辑器徽章恢复会话作用域（竞态修复生效）。
+
 ## 2026-12-12 (341)
 
 <<<<<<< HEAD
