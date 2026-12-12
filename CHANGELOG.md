@@ -1,9 +1,19 @@
-## 2026-12-12 (345)
+## 2026-12-12 (347)
 
 - fix(webui): Find-DKC 同一主机只显示主用局域网入口——修复多网卡被画成三个 Donkey Drift（Issue #717）
   - 根因：TONY007 同时有有线 `192.168.3.53`、Wi-Fi `192.168.3.62` 与 Tailscale `100.75.173.57`，`FindCarModal` 把 `/connector/local_ips` 返回的每条地址都作为一项显示。
   - `web_ui/frontend/src/components/FindCarModal.tsx`：排除 Tailscale / ZeroTier / WireGuard / macOS 虚拟网卡，只展示首个普通局域网地址；后端完整网卡列表与其他调用方不受影响。
   - 测试：新增三网卡真实数据回归用例，修复前因仍显示 Wi-Fi 地址而失败，修复后通过；前端全量测试、`tsc --noEmit` 与生产构建通过。
+## 2026-12-12 (346)
+
+- fix(trainer): probe 开发目录 venv 扫描去掉 -type f——venv 的 bin/python 是符号链接（uv/系统 venv 皆然），-type f 匹配不到，Mac 项目 venv 仍扫不出；去掉后按路径匹配（Issue #724 补充 2）
+  - 实测链：depth 5→8 后 Mac probe 仍回退系统 Python，查证 .venv/bin/python 为 symlink。
+
+## 2026-12-12 (345)
+
+- fix(trainer): probe 开发目录 venv 扫描深度 5→8——Mac 项目 venv（~/Projects/Donkey/Car/DonkeyDrift/.venv，路径深度 7）此前扫不到，实测修正后可按解释器择优自动选中带依赖的项目 venv（Issue #724 补充）
+  - TONY007 实测：Mac（192.168.3.41）probe 原回退到无依赖的 /usr/local/bin/python3（donkeycar fail）；修复后应命中项目 .venv 并 ok。
+
 ## 2026-12-12 (344)
 
 - fix(trainer): 车载电脑训练 Keras 3 fit() 不接受 workers 参数（第三弹，Issue #727）
