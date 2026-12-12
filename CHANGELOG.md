@@ -1,4 +1,4 @@
-## 2026-12-12 (347)
+## 2026-12-13 (349)
 
 - feat(findcar): 主机心跳迁移到 GitHub Pages 配套 Netlify API（Issue #725）
   - `donkeycar/findcar.py`：新增当前 API 地址与旧 Pages 地址映射；launcher 每次读取旧配置都会自动迁到 `https://find-dkc-api.netlify.app`，保留 enabled 与心跳间隔，无需用户手动改配置。
@@ -6,6 +6,19 @@
   - 保留 DNS 快重试、DoH + SNI 兜底、动态端口和下线标记；更新 launcher / 配置模块中的托管说明。
   - 测试：核心与 launcher 39 例、Web 配置接口 10 例通过；旧地址迁移用例在修复前失败。Linux staged 验证 32 failed / 1437 passed / 18 skipped，失败 ID 集合与 origin/Tony 基线逐项一致（Keras 3 / gym / tubplot 环境项），零新增。部署实测在合并前补齐。
 
+## 2026-12-12 (348)
+
+- fix(webui): ESP32 离线时 Find-DKC 仍显示 DD 主机入口（Issue #732）
+  - 根因：空态条件只检查 `esp32Ips.length === 0`，即使本机 DD 地址已返回也直接隐藏整个结果区。
+  - `FindCarModal.tsx`：仅在 DD 与 ESP32 都为空时显示整体 not-found；ESP32 为空但 DD 在线时保留唯一主入口与 ESP32 区域。
+  - 测试：新增“ESP32 为空仍显示 DD 链接”用例，修复前失败、修复后通过；既有三网卡单主入口与全空态测试保持通过；前端全量测试与生产构建通过。
+
+## 2026-12-12 (347)
+
+- fix(webui): Find-DKC 同一主机只显示主用局域网入口——修复多网卡被画成三个 Donkey Drift（Issue #717）
+  - 根因：TONY007 同时有有线 `192.168.3.53`、Wi-Fi `192.168.3.62` 与 Tailscale `100.75.173.57`，`FindCarModal` 把 `/connector/local_ips` 返回的每条地址都作为一项显示。
+  - `web_ui/frontend/src/components/FindCarModal.tsx`：排除 Tailscale / ZeroTier / WireGuard / macOS 虚拟网卡，只展示首个普通局域网地址；后端完整网卡列表与其他调用方不受影响。
+  - 测试：新增三网卡真实数据回归用例，修复前因仍显示 Wi-Fi 地址而失败，修复后通过；前端全量测试、`tsc --noEmit` 与生产构建通过。
 ## 2026-12-12 (346)
 
 - fix(trainer): probe 开发目录 venv 扫描去掉 -type f——venv 的 bin/python 是符号链接（uv/系统 venv 皆然），-type f 匹配不到，Mac 项目 venv 仍扫不出；去掉后按路径匹配（Issue #724 补充 2）
