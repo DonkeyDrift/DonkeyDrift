@@ -10,7 +10,6 @@ export const common: { zh: Record<string, string>; en: Record<string, string> } 
     'common.nav.pilotArena': 'Pilot Arena',
     'common.nav.carConnector': 'Car Connector',
     'common.nav.menu': '菜单',
-    'common.nav.more': '更多入口',
     // App shell
     'common.app.somethingWentWrong': '出错了。',
     'common.app.failedToRefreshTub': '刷新 Tub 失败',
@@ -72,7 +71,6 @@ export const common: { zh: Record<string, string>; en: Record<string, string> } 
     'common.nav.pilotArena': 'Pilot Arena',
     'common.nav.carConnector': 'Car Connector',
     'common.nav.menu': 'Menu',
-    'common.nav.more': 'More',
     // App shell
     'common.app.somethingWentWrong': 'Something went wrong.',
     'common.app.failedToRefreshTub': 'Failed to refresh tub',
