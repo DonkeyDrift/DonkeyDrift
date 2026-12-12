@@ -53,6 +53,8 @@ describe('DriveTargetCard', () => {
       config: { SIM_HOST: '192.168.3.100', DONKEY_GYM: false },
       configPath: '/tmp/mycar',
     });
+    // 默认：重启驾驶成功（保存后自动重启，无需手动点按钮）
+    mockRestart.mockResolvedValue({ status: 'launched', url: 'http://localhost:8000/#/drive' });
   });
 
   it('渲染状态行：当前目标、车端在线状态点与模拟器离线徽标', () => {
@@ -160,7 +162,9 @@ describe('DriveTargetCard', () => {
       }),
     });
     await waitFor(() => expect(useStore.getState().config?.SIM_PREVIEW_W).toBe(1920));
-    expect(await screen.findByText('已保存，需重启驾驶生效')).toBeInTheDocument();
+    // 保存后自动重启（防抖 600ms），无需手动点重启
+    await waitFor(() => expect(mockRestart).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(await screen.findByText('驾驶进程已重启，等待车端上线…', {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it('已保存 1920×1440 的配置回显为「画质优先」', async () => {
@@ -176,20 +180,17 @@ describe('DriveTargetCard', () => {
     expect(await screen.findByLabelText('预览模式')).toHaveValue('quality');
   });
 
-  it('保存成功后出现「重启驾驶生效」按钮，点击调 restartDriving 并显示绿色提示', async () => {
+  it('保存成功后自动调 restartDriving 并显示绿色提示，无手动重启按钮', async () => {
     mockSave.mockResolvedValue({ status: true, message: 'ok' });
-    mockRestart.mockResolvedValue({ status: 'launched', url: 'http://localhost:8000/#/drive' });
     renderCard({ target: 'car' });
 
     fireEvent.click(screen.getByRole('button', { name: '模拟器' }));
 
-    const restartBtn = await screen.findByRole('button', { name: '重启驾驶生效' });
-    expect(screen.getByText('已保存，需重启驾驶生效')).toBeInTheDocument();
-
-    fireEvent.click(restartBtn);
-    await waitFor(() => expect(mockRestart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('驾驶进程已重启，等待车端上线…')).toBeInTheDocument();
-    // 重启成功后待重启提示与按钮消失
+    // 无需点按钮：防抖后自动重启
+    await waitFor(() => expect(mockRestart).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(await screen.findByText('驾驶进程已重启，等待车端上线…', {}, { timeout: 3000 })).toBeInTheDocument();
+    // 不再出现手动重启按钮与待重启提示
+    expect(screen.queryByRole('button', { name: '重启驾驶生效' })).not.toBeInTheDocument();
     expect(screen.queryByText('已保存，需重启驾驶生效')).not.toBeInTheDocument();
   });
 
@@ -294,8 +295,7 @@ describe('DriveTargetCard', () => {
         config: { SIM_HOST: '192.168.3.55', DONKEY_GYM: true, ...buildSimPreset('high', 120) },
       }),
     );
-    // 复用现有保存成功链路：待重启徽标 + 已选择 notice + 全局配置同步
-    expect(await screen.findByText('已保存，需重启驾驶生效')).toBeInTheDocument();
+    // 复用现有保存成功链路：已选择 notice + 全局配置同步（保存后自动重启）
     expect(await screen.findByText('已选择 192.168.3.55')).toBeInTheDocument();
     expect(useStore.getState().config?.SIM_HOST).toBe('192.168.3.55');
     // 同次停留不重扫：保存触发的重渲染不再发起发现
@@ -320,7 +320,7 @@ describe('DriveTargetCard', () => {
     await act(async () => {});
 
     expect(mockSave).not.toHaveBeenCalled();
-    expect(screen.queryByText('已保存，需重启驾驶生效')).not.toBeInTheDocument();
+    expect(screen.queryByText('正在重启驾驶…')).not.toBeInTheDocument();
   });
 
   it('未发现时显示 WifiOff 提示，手动输入失焦自动保存', async () => {
@@ -349,22 +349,21 @@ describe('DriveTargetCard', () => {
         config: { SIM_HOST: '192.168.9.9', DONKEY_GYM: true, ...buildSimPreset('high', 120) },
       }),
     );
-    expect(await screen.findByText('已保存，需重启驾驶生效')).toBeInTheDocument();
+    expect(await screen.findByText('已选择 192.168.9.9')).toBeInTheDocument();
+    // 保存后自动重启
+    await waitFor(() => expect(mockRestart).toHaveBeenCalledTimes(1), { timeout: 3000 });
   });
 
-  it('重启失败时显示红色错误并给出 /donkey 降级链接', async () => {
+  it('自动重启失败时显示红色错误并给出 /donkey 降级链接', async () => {
     mockSave.mockResolvedValue({ status: true, message: 'ok' });
     mockRestart.mockResolvedValue({ status: 'error', error: '未找到 donkey 命令' });
     renderCard({ target: 'car' });
 
     fireEvent.click(screen.getByRole('button', { name: '模拟器' }));
-    fireEvent.click(await screen.findByRole('button', { name: '重启驾驶生效' }));
 
-    expect(await screen.findByText('未找到 donkey 命令')).toBeInTheDocument();
+    expect(await screen.findByText('未找到 donkey 命令', {}, { timeout: 3000 })).toBeInTheDocument();
     const fallback = await screen.findByRole('link', { name: '打开 Donkey 菜单手动启动驾驶' });
     expect(fallback).toHaveAttribute('href', '/donkey');
-    // 待重启提示保留，允许重试
-    expect(screen.getByText('已保存，需重启驾驶生效')).toBeInTheDocument();
   });
 
   // ---- 第三视角漂移：分段选择器第三项（真车视图）----
@@ -384,10 +383,10 @@ describe('DriveTargetCard', () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith('drift'));
     expect(mockSave).not.toHaveBeenCalled();
     expect(mockRestart).not.toHaveBeenCalled();
-    expect(screen.queryByText('已保存，需重启驾驶生效')).not.toBeInTheDocument();
+    expect(screen.queryByText('正在重启驾驶…')).not.toBeInTheDocument();
   });
 
-  it('模拟器目标下点「第三视角漂移」按真车保存并待重启', async () => {
+  it('模拟器目标下点「第三视角漂移」按真车保存并自动重启', async () => {
     mockSave.mockResolvedValue({ status: true, message: 'ok' });
     const onSelect = vi.fn();
     renderCard({ target: 'sim', backendTarget: 'sim', onSelectTarget: onSelect });
@@ -401,6 +400,7 @@ describe('DriveTargetCard', () => {
       }),
     );
     expect(onSelect).toHaveBeenCalledWith('drift');
-    expect(await screen.findByText('已保存，需重启驾驶生效')).toBeInTheDocument();
+    // 保存后自动重启
+    await waitFor(() => expect(mockRestart).toHaveBeenCalledTimes(1), { timeout: 3000 });
   });
 });

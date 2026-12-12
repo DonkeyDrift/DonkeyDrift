@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Crosshair, Loader2, RotateCcw, Wifi, WifiOff } from 'lucide-react';
+import { Crosshair, Loader2, Wifi, WifiOff } from 'lucide-react';
 import { SectionCardTitle } from '../ui/SectionCardTitle';
-import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { useStore } from '../../store/useStore';
 import {
@@ -362,6 +361,15 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
     }
   }, [t]);
 
+  // 保存成功后自动重启驾驶（600ms 防抖合并连续保存），无需手动点重启按钮。
+  useEffect(() => {
+    if (!pendingRestart || restarting) return;
+    const timer = window.setTimeout(() => {
+      void handleRestart();
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [pendingRestart, restarting, handleRestart]);
+
   return (
     /* 扁平工具条：宽屏单行（flex-wrap 仅在空间不足时折行） */
     <div className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2.5">
@@ -414,24 +422,15 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
           ))}
         </div>
 
-        {/* 已保存待重启：琥珀提示（样式对齐 DrivePage 的 modelRestartRequired 徽章）+ 重启主按钮 */}
-        {pendingRestart && (
-          <>
-            <span
-              className="inline-flex items-center px-3 py-1 rounded-lg border border-amber-500/30 bg-amber-500/20 text-amber-400 text-xs font-medium whitespace-nowrap"
-              role="status"
-            >
-              {t('drive.targetSavedNeedRestart')}
-            </span>
-            <Button size="sm" className="px-3 py-1 text-xs" onClick={() => void handleRestart()} disabled={restarting}>
-              {restarting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="w-3.5 h-3.5" />
-              )}
-              {t('drive.targetRestartButton')}
-            </Button>
-          </>
+        {/* 保存后自动重启：重启中的 spinner 提示；成功后 notice 显示「已重启，等待车端上线」 */}
+        {restarting && (
+          <span
+            className="inline-flex items-center gap-1.5 text-cyan-400 text-xs font-medium whitespace-nowrap"
+            role="status"
+          >
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+            {t('drive.targetAutoRestarting')}
+          </span>
         )}
 
         {/* 行内提示：保存/重启结果（成功绿、失败红） */}
