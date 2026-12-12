@@ -40,6 +40,23 @@ describe('FindCarModal (局域网直连发现)', () => {
     expect(screen.getByRole('link', { name: 'http://192.168.3.46' })).toHaveAttribute('href', 'http://192.168.3.46');
   });
 
+  it('shows one primary DD address when the host has multiple network interfaces', async () => {
+    mockLocalIps.mockResolvedValue({
+      ips: [
+        { ip: '192.168.3.53', interface: 'enx9c69d3c19f3c', priority: 0 },
+        { ip: '192.168.3.62', interface: 'wlp1s0', priority: 0 },
+        { ip: '100.75.173.57', interface: 'tailscale0', priority: 2 },
+      ],
+      count: 3,
+    });
+    mockDiscover.mockResolvedValue({ status: true, found: [{ ip: '192.168.3.68', port: 80, reachable: true }], count: 1, scanned: 1, message: '' });
+    render(<FindCarModal open onClose={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByRole('link', { name: 'http://192.168.3.53:8000' })).toBeInTheDocument());
+    expect(screen.queryByRole('link', { name: 'http://192.168.3.62:8000' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'http://100.75.173.57:8000' })).not.toBeInTheDocument();
+  });
+
   it('shows not-found when no ESP32 is found', async () => {
     mockLocalIps.mockResolvedValue({ ips: [], count: 0 });
     mockDiscover.mockResolvedValue({ status: true, found: [], count: 0, scanned: 1, message: '' });
