@@ -52,4 +52,15 @@ describe('GamepadConfigPanel', () => {
     render(<GamepadConfigPanel axes={[]} connected={false} defaultOpen />);
     expect(screen.getByText('未检测到手柄（请按手柄任意按键）')).toBeInTheDocument();
   });
+
+  it('刹车-油门叠加：默认启用并显示叠加输出，取消勾选写入 store 并隐藏', () => {
+    render(<GamepadConfigPanel axes={[0, 0.5, 0, 1]} padId="pad-1" connected defaultOpen />);
+
+    expect(screen.getByText('刹车-油门叠加')).toBeInTheDocument();
+    expect(screen.getByTestId('gamepad-mixed-throttle')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('刹车-油门叠加'));
+    expect(useGamepadStore.getState().config.brakeMix.enabled).toBe(false);
+    expect(screen.queryByTestId('gamepad-mixed-throttle')).not.toBeInTheDocument();
+  });
 });

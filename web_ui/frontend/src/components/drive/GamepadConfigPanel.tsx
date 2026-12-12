@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Gamepad2, RotateCcw, Wand2 } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useGamepadStore } from '../../store/useGamepadStore';
-import { GAMEPAD_PRESET_ORDER, axisHint, mapAxis } from '../../lib/gamepadMapping';
+import { GAMEPAD_PRESET_ORDER, axisHint, mapAxis, mixBrakeThrottle } from '../../lib/gamepadMapping';
 import { GamepadCalibrationWizard } from './GamepadCalibrationWizard';
 
 interface GamepadConfigPanelProps {
@@ -63,7 +63,7 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
   className = '',
 }) => {
   const { t } = useTranslation();
-  const { config, setPreset, patchAxis, setDeadzone, reset } = useGamepadStore();
+  const { config, setPreset, patchAxis, setDeadzone, setBrakeMix, reset } = useGamepadStore();
   const [open, setOpen] = useState(defaultOpen);
   const [wizardOpen, setWizardOpen] = useState(false);
   const dismissedPadsRef = useRef<Set<string>>(new Set());
@@ -93,6 +93,7 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
   const steerOut = mapAxis(axes[config.steering.axis], config.steering);
   const throttleOut = mapAxis(axes[config.throttle.axis], config.throttle);
   const brakeOut = mapAxis(axes[config.brake.axis], config.brake);
+  const mixed = mixBrakeThrottle(throttleOut, brakeOut, config.brakeMix);
 
   return (
     <div
@@ -280,6 +281,36 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
             />
           </div>
 
+          <div className="rounded-lg border border-amber-500/20 bg-amber-500/[0.04] px-2.5 py-2">
+            <label
+              className="flex cursor-pointer items-start gap-1.5 text-xs text-zinc-300"
+              title={t('drive.gamepadBrakeMixTitle')}
+            >
+              <input
+                type="checkbox"
+                checked={config.brakeMix.enabled}
+                onChange={(e) => setBrakeMix({ enabled: e.target.checked })}
+                className="mt-0.5 accent-amber-400"
+              />
+              <span className="font-medium">{t('drive.gamepadBrakeMix')}</span>
+            </label>
+            <p className="mt-1 pl-[22px] text-[10px] leading-snug text-zinc-500">
+              {t('drive.gamepadBrakeMixHint')}
+            </p>
+            {config.brakeMix.enabled && (
+              <div className="mt-2">
+                <MiniSlider
+                  label={t('drive.gamepadBrakeMixWeight')}
+                  value={config.brakeMix.weight}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  onChange={(value) => setBrakeMix({ weight: value })}
+                />
+              </div>
+            )}
+          </div>
+
           <div>
             <div className="mb-1.5 flex items-center justify-between">
               <p className="text-xs uppercase tracking-wider text-zinc-500">{t('drive.gamepadAxisMonitor')}</p>
@@ -346,6 +377,13 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
                 <AxisBar value={brakeOut} color="#fbbf24" />
                 <span className="w-12 shrink-0 text-right font-mono">{brakeOut.toFixed(2)}</span>
               </div>
+              {config.brakeMix.enabled && (
+                <div className="flex items-center gap-2" data-testid="gamepad-mixed-throttle">
+                  <span className="w-10 shrink-0 text-zinc-300">{t('drive.gamepadMixedThrottle')}</span>
+                  <AxisBar value={mixed.throttle} color="#f87171" />
+                  <span className="w-12 shrink-0 text-right font-mono text-zinc-300">{mixed.throttle.toFixed(2)}</span>
+                </div>
+              )}
             </div>
           </div>
 

@@ -7,6 +7,7 @@ import {
   detectPreset,
   mapAxis,
   mergeGamepadConfig,
+  mixBrakeThrottle,
 } from './gamepadMapping';
 
 describe('gamepadMapping', () => {
@@ -82,5 +83,32 @@ describe('gamepadMapping', () => {
   it('clampNumber 限制范围', () => {
     expect(clampNumber(2, 0, 1)).toBe(1);
     expect(clampNumber(-2, 0, 1)).toBe(0);
+  });
+
+  it('刹车-油门叠加：踩刹车油门下降、油门松开时输出负值（倒车）', () => {
+    const mix = { enabled: true, weight: 1 };
+    // 未踩刹车：原样透传油门
+    expect(mixBrakeThrottle(0.8, 0, mix)).toEqual({ throttle: 0.8, brake: 0 });
+    // 踩刹车：油门下降，刹车并入油门后通道置 0
+    expect(mixBrakeThrottle(0.8, 0.5, mix).throttle).toBeCloseTo(0.3, 5);
+    expect(mixBrakeThrottle(0.8, 0.5, mix).brake).toBe(0);
+    // 油门松开 + 踩刹车：输出负值倒车
+    expect(mixBrakeThrottle(0, 1, mix)).toEqual({ throttle: -1, brake: 0 });
+  });
+
+  it('刹车权重缩放叠加强度，输出限幅到 -1~1', () => {
+    expect(mixBrakeThrottle(0.5, 1, { enabled: true, weight: 0.5 }).throttle).toBeCloseTo(0, 5);
+    expect(mixBrakeThrottle(0.5, 1, { enabled: true, weight: 0 }).throttle).toBeCloseTo(0.5, 5);
+    expect(mixBrakeThrottle(-0.5, 1, { enabled: true, weight: 1 }).throttle).toBe(-1);
+    // 权重越界被夹到合法区间
+    expect(mixBrakeThrottle(0.5, 1, { enabled: true, weight: 5 }).throttle).toBeCloseTo(-0.5, 5);
+  });
+
+  it('关闭叠加时刹车走独立通道，油门不被削减', () => {
+    expect(mixBrakeThrottle(0.4, 0.6, { enabled: false, weight: 1 })).toEqual({ throttle: 0.4, brake: 0.6 });
+  });
+
+  it('叠加默认启用且权重为 1', () => {
+    expect(DEFAULT_GAMEPAD_CONFIG.brakeMix).toEqual({ enabled: true, weight: 1 });
   });
 });

@@ -30,6 +30,7 @@ import { useElementWidth, useElementHeight } from '../hooks/useElementWidth';
 import { useTranslation } from '@/i18n';
 import { cn } from '../lib/utils';
 import { freshControl } from '../lib/inputFreshness';
+import { mixBrakeThrottle } from '../lib/gamepadMapping';
 import { AlertTriangle, Circle, ChevronLeft, ChevronRight, Info, Joystick, Loader2, Lock, Maximize2, Minimize2, RotateCcw, WifiOff } from 'lucide-react';
 import { SectionCardTitle } from '../components/ui/SectionCardTitle';
 
@@ -264,6 +265,10 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   });
 
   const { config: gamepadConfig } = useGamepadStore();
+  // 刹车-油门叠加配置经 ref 读取：getCurrentControl 保持稳定引用（不随配置重建），
+  // 60Hz 控制循环每帧取最新值
+  const brakeMixRef = useRef(gamepadConfig.brakeMix);
+  brakeMixRef.current = gamepadConfig.brakeMix;
   const {
     connected: gamepadConnected,
     padId: gamepadPadId,
@@ -296,25 +301,26 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   }, [inputSource, permissionState, requestPermission]);
 
   const getCurrentControl = useCallback(() => {
-    let a = 0, t = 0;
     const now = Date.now();
+    let c: { angle: number; throttle: number; brake: number };
     // ESP32 手柄：选中即由车端 rc 通道唯一驱动（不与其它输入合并），
     // 透传回控制/录制链路；遥测断流超 ESP32_RC_STALE_MS 时输出 0，不沿用旧油门。
     if (inputSourceRef.current === 'esp32') {
-      const c = freshControl(esp32Ref.current, now, ESP32_RC_STALE_MS);
-      return { angle: c.angle, throttle: c.throttle, brake: c.brake, drive_mode: mode };
+      c = freshControl(esp32Ref.current, now, ESP32_RC_STALE_MS);
+    } else {
+      // 本地输入源与 esp32 源同款新鲜度检查（#508）：输入 hook 停摆（section
+      // 滚出视口后停表 #178）、手柄断连、键盘 blur 后 ref 冻结，超过
+      // LOCAL_INPUT_STALE_MS 未更新即输出 0，不沿用冻结的旧油门/转向。
+      const ref =
+        lastInputType.current === 'keyboard' ? keyboardRef :
+        lastInputType.current === 'gamepad' ? gamepadRef :
+        lastInputType.current === 'gyro' ? gyroRef : joystickRef;
+      c = freshControl(ref.current, now);
     }
-    // 本地输入源与 esp32 源同款新鲜度检查（#508）：输入 hook 停摆（section
-    // 滚出视口后停表 #178）、手柄断连、键盘 blur 后 ref 冻结，超过
-    // LOCAL_INPUT_STALE_MS 未更新即输出 0，不沿用冻结的旧油门/转向。
-    const ref =
-      lastInputType.current === 'keyboard' ? keyboardRef :
-      lastInputType.current === 'gamepad' ? gamepadRef :
-      lastInputType.current === 'gyro' ? gyroRef : joystickRef;
-    const c = freshControl(ref.current, now);
-    a = c.angle;
-    t = c.throttle;
-    return { angle: a, throttle: t, brake: c.brake, drive_mode: mode };
+    // 刹车-油门叠加：启用时刹车并入油门、输出单一油门信号（刹车通道置 0）；
+    // 未启用或刹车为 0 时原样透传，刹车走独立通道。
+    const mixed = mixBrakeThrottle(c.throttle, c.brake, brakeMixRef.current);
+    return { angle: c.angle, throttle: mixed.throttle, brake: mixed.brake, drive_mode: mode };
   }, [mode]);
 
   // 摇杆输入回调：稳定引用（读 ref、无闭包依赖），避免 20Hz 重渲染时把

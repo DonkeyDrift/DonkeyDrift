@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
   AxisMapping,
+  BrakeMixConfig,
   DEFAULT_GAMEPAD_CONFIG,
   GAMEPAD_PRESETS,
   GamepadAxisRole,
@@ -19,6 +20,8 @@ interface GamepadStore {
   patchAxis: (role: GamepadAxisRole, patch: Partial<AxisMapping>) => void;
   /** 同时设置转向/油门/刹车死区 */
   setDeadzone: (deadzone: number) => void;
+  /** 修改刹车-油门叠加配置（与轴映射无关，不影响 preset） */
+  setBrakeMix: (patch: Partial<BrakeMixConfig>) => void;
   /** 记录已完成校准的手柄 id */
   bindPad: (padId: string) => void;
   reset: () => void;
@@ -30,12 +33,13 @@ export const useGamepadStore = create<GamepadStore>()(
       config: DEFAULT_GAMEPAD_CONFIG,
 
       setPreset: (preset) => {
-        const padId = get().config.padId;
+        const { padId, brakeMix } = get().config;
         if (preset === 'custom') {
           set((state) => ({ config: { ...state.config, preset: 'custom' } }));
           return;
         }
-        set({ config: { ...GAMEPAD_PRESETS[preset], padId } });
+        // 预设只描述轴映射；叠加配置与 padId 属于用户设置，切预设时保留
+        set({ config: { ...GAMEPAD_PRESETS[preset], padId, brakeMix } });
       },
 
       patchAxis: (role, patch) => {
@@ -60,10 +64,15 @@ export const useGamepadStore = create<GamepadStore>()(
         });
       },
 
+      setBrakeMix: (patch) => {
+        set((state) => ({
+          config: { ...state.config, brakeMix: { ...state.config.brakeMix, ...patch } },
+        }));
+      },
+
       bindPad: (padId) => {
         set((state) => ({ config: { ...state.config, padId } }));
       },
-
       reset: () => set({ config: DEFAULT_GAMEPAD_CONFIG }),
     }),
     {
