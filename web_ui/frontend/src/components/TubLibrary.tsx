@@ -20,16 +20,10 @@ import { useResolvedTheme } from '@/lib/theme';
 import {
   AlertCircle,
   Check,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Clapperboard,
   Download,
   Loader2,
-  Pause,
   Pin,
-  Play,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -95,19 +89,6 @@ const findImagePath = (record: TubRecord | undefined) => {
   return key && typeof record[key] === 'string' ? (record[key] as string) : null;
 };
 
-const formatStatValue = (value: unknown, notAvailable: string) => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value.toFixed(2);
-  }
-  if (typeof value === 'string') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed.toFixed(2);
-    }
-  }
-  return notAvailable;
-};
-
 const pinnedKey = (tubPath: string) => `tubLibrary.pinned.${tubPath}`;
 
 // 家族聚合视图（方案 B）：_session_id 跨 tub 会撞名（如 tub_6/tub_7 都有
@@ -151,27 +132,6 @@ const savePinned = (tubPath: string, ids: string[]) => {
   }
 };
 
-interface RecordStatsProps {
-  steering: string;
-  throttle: string;
-}
-
-const RecordStats = React.memo(({ steering, throttle }: RecordStatsProps) => {
-  const { t } = useTranslation();
-  return (
-    <div className="flex gap-4 text-left">
-      <div className="bg-zinc-800 rounded-md flex h-[44px] w-[88px] flex-col items-start justify-center px-3 text-left">
-        <div className="text-xs text-zinc-400 uppercase">{t('tub.steering')}</div>
-        <div className="text-base font-mono text-cyan-400">{steering}</div>
-      </div>
-      <div className="bg-zinc-800 rounded-md flex h-[44px] w-[88px] flex-col items-start justify-center px-3 text-left">
-        <div className="text-xs text-zinc-400 uppercase">{t('tub.throttle')}</div>
-        <div className="text-base font-mono text-cyan-400">{throttle}</div>
-      </div>
-    </div>
-  );
-});
-
 export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) => {
   const { t } = useTranslation();
   const theme = useResolvedTheme();
@@ -198,7 +158,10 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [records, setRecords] = useState<TubRecord[]>([]);
   const [frame, setFrame] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
+  // 回放标志入全局 store（#721）：播放控制按钮移至 Tub 编辑器时间轴下方，
+  // 本组件只负责回放循环与画面绘制；与 Pilot Arena 的 isPlaying 无关
+  const isPlaying = useStore((state) => state.tubPlaybackPlaying);
+  const setIsPlaying = useStore((state) => state.setTubPlaybackPlaying);
   const [deleting, setDeleting] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<FamilyTubSession | null>(null);
@@ -710,12 +673,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
     [currentRecord, tubPath],
   );
 
-  const statValue = (key: string, altKey?: string) =>
-    formatStatValue(
-      currentRecord?.[key] ?? (altKey ? currentRecord?.[altKey] : undefined),
-      t('tub.notAvailable'),
-    );
-
   // Draw the current frame whenever it changes (manual navigation only;
   // playback loop draws directly to canvas to avoid per-frame React re-render)
   useEffect(() => {
@@ -878,7 +835,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
         return;
       }
       e.preventDefault();
-      setIsPlaying((v) => !v);
+      setIsPlaying(!useStore.getState().tubPlaybackPlaying);
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -894,12 +851,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
       setIsPlaying(false);
     }
   }, [isTubManagerActive]);
-
-  const jumpToFrame = useCallback((idx: number) => {
-    setIsPlaying(false);
-    frameRef.current = idx;
-    setFrame(idx);
-  }, []);
 
   const handleDownload = useCallback((session: FamilyTubSession) => {
     const key = sessionKey(session);
@@ -1055,8 +1006,8 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
           // 会话级刷新尽力而为：列表已更新，下方全局 tub 仍会刷新
         }
       }
-      // 全局 tub 同步（与整条删除后的逻辑一致）；setTub 会清空 activeSession，
-      // 因此必须在 setTub 之后重新写入 activeSession
+      // 全局 tub 同步（与整条删除后的逻辑一致）；setTub 仅在换 tub 时清空
+      // activeSession（#721），同 tub 刷新保留挂接，但这里仍重写以载入最新帧
       try {
         const data = await loadTub(tubPath);
         setTub(
@@ -1154,8 +1105,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
     const timer = window.setInterval(tick, AUTO_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [isTubManagerActive, tubPath, softRefresh]);
-
-  const hasRecords = records.length > 0;
 
   // 统一总帧数口径：列表头合计显示所有录制的有效帧之和（record_count 为迭代
   // 跳过软删除后的有效帧数），与 Tub 编辑器的有效帧数对齐
@@ -1390,9 +1339,9 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
         ) : (
           <div className="grid min-h-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(220px,320px)_1fr]">
             {/* Left: recording list */}
-            {/* ≥lg 融合面板内列表高度与视频区同高（视频 32vh + 控制行，#709），内部滚动；
+            {/* ≥lg 列表高度与视频区同高（视频 30vh，#709/#721），内部滚动；
                 <lg 保持 520px 上限 */}
-            <div className="flex flex-col min-h-0 max-h-[520px] lg:max-h-[calc(clamp(200px,30vh,400px)+56px)]">
+            <div className="flex flex-col min-h-0 max-h-[520px] lg:max-h-[clamp(200px,30vh,400px)]">
               <div className="flex items-center justify-between mb-2 gap-2">
                 <span
                   className="text-xs text-zinc-400"
@@ -1660,80 +1609,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                     {selected ? t('tubLibrary.loading') : t('tubLibrary.selectHint')}
                   </span>
                 )}
-              </div>
-
-              {/* ≥lg 统计与播放控制合并为一行（上下融合）；
-                  帧拖动条已移除（与下方 Tub 编辑器时间轴重复，#709）；
-                  播放行不再放 Refresh/Delete（分别与库头部刷新、列表行删除重复，#709）。
-                  <lg 保持原两行布局 */}
-              <div className="flex shrink-0 flex-col gap-3 lg:flex-row lg:items-center lg:gap-3">
-                <div className="flex items-center justify-between gap-4 lg:contents">
-                  <RecordStats
-                    steering={statValue('user/angle', 'pilot/angle')}
-                    throttle={statValue('user/throttle', 'pilot/throttle')}
-                  />
-                  <div className="text-xs text-zinc-500 whitespace-nowrap">
-                    {selected
-                      ? t('tubLibrary.frameLabel', {
-                          index: hasRecords ? frame + 1 : 0,
-                          total: records.length,
-                        })
-                      : t('tubLibrary.selectHint')}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.firstRecordAria')}
-                  disabled={!hasRecords || isPlaying}
-                  onClick={() => jumpToFrame(0)}
-                >
-                  <ChevronsLeft className="w-4 h-4" />
-                  <span className="ml-1 text-xs">{t('tub.first')}</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.prevRecordAria')}
-                  disabled={!hasRecords || isPlaying}
-                  onClick={() => jumpToFrame(Math.max(0, frameRef.current - 1))}
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant={isPlaying ? 'danger' : 'primary'}
-                  className="flex-1"
-                  disabled={!hasRecords}
-                  aria-label={isPlaying ? t('tub.stopPlaybackAria') : t('tub.startPlaybackAria')}
-                  onClick={() => setIsPlaying((v) => !v)}
-                >
-                  {isPlaying
-                    ? <><Pause className="w-4 h-4" /> {t('tub.stop')}</>
-                    : <><Play className="w-4 h-4" /> {t('tub.play')}</>}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.nextRecordAria')}
-                  disabled={!hasRecords || isPlaying}
-                  onClick={() => jumpToFrame(Math.min(records.length - 1, frameRef.current + 1))}
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.lastRecordAria')}
-                  disabled={!hasRecords || isPlaying}
-                  onClick={() => jumpToFrame(Math.max(0, records.length - 1))}
-                >
-                  <span className="mr-1 text-xs">{t('tub.last')}</span>
-                  <ChevronsRight className="w-4 h-4" />
-                </Button>
-                </div>
               </div>
             </div>
           </div>
