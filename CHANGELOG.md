@@ -1,9 +1,24 @@
-## 2026-12-12 (340)
+## 2026-12-12 (342)
 
 - fix(webui): Find-DKC 同一主机只显示主用局域网入口——修复多网卡被画成三个 Donkey Drift（Issue #717）
   - 根因：TONY007 同时有有线 `192.168.3.53`、Wi-Fi `192.168.3.62` 与 Tailscale `100.75.173.57`，`FindCarModal` 把 `/connector/local_ips` 返回的每条地址都作为一项显示。
   - `web_ui/frontend/src/components/FindCarModal.tsx`：排除 Tailscale / ZeroTier / WireGuard / macOS 虚拟网卡，只展示首个普通局域网地址；后端完整网卡列表与其他调用方不受影响。
   - 测试：新增三网卡真实数据回归用例，修复前因仍显示 Wi-Fi 地址而失败，修复后通过；前端全量测试、`tsc --noEmit` 与生产构建通过。
+
+## 2026-12-12 (341)
+
+- feat(trainer): 车载 Linux 电脑会话筛选/数据范围/训练日志折叠进独立高级选项区域（Issue #715）
+  - 车载电脑可见区域只剩 Tub 选择器与工作目录提示；模型配置/超参数、会话筛选、范围摘要、训练日志全部移入与局域网主机同款的独立 `AdvancedOptions` 折叠区（默认收起，训练中 externalOpen 自动展开）。
+  - `web_ui/frontend/src/components/trainer/LocalAdvancedFields.tsx`（新）：模型配置 + 超参数从 LocalConfigForm 卡片内折叠行迁出；`LocalConfigForm.tsx` 只剩 Tub 选择器。
+  - `web_ui/frontend/src/components/trainer/AdvancedOptions.tsx`：新增 `onToggle` 回调；`TrainerPage.tsx` local 分支接入——展开 = advancedEnabled（高级覆盖生效、写 myconfig.py），折叠 = 不生效（语义不变）；local 日志从外侧移入折叠区，online 保持外显。
+  - 测试：LocalConfigForm 测试重写（只剩 Tub）、LocalAdvancedFields 新增 3 例、TrainerPage local 测试先展开高级选项并新增独立折叠区 2 例、AdvancedOptions onToggle 1 例；前端全量 68 文件 542 例全过、tsc 通过。
+## 2026-12-12 (340)
+
+- fix(tub): TM 面板去重与排版精简——统一 AI 清理入口、行内操作悬停显示（Issue #714）
+  - 用户反馈可点击控件太多、两个 AI 入口（库「AI 一键清理」与编辑器「AI 一键筛选」）作用重复。
+  - 统一 AI 清理：保留库头部「AI 清理」（AiCleanModal，多 tub 批量清理，#373）作为唯一入口；移除编辑器「AI 一键筛选」按钮及其扫描/确认/高亮流程（#402）——`TubEditor.tsx` 删除 handleAiCleanScan/Confirm/Close、aiClean* 状态与图表高亮，删除 `TubEditorAiCleanModal.tsx` 与 `TubEditor.aiclean.test.tsx`/`TubEditorAiCleanModal.test.tsx`；`TubEditor.test.tsx` 跨 tub 只读断言改验撤销按钮禁用（AI 清理删除的软删帧仍可在编辑器按范围恢复）。
+  - `TubLibrary.tsx`：录制行内操作图标（未置顶行的置顶/下载/删除）与未勾选行的多选框 ≥lg 悬停或聚焦行才显示（group-hover/group-focus-within），已勾选与已置顶状态常显；移动端保持常显。
+  - 验证：vitest（TubLibrary/TubEditor/playhead）56 passed；tsc + `npm run build` 通过。Playwright 实测：TM 区 AI 按钮仅 1 个（AI Clean）、编辑器工具行无 AI Filter、行内图标默认 opacity 0 悬停后 1、单屏布局保持（1440×900 视频 268 + 图表 220、无横向滚动）。
 
 ## 2026-12-12 (339)
 
@@ -93,7 +108,6 @@
   - `web_ui/backend/routers/trainer.py`：三个保存点（probe SSH 成功 / client-info 用户名验证通过 / 开始与续训 `_remember_mypc_host`）均带 password 与 identity 入库；`_remember_mypc_host` 转 async，反解走 `asyncio.to_thread` 不阻塞事件循环。
   - 前端：`RemoteConfigForm` 一键获取匹配优先级改为「设备身份（主机名）> IP 精确 > 22 端口可达」，命中记录连密码一起填，含密码时显示新文案 `autoFillFromHistoryWithPassword`（旧记录无密码仍提示手填）；`TrainerPage` 打开页面时若 client-info 主机名命中记录身份，同样连密码自动填充（回环访问跳过身份匹配，回退可达记录）。
   - 测试：`test_trainer_mypc_history.py` 将「绝不存密码」红线改写为「保存/加载密码 + 身份迁移保留密码 + 空密码保留旧值」4 例，endpoint/route 断言同步更新；`test_trainer_mypc_clientinfo.py` 更新 remember 调用断言；前端 `RemoteConfigForm.test.tsx` +2 例、`TrainerPage.test.tsx` +3 例。后端 803 过、前端 532 过；Linux 验证（staged）失败集与基线一致（零新增）。
-=======
 
 - refactor(webui): 第三视角漂移卡移到真车/模拟器选择框右边——宽屏并排（布局调整，直接处理）
   - `web_ui/frontend/src/pages/DrivePage.tsx`：`DriveTargetCard` 与 `DriftCard` 由上下堆叠改为宽屏（xl）2:3 分栏并排（漂移卡在右、留宽给相机接入表单），窄屏保持堆叠；模拟器目标不显示漂移卡时工具条独占整行；手柄桥卡仍为下方整行。
