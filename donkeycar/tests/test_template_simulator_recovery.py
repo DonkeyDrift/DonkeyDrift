@@ -93,20 +93,21 @@ def _bridge_call(calls, assigns):
 
 
 def test_bridge_outputs_align_with_seven_tuple():
-    """DriveApiBridge.run_threaded 返回 8 元组，模板 outputs 必须一一对应。"""
+    """DriveApiBridge.run_threaded 返回 9 元组，模板 outputs 必须一一对应。"""
     calls, assigns = _parse()
     ctr = _bridge_call(calls, assigns)
     outputs = _kw(ctr, "outputs", assigns)
     assert outputs == [
         "user/angle",
         "user/throttle",
+        "user/brake",
         "user/mode",
         "recording",
         "web/buttons",
         "reconnect_simulator",
         "car/mode_cmd",
         "reset_car",
-    ], f"ctr outputs 未与 8 元组返回值对齐: {outputs}"
+    ], f"ctr outputs 未与 9 元组返回值对齐: {outputs}"
 
 
 def test_bridge_inputs_include_sim_connected():
@@ -145,7 +146,7 @@ _TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "donkeycar" / "templates"
 _BRIDGE = Path(__file__).resolve().parents[2] / "donkeycar" / "parts" / "drive_api_bridge.py"
 
 EXPECTED_CTR_OUTPUTS = [
-    'user/angle', 'user/throttle', 'user/mode', 'recording',
+    'user/angle', 'user/throttle', 'user/brake', 'user/mode', 'recording',
     'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car',
 ]
 
@@ -222,7 +223,7 @@ def _bridge_return_arity() -> int:
 
 
 def test_ctr_outputs_match_bridge_return_tuple():
-    """ctr outputs 必须与 8 元组返回值一一对应，第 6 位是重连标志、末位是复位标志。"""
+    """ctr outputs 必须与 9 元组返回值一一对应，第 7 位是重连标志、末位是复位标志。"""
     outputs = _v_add_kwargs(_SOURCE, "ctr", after_lineno=_CTR_LINE).get("outputs")
 
     assert outputs == EXPECTED_CTR_OUTPUTS, (

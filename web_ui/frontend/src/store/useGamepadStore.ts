@@ -17,7 +17,7 @@ interface GamepadStore {
   setPreset: (preset: GamepadPreset) => void;
   /** 修改单个轴的映射，并重新推断 preset */
   patchAxis: (role: GamepadAxisRole, patch: Partial<AxisMapping>) => void;
-  /** 同时设置转向/油门死区 */
+  /** 同时设置转向/油门/刹车死区 */
   setDeadzone: (deadzone: number) => void;
   /** 记录已完成校准的手柄 id */
   bindPad: (padId: string) => void;
@@ -54,6 +54,7 @@ export const useGamepadStore = create<GamepadStore>()(
             ...state.config,
             steering: { ...state.config.steering, deadzone },
             throttle: { ...state.config.throttle, deadzone },
+            brake: { ...state.config.brake, deadzone },
           };
           return { config: { ...next, preset: detectPreset(next) } };
         });

@@ -189,7 +189,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   const [curveVisibleKeys, setCurveVisibleKeys] = useState<Set<string>>(
     () => new Set(CURVES.filter((c) => c.defaultOn).map((c) => c.key as string)),
   );
-  const gamepadRef = useRef({ angle: 0, throttle: 0, updatedAt: 0 });
+  const gamepadRef = useRef({ angle: 0, throttle: 0, brake: 0, updatedAt: 0 });
   const gyroRef = useRef({ angle: 0, throttle: 0, updatedAt: 0 });
 
   const toggleCurve = useCallback((key: string) => {
@@ -274,8 +274,8 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
     // 抽屉打开时也要轴快照：手柄设置面板/校准向导需要实时轴值
     monitor: active && joystickOpen,
     config: gamepadConfig,
-    onChange: (a, t) => {
-      gamepadRef.current = { angle: a, throttle: t, updatedAt: Date.now() };
+    onChange: (a, t, b) => {
+      gamepadRef.current = { angle: a, throttle: t, brake: b, updatedAt: Date.now() };
       lastInputType.current = 'gamepad';
     },
   });
@@ -302,7 +302,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
     // 透传回控制/录制链路；遥测断流超 ESP32_RC_STALE_MS 时输出 0，不沿用旧油门。
     if (inputSourceRef.current === 'esp32') {
       const c = freshControl(esp32Ref.current, now, ESP32_RC_STALE_MS);
-      return { angle: c.angle, throttle: c.throttle, drive_mode: mode };
+      return { angle: c.angle, throttle: c.throttle, brake: c.brake, drive_mode: mode };
     }
     // 本地输入源与 esp32 源同款新鲜度检查（#508）：输入 hook 停摆（section
     // 滚出视口后停表 #178）、手柄断连、键盘 blur 后 ref 冻结，超过
@@ -314,7 +314,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
     const c = freshControl(ref.current, now);
     a = c.angle;
     t = c.throttle;
-    return { angle: a, throttle: t, drive_mode: mode };
+    return { angle: a, throttle: t, brake: c.brake, drive_mode: mode };
   }, [mode]);
 
   // 摇杆输入回调：稳定引用（读 ref、无闭包依赖），避免 20Hz 重渲染时把

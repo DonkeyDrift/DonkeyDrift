@@ -28,11 +28,12 @@ describe('useGamepadStore', () => {
     expect(config.preset).toBe('custom');
   });
 
-  it('设置死区时同步作用于转向与油门', () => {
+  it('设置死区时同步作用于转向、油门与刹车', () => {
     useGamepadStore.getState().setDeadzone(0.15);
     const { config } = useGamepadStore.getState();
     expect(config.steering.deadzone).toBe(0.15);
     expect(config.throttle.deadzone).toBe(0.15);
+    expect(config.brake.deadzone).toBe(0.15);
   });
 
   it('记录已校准手柄 id', () => {

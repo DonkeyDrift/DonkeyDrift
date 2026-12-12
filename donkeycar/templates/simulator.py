@@ -143,7 +143,7 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None, camera_type
             webrtc_preview_max_width=getattr(cfg, "DRIVE_WEBRTC_PREVIEW_MAX_WIDTH", None),
             webrtc_preview_max_height=getattr(cfg, "DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT", None),
         )
-        # outputs 顺序必须与 DriveApiBridge.run_threaded 的 8 元组返回值严格一致
+        # outputs 顺序必须与 DriveApiBridge.run_threaded 的 9 元组返回值严格一致
         # (Vehicle/Memory 按位置配对)：少写或错序会导致重连/复位标志被静默丢弃。
         # inputs 顺序必须与 run_threaded 签名严格一致（Vehicle 按位置解包），
         # 尾部 sim/connected 由上面的 SimConnectionState 提供；中间键在模拟器
@@ -160,7 +160,7 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None, camera_type
                       'rc/steering', 'rc/throttle', 'rc/mode', 'rc/park',
                       'drift/yaw_error', 'drift/steering_correction', 'drift/throttle_mode',
                       'sim/connected'],
-              outputs=['user/angle', 'user/throttle', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car'],
+              outputs=['user/angle', 'user/throttle', 'user/brake', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car'],
               threaded=True)
         # 预览帧事件驱动直推 WebRTC 帧缓冲:车辆循环轮询喂帧会被循环负载欠采样
         # (实测 58Hz 源经轮询只剩 ~50Hz 进编码器),直推后编码器吃满源帧率,

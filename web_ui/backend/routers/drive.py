@@ -37,6 +37,8 @@ class DriveState:
         # 控制量（客户端 -> 车端）
         self.angle: float = 0.0
         self.throttle: float = 0.0
+        # 刹车通道：0~1（真实方向盘/踏板独有；其它输入源恒 0）
+        self.brake: float = 0.0
         self.drive_mode: str = "user"
         self.recording: bool = False
         self.buttons: Dict[str, bool] = {}
@@ -972,7 +974,7 @@ async def drive_ws(
                     continue
 
                 # 客户端发来的控制指令，转发给车端
-                control_fields = ["angle", "throttle", "drive_mode", "recording", "buttons", "car_mode"]
+                control_fields = ["angle", "throttle", "brake", "drive_mode", "recording", "buttons", "car_mode"]
                 if any(k in msg for k in control_fields):
                     # 漂移 AUTO（观察/接管）期间服务端仲裁：浏览器控制一律丢弃，
                     # 避免与 drift_engine 经 send_sink 下发的控制打架
@@ -1006,9 +1008,14 @@ async def drive_ws(
                             throttle_v = float(msg.get("throttle") or 0.0)
                         except (TypeError, ValueError):
                             throttle_v = 0.0
+                        try:
+                            brake_v = float(msg.get("brake") or 0.0)
+                        except (TypeError, ValueError):
+                            brake_v = 0.0
                         challenge = (
                             abs(angle_v) > 1e-6
                             or abs(throttle_v) > 1e-6
+                            or abs(brake_v) > 1e-6
                             or ("drive_mode" in msg and msg["drive_mode"] != drive_state.drive_mode)
                             or ("recording" in msg and bool(msg["recording"]) != drive_state.recording)
                             or "buttons" in msg
@@ -1035,10 +1042,13 @@ async def drive_ws(
                             drive_state.angle = float(msg["angle"])
                         if "throttle" in msg:
                             drive_state.throttle = float(msg["throttle"])
+                        if "brake" in msg:
+                            drive_state.brake = float(msg["brake"])
                     except (TypeError, ValueError):
                         logger.warning(
                             f"客户端 {client_id} 发来畸形数值字段，忽略: "
-                            f"angle={msg.get('angle')!r} throttle={msg.get('throttle')!r}")
+                            f"angle={msg.get('angle')!r} throttle={msg.get('throttle')!r} "
+                            f"brake={msg.get('brake')!r}")
                         continue
                     if "drive_mode" in msg:
                         drive_state.drive_mode = msg["drive_mode"]

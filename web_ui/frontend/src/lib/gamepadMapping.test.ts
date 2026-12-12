@@ -59,6 +59,18 @@ describe('gamepadMapping', () => {
     expect(detectPreset({ ...DEFAULT_GAMEPAD_CONFIG, steering: { ...DEFAULT_GAMEPAD_CONFIG.steering, invert: true } })).toBe('custom');
   });
 
+  it('单极踏板：静止在一端、踩下归一化到 0~1', () => {
+    const brake = { axis: 3, invert: false, deadzone: 0.05, max: 1, center: -1, unipolar: true, span: 2 };
+    expect(mapAxis(-1, brake)).toBe(0);        // 松开（静止端）
+    expect(mapAxis(1, brake)).toBeCloseTo(1, 5); // 踩到底
+    expect(mapAxis(0, brake)).toBeCloseTo(applyDeadzone(0.5, 0.05), 5);
+  });
+
+  it('刹车默认未指定轴（axis=-1）时输出 0', () => {
+    expect(DEFAULT_GAMEPAD_CONFIG.brake.axis).toBe(-1);
+    expect(mapAxis(0.8, DEFAULT_GAMEPAD_CONFIG.brake)).toBe(0);
+  });
+
   it('mergeGamepadConfig 为旧数据补齐默认字段', () => {
     const merged = mergeGamepadConfig({ steering: { axis: 3 } as never });
     expect(merged.steering.axis).toBe(3);

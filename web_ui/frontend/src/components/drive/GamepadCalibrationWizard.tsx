@@ -14,13 +14,14 @@ interface GamepadCalibrationWizardProps {
   onClose: () => void;
 }
 
-const TOTAL_STEPS = 4;
+const TOTAL_STEPS = 5;
 const STEER_DETECT_MS = 3000;
 const THROTTLE_DETECT_MS = 3000;
+const BRAKE_DETECT_MS = 3000;
 const DEADZONE_DETECT_MS = 2000;
 
 interface DetectState {
-  kind: 'steer' | 'throttle' | 'deadzone';
+  kind: 'steer' | 'throttle' | 'brake' | 'deadzone';
   startedAt: number;
   duration: number;
   baseline: number[];
@@ -56,6 +57,7 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
   const [detecting, setDetecting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [detectedAxis, setDetectedAxis] = useState<number | null>(null);
+  const [detectedUnipolar, setDetectedUnipolar] = useState<boolean | null>(null);
   const [deadzoneResult, setDeadzoneResult] = useState<number | null>(null);
   const detectRef = useRef<DetectState | null>(null);
   const axesRef = useRef<number[]>(axes);
@@ -70,11 +72,20 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
 
     const snapshot = useGamepadStore.getState();
     if (state.kind === 'deadzone') {
-      const sAxis = snapshot.config.steering.axis;
-      const tAxis = snapshot.config.throttle.axis;
-      const sNoise = Math.max(Math.abs(state.min[sAxis] ?? 0), Math.abs(state.max[sAxis] ?? 0));
-      const tNoise = Math.max(Math.abs(state.min[tAxis] ?? 0), Math.abs(state.max[tAxis] ?? 0));
-      const noise = Math.max(sNoise, tNoise, 0);
+      // 死区 = 松开后的抖动幅度（相对各自静止值）。用绝对 min/max 会在单极踏板
+      // （静止在 -1/+1 一端）上误判成满量程噪声，必须减掉基线。
+      const noiseOf = (axis: number) => {
+        const base = state.baseline[axis] ?? 0;
+        const lo = state.min[axis] ?? base;
+        const hi = state.max[axis] ?? base;
+        return Math.max(Math.abs(lo - base), Math.abs(hi - base));
+      };
+      const noise = Math.max(
+        noiseOf(snapshot.config.steering.axis),
+        noiseOf(snapshot.config.throttle.axis),
+        snapshot.config.brake.axis >= 0 ? noiseOf(snapshot.config.brake.axis) : 0,
+        0,
+      );
       const dz = Math.round(clampNumber(noise + 0.03, 0.04, 0.3) * 100) / 100;
       snapshot.setDeadzone(dz);
       setDeadzoneResult(dz);
@@ -90,12 +101,39 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
         best = i;
       }
     }
-    if (best >= 0 && bestRange > 0.25) {
-      snapshot.patchAxis(state.kind === 'steer' ? 'steering' : 'throttle', { axis: best });
-      setDetectedAxis(best);
-    } else {
+    if (best < 0 || bestRange <= 0.25) {
       setDetectedAxis(null);
+      setDetectedUnipolar(null);
+      return;
     }
+
+    if (state.kind === 'steer') {
+      snapshot.patchAxis('steering', { axis: best });
+      setDetectedAxis(best);
+      setDetectedUnipolar(null);
+      return;
+    }
+
+    // 油门/刹车：静止点在量程中点附近 → 双极摇杆；靠某一端 → 单极踏板
+    // （真实方向盘踏板）。单极时 center=静止值、span=满行程（带符号）。
+    const rest = state.baseline[best] ?? 0;
+    const lo = state.min[best] ?? rest;
+    const hi = state.max[best] ?? rest;
+    const unipolar = Math.abs(rest - (lo + hi) / 2) > 0.15;
+    if (unipolar) {
+      const far = Math.abs(hi - rest) >= Math.abs(rest - lo) ? hi : lo;
+      snapshot.patchAxis(state.kind, {
+        axis: best,
+        unipolar: true,
+        center: rest,
+        span: far - rest,
+        invert: false,
+      });
+    } else {
+      snapshot.patchAxis(state.kind, { axis: best, unipolar: false, center: 0, span: 1 });
+    }
+    setDetectedAxis(best);
+    setDetectedUnipolar(unipolar);
   }, []);
 
   const startDetect = useCallback((kind: DetectState['kind'], duration: number) => {
@@ -112,6 +150,7 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
     setDetecting(true);
     setProgress(0);
     setDetectedAxis(null);
+    setDetectedUnipolar(null);
     setDeadzoneResult(null);
   }, []);
 
@@ -139,6 +178,7 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
     if (!connected) return;
     setStep(0);
     setDetectedAxis(null);
+    setDetectedUnipolar(null);
     setDeadzoneResult(null);
     const timer = window.setTimeout(() => startDetect('steer', STEER_DETECT_MS), 300);
     return () => window.clearTimeout(timer);
@@ -148,13 +188,16 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
 
   const steerPreview = mapAxis(axes[config.steering.axis], config.steering);
   const throttlePreview = mapAxis(axes[config.throttle.axis], config.throttle);
+  const brakePreview = mapAxis(axes[config.brake.axis], config.brake);
   const axisCount = Math.max(axes.length, 1);
 
   const goTo = (next: number) => {
     setStep(next);
     setDetectedAxis(null);
+    setDetectedUnipolar(null);
     setDeadzoneResult(null);
     if (next === 2) startDetect('throttle', THROTTLE_DETECT_MS);
+    if (next === 3) startDetect('brake', BRAKE_DETECT_MS);
   };
 
   const handleSave = () => {
@@ -190,8 +233,17 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
     </div>
   );
 
+  const pedalResult = detectedAxis !== null ? (
+    <p className="mt-3 text-[11px] text-emerald-400">
+      {t('drive.gpWizDetected', { index: detectedAxis })}
+      {detectedUnipolar !== null
+        ? ' · ' + (detectedUnipolar ? t('drive.gpWizUnipolar') : t('drive.gpWizBipolar'))
+        : ''}
+    </p>
+  ) : null;
+
   const stepBody = () => {
-    if (!connected && step < 3) {
+    if (!connected && step < 4) {
       return <p className="text-[12px] text-amber-400">{t('drive.gpWizNoGamepad')}</p>;
     }
     if (step === 0) {
@@ -232,7 +284,12 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
           {axisList}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {detecting ? progressBar : detectedAxis !== null ? (
-              <span className="text-[11px] text-emerald-400">{t('drive.gpWizDetected', { index: detectedAxis })}</span>
+              <span className="text-[11px] text-emerald-400">
+                {t('drive.gpWizDetected', { index: detectedAxis })}
+                {detectedUnipolar !== null
+                  ? ' · ' + (detectedUnipolar ? t('drive.gpWizUnipolar') : t('drive.gpWizBipolar'))
+                  : ''}
+              </span>
             ) : (
               <button type="button" onClick={() => startDetect('throttle', THROTTLE_DETECT_MS)} className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-[11px] text-cyan-300 hover:bg-cyan-500/20">
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -256,18 +313,49 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
         </div>
       );
     }
+    if (step === 3) {
+      return (
+        <div>
+          <p className="text-[12px] text-zinc-400">{t('drive.gpWizStepBrakeHint')}</p>
+          {axisList}
+          {detecting ? progressBar : pedalResult ?? (
+            <button type="button" onClick={() => startDetect('brake', BRAKE_DETECT_MS)} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-[11px] text-cyan-300 hover:bg-cyan-500/20">
+              <RefreshCw className="h-3.5 w-3.5" />
+              {t('drive.gpWizDetectBrake')}
+            </button>
+          )}
+          <div className="mt-3 flex items-center gap-2 text-[11px] text-zinc-500">
+            <span className="w-10 shrink-0">{t('drive.gamepadBrake')}</span>
+            <AxisBar value={brakePreview} color="#fbbf24" />
+            <span className="w-12 shrink-0 text-right font-mono">{brakePreview.toFixed(2)}</span>
+          </div>
+        </div>
+      );
+    }
     const row = (label: string, value: React.ReactNode) => (
       <div className="flex items-center justify-between border-b border-zinc-800 py-1.5 text-[12px] last:border-0">
         <span className="text-zinc-500">{label}</span>
         <span className="font-mono text-zinc-300">{value}</span>
       </div>
     );
+    const throttleNote = config.throttle.unipolar
+      ? t('drive.gpWizUnipolar')
+      : config.throttle.invert
+        ? t('drive.gpWizInverted')
+        : t('drive.gpWizNormal');
+    const brakeNote =
+      config.brake.axis < 0
+        ? t('drive.gamepadBrakeAxisNone')
+        : config.brake.unipolar
+          ? t('drive.gpWizUnipolar')
+          : t('drive.gpWizBipolar');
     return (
       <div>
         <p className="text-[12px] text-zinc-400">{t('drive.gpWizStepDoneHint')}</p>
         <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1">
           {row(t('drive.gpWizSummarySteering'), t('drive.gamepadAxisIndex', { index: config.steering.axis }) + ' · ' + (config.steering.invert ? t('drive.gpWizInverted') : t('drive.gpWizNormal')))}
-          {row(t('drive.gpWizSummaryThrottle'), t('drive.gamepadAxisIndex', { index: config.throttle.axis }) + ' · ' + (config.throttle.invert ? t('drive.gpWizInverted') : t('drive.gpWizNormal')))}
+          {row(t('drive.gpWizSummaryThrottle'), t('drive.gamepadAxisIndex', { index: config.throttle.axis }) + ' · ' + throttleNote)}
+          {row(t('drive.gpWizSummaryBrake'), config.brake.axis < 0 ? brakeNote : t('drive.gamepadAxisIndex', { index: config.brake.axis }) + ' · ' + brakeNote)}
           {row(t('drive.gpWizSummaryDeadzone'), config.steering.deadzone.toFixed(2))}
         </div>
         <button type="button" onClick={() => goTo(0)} className="mt-3 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-[11px] text-zinc-300 hover:bg-zinc-700">
@@ -296,7 +384,7 @@ export const GamepadCalibrationWizard: React.FC<GamepadCalibrationWizardProps> =
         </div>
         <div className="mt-4">
           <h4 className="mb-1 text-[13px] font-medium text-zinc-200">
-            {[t('drive.gpWizStepSteerTitle'), t('drive.gpWizStepDirTitle'), t('drive.gpWizStepThrottleTitle'), t('drive.gpWizStepDoneTitle')][step]}
+            {[t('drive.gpWizStepSteerTitle'), t('drive.gpWizStepDirTitle'), t('drive.gpWizStepThrottleTitle'), t('drive.gpWizStepBrakeTitle'), t('drive.gpWizStepDoneTitle')][step]}
           </h4>
           {stepBody()}
         </div>

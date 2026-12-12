@@ -662,6 +662,7 @@ class DriveApiBridge:
 
         self.angle = 0.0
         self.throttle = 0.0
+        self.brake = 0.0
         self.mode = "user"
         self.mode_latch = None
         self.recording = False
@@ -889,9 +890,11 @@ class DriveApiBridge:
                 self.angle = float(msg["angle"])
             if "throttle" in msg:
                 self.throttle = float(msg["throttle"])
+            if "brake" in msg:
+                self.brake = float(msg["brake"])
         except (TypeError, ValueError):
-            logger.warning("忽略畸形控制数值: angle=%r throttle=%r",
-                           msg.get("angle"), msg.get("throttle"))
+            logger.warning("忽略畸形控制数值: angle=%r throttle=%r brake=%r",
+                           msg.get("angle"), msg.get("throttle"), msg.get("brake"))
         if "drive_mode" in msg:
             self.mode_latch = msg["drive_mode"]
         if "recording" in msg:
@@ -1417,7 +1420,7 @@ class DriveApiBridge:
         self.reconnect_simulator = False
         reset_car = self.reset_car
         self.reset_car = False
-        return self.angle, self.throttle, self.mode, self.recording, buttons, reconnect, car_mode_cmd, reset_car
+        return self.angle, self.throttle, self.brake, self.mode, self.recording, buttons, reconnect, car_mode_cmd, reset_car
 
     def run(self, img_arr=None, num_records=0, mode=None, recording=None,
             imu_gz=None, imu_gx=None, imu_gy=None,

@@ -176,16 +176,16 @@ def test_telemetry_omits_sim_connected_when_none(monkeypatch):
 
 
 def test_car_mode_command_is_sticky_and_returned():
-    """car_mode 命令应作为第 7 个返回值传出，且粘滞（无新命令时仍保持）。"""
+    """car_mode 命令应作为第 8 个返回值传出，且粘滞（无新命令时仍保持）。"""
     bridge = _make_bridge()
     bridge._handle_message({"car_mode": 2})
 
     outputs = bridge.run_threaded(img_arr=None)
-    assert outputs[6] == 2
+    assert outputs[7] == 2
 
     # 粘滞：下一次调用仍返回最后一次命令值，避免主循环漏读单次 latch
     outputs = bridge.run_threaded(img_arr=None)
-    assert outputs[6] == 2
+    assert outputs[7] == 2
 
 
 def test_car_mode_command_rejects_invalid_values():
@@ -196,7 +196,7 @@ def test_car_mode_command_rejects_invalid_values():
 
     assert bridge.car_mode is None
     outputs = bridge.run_threaded(img_arr=None)
-    assert outputs[6] is None
+    assert outputs[7] is None
 
 
 

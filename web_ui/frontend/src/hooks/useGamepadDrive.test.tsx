@@ -147,6 +147,32 @@ describe('useGamepadDrive', () => {
     vi.unstubAllGlobals();
   });
 
+  it('按配置读取刹车轴，作为第三个参数上报（方向盘/踏板独有）', async () => {
+    const onChange = vi.fn();
+    vi.stubGlobal('navigator', {
+      getGamepads: () => [makePad([0, 0, 0, 0.7])],
+    });
+
+    const Probe: React.FC = () => {
+      useGamepadDrive({
+        enabled: true,
+        config: {
+          ...DEFAULT_GAMEPAD_CONFIG,
+          brake: { axis: 3, invert: false, deadzone: 0.08, max: 1, center: 0, unipolar: true, span: 1 },
+        },
+        onChange,
+      });
+      return null;
+    };
+    render(<Probe />);
+
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const [, , brake] = onChange.mock.calls.at(-1) as [number, number, number];
+    expect(brake).toBeCloseTo(0.67, 2);
+
+    vi.unstubAllGlobals();
+  });
+
   it('手柄断连（电池耗尽/蓝牙断开）时清零最后值并上报 0，不残留旧油门（#508）', async () => {
     const onChange = vi.fn();
     vi.stubGlobal('navigator', {

@@ -82,10 +82,17 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
     setWizardOpen(true);
   }, [connected, padId, config.padId]);
 
-  const axisCount = Math.max(axes.length, config.steering.axis + 1, config.throttle.axis + 1, 6);
+  const axisCount = Math.max(
+    axes.length,
+    config.steering.axis + 1,
+    config.throttle.axis + 1,
+    config.brake.axis + 1,
+    6,
+  );
   const axisOptions = Array.from({ length: axisCount }, (_, i) => i);
   const steerOut = mapAxis(axes[config.steering.axis], config.steering);
   const throttleOut = mapAxis(axes[config.throttle.axis], config.throttle);
+  const brakeOut = mapAxis(axes[config.brake.axis], config.brake);
 
   return (
     <div
@@ -185,6 +192,56 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
                 />
                 {t('drive.gamepadThrottleInvert')}
               </label>
+              <label
+                className="mt-1.5 flex items-center gap-1.5 text-xs text-zinc-400"
+                title={t('drive.gamepadUnipolarTitle')}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.throttle.unipolar)}
+                  onChange={(e) => patchAxis('throttle', { unipolar: e.target.checked })}
+                  className="accent-emerald-400"
+                />
+                {t('drive.gamepadUnipolar')}
+              </label>
+            </div>
+            <div>
+              <p className="mb-1 text-xs uppercase tracking-wider text-zinc-500">{t('drive.gamepadBrakeAxis')}</p>
+              <select
+                aria-label={t('drive.gamepadBrakeAxis')}
+                value={config.brake.axis}
+                onChange={(e) => patchAxis('brake', { axis: Number(e.target.value) })}
+                className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-200"
+              >
+                <option value={-1}>{t('drive.gamepadBrakeAxisNone')}</option>
+                {axisOptions.map((i) => (
+                  <option key={i} value={i}>
+                    {t('drive.gamepadAxisIndex', { index: i })}
+                    {axisHint(i, mapping) ? ' · ' + axisHint(i, mapping) : ''}
+                  </option>
+                ))}
+              </select>
+              <label className="mt-1.5 flex items-center gap-1.5 text-xs text-zinc-400">
+                <input
+                  type="checkbox"
+                  checked={config.brake.invert}
+                  onChange={(e) => patchAxis('brake', { invert: e.target.checked })}
+                  className="accent-amber-400"
+                />
+                {t('drive.gamepadBrakeInvert')}
+              </label>
+              <label
+                className="mt-1.5 flex items-center gap-1.5 text-xs text-zinc-400"
+                title={t('drive.gamepadUnipolarTitle')}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.brake.unipolar)}
+                  onChange={(e) => patchAxis('brake', { unipolar: e.target.checked })}
+                  className="accent-amber-400"
+                />
+                {t('drive.gamepadUnipolar')}
+              </label>
             </div>
           </div>
 
@@ -213,6 +270,14 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
               step={0.05}
               onChange={(value) => patchAxis('throttle', { max: value })}
             />
+            <MiniSlider
+              label={t('drive.gamepadBrakeMax')}
+              value={config.brake.max}
+              min={0.2}
+              max={1}
+              step={0.05}
+              onChange={(value) => patchAxis('brake', { max: value })}
+            />
           </div>
 
           <div>
@@ -227,12 +292,15 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
                 {axes.map((value, i) => {
                   const isSteer = i === config.steering.axis;
                   const isThrottle = i === config.throttle.axis;
+                  const isBrake = i === config.brake.axis;
+                  const tone = isSteer ? 'text-cyan-400' : isThrottle ? 'text-emerald-400' : isBrake ? 'text-amber-400' : '';
+                  const barColor = isSteer ? '#22d3ee' : isThrottle ? '#34d399' : isBrake ? '#fbbf24' : '#52525b';
                   return (
                     <div key={i} className="flex items-center gap-2 text-xs text-zinc-500">
-                      <span className={'w-10 shrink-0 ' + (isSteer ? 'text-cyan-400' : isThrottle ? 'text-emerald-400' : '')}>
+                      <span className={'w-10 shrink-0 ' + tone}>
                         {t('drive.gamepadAxisIndex', { index: i })}
                       </span>
-                      <AxisBar value={value} color={isSteer ? '#22d3ee' : isThrottle ? '#34d399' : '#52525b'} />
+                      <AxisBar value={value} color={barColor} />
                       <span className="w-10 shrink-0 text-right font-mono">{value.toFixed(2)}</span>
                       <span className="flex shrink-0 gap-1">
                         <button
@@ -248,6 +316,13 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
                           className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-400 hover:text-emerald-300"
                         >
                           {t('drive.gamepadSetAsThrottle')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => patchAxis('brake', { axis: i })}
+                          className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-400 hover:text-amber-300"
+                        >
+                          {t('drive.gamepadSetAsBrake')}
                         </button>
                       </span>
                     </div>
@@ -265,6 +340,11 @@ export const GamepadConfigPanel: React.FC<GamepadConfigPanelProps> = ({
                 <span className="w-10 shrink-0">{t('drive.gamepadThrottle')}</span>
                 <AxisBar value={throttleOut} color="#34d399" />
                 <span className="w-12 shrink-0 text-right font-mono">{throttleOut.toFixed(2)}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-10 shrink-0">{t('drive.gamepadBrake')}</span>
+                <AxisBar value={brakeOut} color="#fbbf24" />
+                <span className="w-12 shrink-0 text-right font-mono">{brakeOut.toFixed(2)}</span>
               </div>
             </div>
           </div>

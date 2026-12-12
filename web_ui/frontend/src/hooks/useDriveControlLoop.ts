@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react';
 export interface DriveControlPayload extends Record<string, unknown> {
   angle: number;
   throttle: number;
+  /** 刹车通道：0~1，缺省（未接制动轴）即 0，后端与车端按 0 处理 */
+  brake: number;
   drive_mode: string;
   recording?: boolean;
 }
