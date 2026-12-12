@@ -10,6 +10,8 @@ interface AdvancedOptionsProps {
   defaultOpen?: boolean;
   /** 外部受控展开信号：从 false 变 true 时自动展开（不影响手动收起） */
   externalOpen?: boolean;
+  /** 展开状态变化回调（如车载电脑：展开 = advancedEnabled，写 myconfig.py） */
+  onToggle?: (open: boolean) => void;
   children: React.ReactNode;
 }
 
@@ -22,6 +24,7 @@ export const AdvancedOptions: React.FC<AdvancedOptionsProps> = ({
   title,
   defaultOpen = false,
   externalOpen,
+  onToggle,
   children,
 }) => {
   const [open, setOpen] = useState(defaultOpen);
@@ -35,7 +38,12 @@ export const AdvancedOptions: React.FC<AdvancedOptionsProps> = ({
     <div className="bg-zinc-900 border border-zinc-800 rounded-lg">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOpen((v) => {
+            onToggle?.(!v);
+            return !v;
+          });
+        }}
         aria-expanded={open}
         aria-controls={contentId}
         className="w-full flex items-center justify-between p-4 cursor-pointer text-sm text-zinc-400 hover:text-zinc-200 transition-colors"

@@ -1,3 +1,11 @@
+## 2026-12-12 (339)
+
+- feat(trainer): 车载 Linux 电脑会话筛选/数据范围/训练日志折叠进独立高级选项区域（Issue #715）
+  - 车载电脑可见区域只剩 Tub 选择器与工作目录提示；模型配置/超参数、会话筛选、范围摘要、训练日志全部移入与局域网主机同款的独立 `AdvancedOptions` 折叠区（默认收起，训练中 externalOpen 自动展开）。
+  - `web_ui/frontend/src/components/trainer/LocalAdvancedFields.tsx`（新）：模型配置 + 超参数从 LocalConfigForm 卡片内折叠行迁出；`LocalConfigForm.tsx` 只剩 Tub 选择器。
+  - `web_ui/frontend/src/components/trainer/AdvancedOptions.tsx`：新增 `onToggle` 回调；`TrainerPage.tsx` local 分支接入——展开 = advancedEnabled（高级覆盖生效、写 myconfig.py），折叠 = 不生效（语义不变）；local 日志从外侧移入折叠区，online 保持外显。
+  - 测试：LocalConfigForm 测试重写（只剩 Tub）、LocalAdvancedFields 新增 3 例、TrainerPage local 测试先展开高级选项并新增独立折叠区 2 例、AdvancedOptions onToggle 1 例；前端全量 68 文件 542 例全过、tsc 通过。
+
 ## 2026-12-12 (338)
 
 - refactor(webui): 驾驶目标切换保存后自动重启驾驶——移除「已保存，需重启驾驶生效」与手动重启按钮（交互重构，直接处理）
