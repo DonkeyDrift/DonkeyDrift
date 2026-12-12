@@ -54,12 +54,12 @@ export const DrifterConsoleEntryLink: React.FC = () => {
   );
 };
 
-export const FindCarEntryLink: React.FC = () => {
+export const FindCarEntryLink: React.FC<{ className?: string }> = ({ className }) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} title={t('common.enterButtons.findCarTitle')} className={entryLinkCls}>
+      <button type="button" onClick={() => setOpen(true)} title={t('common.enterButtons.findCarTitle')} className={className ?? entryLinkCls}>
         <Search className="w-3.5 h-3.5 shrink-0" />
         {t('common.enterButtons.findCar')}
       </button>
