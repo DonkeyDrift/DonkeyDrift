@@ -1,3 +1,11 @@
+## 2026-12-12 (347)
+
+- feat(findcar): 主机心跳迁移到 GitHub Pages 配套 Netlify API（Issue #725）
+  - `donkeycar/findcar.py`：新增当前 API 地址与旧 Pages 地址映射；launcher 每次读取旧配置都会自动迁到 `https://find-dkc-api.netlify.app`，保留 enabled 与心跳间隔，无需用户手动改配置。
+  - `web_ui/backend/findcar.py`：Pydantic 配置读写同步旧地址迁移，POST 返回与落盘均使用新地址；现有 `/api/findcar/config` 契约保持不变。
+  - 保留 DNS 快重试、DoH + SNI 兜底、动态端口和下线标记；更新 launcher / 配置模块中的托管说明。
+  - 测试：核心与 launcher 39 例、Web 配置接口 10 例通过；旧地址迁移用例在修复前失败。Linux staged 验证 32 failed / 1437 passed / 18 skipped，失败 ID 集合与 origin/Tony 基线逐项一致（Keras 3 / gym / tubplot 环境项），零新增。部署实测在合并前补齐。
+
 ## 2026-12-12 (346)
 
 - fix(trainer): probe 开发目录 venv 扫描去掉 -type f——venv 的 bin/python 是符号链接（uv/系统 venv 皆然），-type f 匹配不到，Mac 项目 venv 仍扫不出；去掉后按路径匹配（Issue #724 补充 2）
@@ -14,7 +22,6 @@
   - `donkeycar/parts/keras.py`：fit 调用去掉 `workers=1, use_multiprocessing=False`（Keras 3 已移除这两个参数；Keras 2 中它们本就是默认值，行为不变）。
   - 实测链：.keras 后缀修复后训练进入 fit() 再崩 `TypeError: unexpected keyword argument 'workers'`，本次修复后应进入训练循环。
   - 测试：本机 Keras 2 下 test_keras + keras 后缀 12 例全过；TONY007 部署后实测。
-
 ## 2026-12-12 (343)
 
 - fix(trainer): 车载电脑训练 Keras 3 ModelCheckpoint .keras 后缀崩溃（Issue #723）
@@ -40,20 +47,11 @@
 
 ## 2026-12-12 (341)
 
-<<<<<<< HEAD
 - feat(trainer): 车载 Linux 电脑会话筛选/数据范围/训练日志折叠进独立高级选项区域（Issue #715）
   - 车载电脑可见区域只剩 Tub 选择器与工作目录提示；模型配置/超参数、会话筛选、范围摘要、训练日志全部移入与局域网主机同款的独立 `AdvancedOptions` 折叠区（默认收起，训练中 externalOpen 自动展开）。
   - `web_ui/frontend/src/components/trainer/LocalAdvancedFields.tsx`（新）：模型配置 + 超参数从 LocalConfigForm 卡片内折叠行迁出；`LocalConfigForm.tsx` 只剩 Tub 选择器。
   - `web_ui/frontend/src/components/trainer/AdvancedOptions.tsx`：新增 `onToggle` 回调；`TrainerPage.tsx` local 分支接入——展开 = advancedEnabled（高级覆盖生效、写 myconfig.py），折叠 = 不生效（语义不变）；local 日志从外侧移入折叠区，online 保持外显。
   - 测试：LocalConfigForm 测试重写（只剩 Tub）、LocalAdvancedFields 新增 3 例、TrainerPage local 测试先展开高级选项并新增独立折叠区 2 例、AdvancedOptions onToggle 1 例；前端全量 68 文件 542 例全过、tsc 通过。
-=======
-- refactor(webui): 顶栏删除「⋯」溢出菜单，Find-DKC 直接进主导航（布局调整，直接处理）
-  - `web_ui/frontend/src/components/Layout.tsx`：桌面导航移除 MoreHorizontal「⋯」菜单与 `moreMenuOpen` 状态；`FindCarEntryLink` 直接放入导航行（样式与流程锚点一致）。
-  - `web_ui/frontend/src/components/EnterButtons.tsx`：`FindCarEntryLink` 新增可选 `className`（默认仍为面板样式，导航行传行内样式）。
-  - `web_ui/frontend/src/i18n/messages/common.ts`：删除不再使用的 `common.nav.more`。
-  - 注意：lg 档（1024–1279px）原本收在「⋯」里的 Donkey / Drifter Console 入口随之消失（≥1280px 仍在导航行，手机端汉堡菜单不受影响）。
-  - 验证：前端全量 538 passed；`tsc --noEmit` 通过。
-
 ## 2026-12-12 (340)
 
 - fix(tub): TM 面板去重与排版精简——统一 AI 清理入口、行内操作悬停显示（Issue #714）
@@ -61,6 +59,15 @@
   - 统一 AI 清理：保留库头部「AI 清理」（AiCleanModal，多 tub 批量清理，#373）作为唯一入口；移除编辑器「AI 一键筛选」按钮及其扫描/确认/高亮流程（#402）——`TubEditor.tsx` 删除 handleAiCleanScan/Confirm/Close、aiClean* 状态与图表高亮，删除 `TubEditorAiCleanModal.tsx` 与 `TubEditor.aiclean.test.tsx`/`TubEditorAiCleanModal.test.tsx`；`TubEditor.test.tsx` 跨 tub 只读断言改验撤销按钮禁用（AI 清理删除的软删帧仍可在编辑器按范围恢复）。
   - `TubLibrary.tsx`：录制行内操作图标（未置顶行的置顶/下载/删除）与未勾选行的多选框 ≥lg 悬停或聚焦行才显示（group-hover/group-focus-within），已勾选与已置顶状态常显；移动端保持常显。
   - 验证：vitest（TubLibrary/TubEditor/playhead）56 passed；tsc + `npm run build` 通过。Playwright 实测：TM 区 AI 按钮仅 1 个（AI Clean）、编辑器工具行无 AI Filter、行内图标默认 opacity 0 悬停后 1、单屏布局保持（1440×900 视频 268 + 图表 220、无横向滚动）。
+
+## 2026-12-12 (339)
+
+- refactor(webui): 顶栏删除「⋯」溢出菜单，Find-DKC 直接进主导航（布局调整，直接处理）
+  - `web_ui/frontend/src/components/Layout.tsx`：桌面导航移除 MoreHorizontal「⋯」菜单与 `moreMenuOpen` 状态；`FindCarEntryLink` 直接放入导航行（样式与流程锚点一致）。
+  - `web_ui/frontend/src/components/EnterButtons.tsx`：`FindCarEntryLink` 新增可选 `className`（默认仍为面板样式，导航行传行内样式）。
+  - `web_ui/frontend/src/i18n/messages/common.ts`：删除不再使用的 `common.nav.more`。
+  - 注意：lg 档（1024–1279px）原本收在「⋯」里的 Donkey / Drifter Console 入口随之消失（≥1280px 仍在导航行，手机端汉堡菜单不受影响）。
+  - 验证：前端全量 538 passed；`tsc --noEmit` 通过。
 
 ## 2026-12-12 (338)
 

@@ -35,7 +35,7 @@ def test_load_config_round_trip(tmp_path):
     path.write_text(
         json.dumps(
             {
-                "url": "https://find-dkc.pages.dev",
+                "url": "https://find-dkc-api.netlify.app",
                 "enabled": True,
                 "interval_seconds": 60,
             }
@@ -45,9 +45,22 @@ def test_load_config_round_trip(tmp_path):
 
     cfg = findcar.load_config(path)
 
-    assert cfg.url == "https://find-dkc.pages.dev"
+    assert cfg.url == "https://find-dkc-api.netlify.app"
     assert cfg.enabled is True
     assert cfg.interval_seconds == 60
+
+
+def test_load_config_migrates_legacy_pages_url(tmp_path):
+    path = tmp_path / "findcar.json"
+    path.write_text(
+        json.dumps({"url": "https://find-dkc.pages.dev/", "enabled": True}),
+        encoding="utf-8",
+    )
+
+    cfg = findcar.load_config(path)
+
+    assert cfg.url == "https://find-dkc-api.netlify.app"
+    assert cfg.enabled is True
 
 
 def test_load_config_corrupted_falls_back_to_defaults(tmp_path):
@@ -66,7 +79,7 @@ def test_load_config_ignores_legacy_token_field(tmp_path):
     path.write_text(
         json.dumps(
             {
-                "url": "https://find-dkc.pages.dev",
+                "url": "https://find-dkc-api.netlify.app",
                 "token": "legacy-secret",
                 "enabled": True,
                 "interval_seconds": 120,
@@ -77,7 +90,7 @@ def test_load_config_ignores_legacy_token_field(tmp_path):
 
     cfg = findcar.load_config(path)
 
-    assert cfg.url == "https://find-dkc.pages.dev"
+    assert cfg.url == "https://find-dkc-api.netlify.app"
     assert cfg.enabled is True
     assert cfg.interval_seconds == 120
     assert not hasattr(cfg, "token")
@@ -86,13 +99,13 @@ def test_load_config_ignores_legacy_token_field(tmp_path):
 def test_is_configured_requires_enabled_and_url():
     assert not findcar.is_configured(findcar.FindCarConfig())
     assert not findcar.is_configured(
-        findcar.FindCarConfig(url="https://find-dkc.pages.dev", enabled=False)
+        findcar.FindCarConfig(url="https://find-dkc-api.netlify.app", enabled=False)
     )
     assert not findcar.is_configured(
         findcar.FindCarConfig(url="  ", enabled=True)
     )
     assert findcar.is_configured(
-        findcar.FindCarConfig(url="https://find-dkc.pages.dev", enabled=True)
+        findcar.FindCarConfig(url="https://find-dkc-api.netlify.app", enabled=True)
     )
 
 
@@ -179,13 +192,13 @@ def test_report_once_posts_json_and_returns_true(monkeypatch):
     monkeypatch.setattr(findcar.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(findcar, "_detect_lan_ip", lambda: "192.168.3.10")
 
-    cfg = findcar.FindCarConfig(url="https://find-dkc.pages.dev/", enabled=True)
+    cfg = findcar.FindCarConfig(url="https://find-dkc-api.netlify.app/", enabled=True)
     result = findcar.report_once(cfg, 8000)
 
     assert result is True
     req = captured["req"]
     # URL 末尾斜杠应被剥掉再拼 /report
-    assert req.full_url == "https://find-dkc.pages.dev/report"
+    assert req.full_url == "https://find-dkc-api.netlify.app/report"
     assert req.get_method() == "POST"
     assert captured["timeout"] == 8
     content_type = next(
@@ -193,7 +206,7 @@ def test_report_once_posts_json_and_returns_true(monkeypatch):
         None,
     )
     assert content_type == "application/json"
-    # Cloudflare 会拦截 Python-urllib 默认 UA（403），必须伪装成浏览器 UA
+    # 主机与 ESP32 上报统一使用浏览器兼容 UA
     user_agent = next(
         (value for key, value in req.headers.items() if key.lower() == "user-agent"),
         "",
@@ -217,7 +230,7 @@ def test_report_once_returns_false_on_urlerror(monkeypatch, caplog):
     monkeypatch.setattr(findcar.urllib.request, "urlopen", raise_urlopen)
     monkeypatch.setattr(findcar, "_detect_lan_ip", lambda: "192.168.3.10")
 
-    cfg = findcar.FindCarConfig(url="https://find-dkc.pages.dev/", enabled=True)
+    cfg = findcar.FindCarConfig(url="https://find-dkc-api.netlify.app/", enabled=True)
     with caplog.at_level(logging.WARNING, logger="donkeycar.findcar"):
         result = findcar.report_once(cfg, 8000)
 
@@ -261,10 +274,10 @@ def test_report_once_dns_failure_quick_retry_succeeds(monkeypatch):
     monkeypatch.setattr(findcar.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(findcar, "_detect_lan_ip", lambda: "192.168.3.10")
 
-    cfg = findcar.FindCarConfig(url="https://find-dkc.pages.dev", enabled=True)
+    cfg = findcar.FindCarConfig(url="https://find-dkc-api.netlify.app", enabled=True)
     assert findcar.report_once(cfg, 8000) is True
     # 首发 + 快重试共两次，未走 DoH
-    assert calls == ["https://find-dkc.pages.dev/report"] * 2
+    assert calls == ["https://find-dkc-api.netlify.app/report"] * 2
 
 
 def test_report_once_dns_failure_recovers_via_doh(monkeypatch):
@@ -311,18 +324,18 @@ def test_report_once_dns_failure_recovers_via_doh(monkeypatch):
 
     monkeypatch.setattr(findcar, "_PinnedHTTPSConnection", _FakeConn)
 
-    cfg = findcar.FindCarConfig(url="https://find-dkc.pages.dev", enabled=True)
+    cfg = findcar.FindCarConfig(url="https://find-dkc-api.netlify.app", enabled=True)
     assert findcar.report_once(cfg, 8000) is True
 
     # 常规路径首发 + 快重试都 DNS 失败，随后走 DoH 直连
-    assert report_calls == ["https://find-dkc.pages.dev/report"] * 2
+    assert report_calls == ["https://find-dkc-api.netlify.app/report"] * 2
     assert len(connections) == 1
     conn = connections[0]
-    assert conn.sni_host == "find-dkc.pages.dev"
+    assert conn.sni_host == "find-dkc-api.netlify.app"
     assert conn.ip == "104.21.36.120"
     assert conn.method == "POST"
     assert conn.path == "/report"
-    assert conn.headers["Host"] == "find-dkc.pages.dev"
+    assert conn.headers["Host"] == "find-dkc-api.netlify.app"
 
 
 def test_report_once_dns_failure_all_fallbacks_fail_returns_false(monkeypatch):
@@ -334,7 +347,7 @@ def test_report_once_dns_failure_all_fallbacks_fail_returns_false(monkeypatch):
     monkeypatch.setattr(findcar.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(findcar, "_detect_lan_ip", lambda: "192.168.3.10")
 
-    cfg = findcar.FindCarConfig(url="https://find-dkc.pages.dev", enabled=True)
+    cfg = findcar.FindCarConfig(url="https://find-dkc-api.netlify.app", enabled=True)
     assert findcar.report_once(cfg, 8000) is False
 
 
@@ -349,11 +362,11 @@ def test_report_once_offline_state_skips_dns_retry(monkeypatch):
     monkeypatch.setattr(findcar.urllib.request, "urlopen", raise_urlopen)
     monkeypatch.setattr(findcar, "_detect_lan_ip", lambda: "192.168.3.10")
 
-    cfg = findcar.FindCarConfig(url="https://find-dkc.pages.dev", enabled=True)
+    cfg = findcar.FindCarConfig(url="https://find-dkc-api.netlify.app", enabled=True)
     result = findcar.report_once(cfg, 8090, state=findcar.STATE_OFFLINE, timeout=1)
 
     assert result is False
-    assert calls == ["https://find-dkc.pages.dev/report"]  # 只发一次
+    assert calls == ["https://find-dkc-api.netlify.app/report"]  # 只发一次
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +385,7 @@ def test_report_offline_posts_offline_state_with_short_timeout(monkeypatch):
     monkeypatch.setattr(findcar.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(findcar, "_detect_lan_ip", lambda: "192.168.3.10")
 
-    cfg = findcar.FindCarConfig(url="https://find-dkc.pages.dev", enabled=True)
+    cfg = findcar.FindCarConfig(url="https://find-dkc-api.netlify.app", enabled=True)
 
     assert findcar.report_offline(cfg, port=8090) is True
     assert captured["body"]["state"] == "offline"

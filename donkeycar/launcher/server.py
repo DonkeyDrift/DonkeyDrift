@@ -1150,7 +1150,7 @@ def _start_hostip_reporter():
 
 # ── Find DKC 主机心跳（findcar）────────────────────────────────────
 # 主机（type=dd）上报挂在常驻 launcher 上：只要开机、本服务在跑，Find DKC
-# （https://find-dkc.pages.dev/）就能找到本机——不再依赖按需启动的 DD Web。
+# （https://lyt259.github.io/find-donkeycar/）就能找到本机——不再依赖按需启动的 DD Web。
 # 上报端口动态取值：DD Web 实例存活时报其实际端口（点 IP 直达 DD 控制台），
 # 否则报 launcher 自身端口（点 IP 落到本菜单页，可一键「打开 DonkeyDrifter」）。
 

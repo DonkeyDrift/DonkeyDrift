@@ -21,10 +21,10 @@ from donkeycar.launcher import server as launcher_server
 
 
 _CONFIGURED = findcar.FindCarConfig(
-    url="https://find-dkc.pages.dev", enabled=True, interval_seconds=1
+    url="https://find-dkc-api.netlify.app", enabled=True, interval_seconds=1
 )
 _CONFIGURED_SLOW = findcar.FindCarConfig(
-    url="https://find-dkc.pages.dev", enabled=True, interval_seconds=300
+    url="https://find-dkc-api.netlify.app", enabled=True, interval_seconds=300
 )
 
 
