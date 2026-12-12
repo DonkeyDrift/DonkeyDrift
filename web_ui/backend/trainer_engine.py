@@ -285,7 +285,12 @@ class TrainingJobManager:
                 job.status = 'completed'
             else:
                 job.status = 'failed'
+                # 并入最近日志尾部：Exit code 单独看不出真实原因
+                # （如 Keras 3 兼容错误、数据不足等）
+                tail = job.logs[-5:]
                 job.error_message = f"Exit code: {job.process.returncode}"
+                if tail:
+                    job.error_message += " | " + " / ".join(tail)
         except Exception as e:
             if job.status != 'stopped':
                 job.status = 'failed'
@@ -378,7 +383,12 @@ class TrainingJobManager:
                 job.status = 'completed'
             else:
                 job.status = 'failed'
+                # 并入最近日志尾部：Exit code 单独看不出真实原因
+                # （如 Keras 3 兼容错误、数据不足等）
+                tail = job.logs[-5:]
                 job.error_message = f"Exit code: {job.process.returncode}"
+                if tail:
+                    job.error_message += " | " + " / ".join(tail)
         except Exception as e:
             if job.status != 'stopped':
                 job.status = 'failed'
@@ -444,7 +454,14 @@ class TrainingJobManager:
                     msg = thread_queue.get(timeout=0.1)
                     msg_type = msg.get("type")
                     if msg_type == "error":
-                        job.error_message = msg.get("message")
+                        # 失败原因并入最近日志尾部：远程训练（mypc/online）的
+                        # 真实报错都在日志行里，只显示「Training flow exited
+                        # abnormally」用户看不出原因
+                        base = msg.get("message") or ""
+                        tail = job.logs[-5:]
+                        job.error_message = (
+                            f"{base} | " + " / ".join(tail) if tail else base
+                        )
                     elif msg_type == "progress":
                         d = msg.get("data", {})
                         job.progress = TrainingProgress(
@@ -585,6 +602,48 @@ class TrainingJobManager:
                     thread_queue.put({
                         "type": "error",
                         "message": f"环境配置失败，退出码: {code}",
+                    })
+            except Exception as e:
+                thread_queue.put({"type": "error", "message": str(e)})
+
+        job.trainer_thread = threading.Thread(target=run_installer, daemon=True)
+        job.trainer_thread.start()
+
+        await self._pump_thread_queue(job, thread_queue)
+
+    # ------------------------------------------------------------------
+    # Training-environment self-healing install (#724)
+    # ------------------------------------------------------------------
+    async def run_self_install(self, job: TrainingJob, host: str, user: str,
+                               password: str, remote_dir_base: str = "~/projects",
+                               port: int = 22, key_path: str = ""):
+        """Auto-repair the target computer's training env (venv + PyPI deps)."""
+        if job.status == 'stopped':
+            return
+        job.status = 'running'
+
+        thread_queue: queue.Queue = queue.Queue()
+        job.stop_event = threading.Event()
+
+        def run_installer():
+            try:
+                from trainer_self_install import self_install_training_env
+                code = self_install_training_env(
+                    host=host,
+                    user=user,
+                    password=password,
+                    remote_dir_base=remote_dir_base,
+                    port=port,
+                    log_queue=thread_queue,
+                    stop_event=job.stop_event,
+                    key_path=key_path,
+                )
+                if code == -1 and job.stop_event.is_set():
+                    job.status = 'stopped'
+                elif code != 0:
+                    thread_queue.put({
+                        "type": "error",
+                        "message": f"环境自动修复失败，退出码: {code}",
                     })
             except Exception as e:
                 thread_queue.put({"type": "error", "message": str(e)})

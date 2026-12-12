@@ -41,6 +41,12 @@ vi.mock('../services/api', () => ({
   loadMyconfig: vi.fn(),
   saveTrainingConfig: vi.fn(),
   probeMyPc: vi.fn(),
+  selfInstallMyPc: vi.fn(() =>
+    Promise.resolve({ job_id: 'self-heal-job', status: 'pending' })
+  ),
+  getJobStatus: vi.fn(() =>
+    Promise.resolve({ job_id: 'self-heal-job', status: 'completed' })
+  ),
 }));
 
 const { mockStartMyPc, mockResumeMyPc, mockJobState, mockStartLocal } = vi.hoisted(() => ({
@@ -93,12 +99,13 @@ vi.mock('../components/trainer/ProgressPanel', () => ({ ProgressPanel: () => nul
 vi.mock('../components/trainer/LogPanel', () => ({ LogPanel: () => null }));
 vi.mock('../components/trainer/ModelsList', () => ({ ModelsList: () => null }));
 
-import { probeMyPc, listFamilyTubSessions, listTrainerTubs, getMyPcKnownHosts, getMyPcClientInfo } from '../services/api';
+import { probeMyPc, listFamilyTubSessions, listTrainerTubs, getMyPcKnownHosts, getMyPcClientInfo, selfInstallMyPc } from '../services/api';
 import type { FamilyTubSession } from '../services/api';
 
 const mockProbe = vi.mocked(probeMyPc);
 const mockGetMyPcKnownHosts = vi.mocked(getMyPcKnownHosts);
 const mockGetMyPcClientInfo = vi.mocked(getMyPcClientInfo);
+const mockSelfInstallMyPc = vi.mocked(selfInstallMyPc);
 const mockListFamilyTubSessions = vi.mocked(listFamilyTubSessions);
 const mockListTrainerTubs = vi.mocked(listTrainerTubs);
 
@@ -696,5 +703,58 @@ describe('TrainerPage local 高级选项独立折叠区', () => {
     expect(useStore.getState().trainerLocalConfig.advancedEnabled).toBe(true);
     fireEvent.click(toggle);
     expect(useStore.getState().trainerLocalConfig.advancedEnabled).toBe(false);
+  });
+});
+
+describe('TrainerPage mypc 训练环境自愈', () => {
+  it('环境检测 python/donkeycar 失败：自动修复环境 → 重测通过 → 开始训练', async () => {
+    mockProbe
+      .mockResolvedValueOnce(
+        probeResult({
+          ok: false,
+          checks: [
+            {
+              name: 'donkeycar',
+              status: 'fail',
+              message: '未检测到 donkeycar 包',
+              hint: '',
+            },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(probeResult({ ok: true }));
+
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockSelfInstallMyPc).toHaveBeenCalledTimes(1));
+    // 自愈轮询 2s 一次，放宽等待窗口
+    await waitFor(() => expect(mockProbe).toHaveBeenCalledTimes(2), { timeout: 8000 });
+    await waitFor(() => expect(mockStartMyPc).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  });
+
+  it('环境检测 SSH 失败（非环境类）：不触发自动修复、不开始训练', async () => {
+    mockProbe.mockResolvedValue(
+      probeResult({
+        ok: false,
+        checks: [
+          {
+            name: 'ssh',
+            status: 'fail',
+            message: '无法通过 SSH 连接',
+            hint: '',
+          },
+        ],
+      })
+    );
+
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockProbe).toHaveBeenCalledTimes(1));
+    expect(mockSelfInstallMyPc).not.toHaveBeenCalled();
+    expect(mockStartMyPc).not.toHaveBeenCalled();
   });
 });

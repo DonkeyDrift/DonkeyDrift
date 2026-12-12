@@ -8,6 +8,8 @@ import {
   loadMyconfig,
   saveTrainingConfig,
   listTrainerTubs,
+  getJobStatus,
+  selfInstallMyPc,
   type FamilyTubSession,
   type TrainerTub,
 } from '../services/api';
@@ -354,36 +356,105 @@ export const TrainerPage = React.memo(function TrainerPage() {
     startOnline(onlineForm);
   }, [onlineForm, setTrainerOnlineConfig, startOnline]);
 
-  const handleMyPcStart = useCallback(async () => {
-    let cfg = myPcForm;
-    if (myPcEnvReady !== true) {
-      // 还没检测过（或上次未就绪）：先自动跑环境检测，通过才开始训练
-      const data = await runMyPcProbe();
-      if (!data) return; // 检测请求失败，错误已显示在环境检测面板
-      if (data.python_path && data.python_path !== cfg.pythonPath) {
-        cfg = { ...cfg, pythonPath: data.python_path }; // 用检测到的正确路径开始训练
+  // 训练环境自动修复（#724）：在目标电脑建共享 venv 并安装 PyPI 训练依赖，
+  // 完成后返回是否成功。安装日志通过训练 job 的 SSE 通道展示。
+  const [healingEnv, setHealingEnv] = useState(false);
+  const autoHealEnvironment = useCallback(async (cfg: {
+    host: string;
+    user: string;
+    password: string;
+    keyPath?: string;
+    remoteDirBase?: string;
+  }): Promise<boolean> => {
+    setHealingEnv(true);
+    try {
+      const res = await selfInstallMyPc({
+        host: cfg.host,
+        user: cfg.user,
+        password: cfg.password,
+        remote_dir_base: cfg.remoteDirBase || undefined,
+        key_path: cfg.keyPath || undefined,
+      });
+      // 轮询安装 job 直到终态（pip 下载可能几分钟）
+      for (let i = 0; i < 300; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const status = await getJobStatus(res.job_id).catch(() => null);
+        if (!status) continue;
+        if (status.status === 'completed') return true;
+        if (status.status === 'failed' || status.status === 'stopped') return false;
       }
-      if (!data.ok) return; // 未就绪：结果显示在环境检测面板，不开始训练
+      return false;
+    } catch {
+      return false;
+    } finally {
+      setHealingEnv(false);
     }
-    setTrainerMyPcConfig(cfg);
-    startMyPc(cfg);
-  }, [myPcForm, myPcEnvReady, runMyPcProbe, setTrainerMyPcConfig, startMyPc]);
+  }, []);
+
+  // 探测 + 自愈：返回「可用的表单配置」或 null（检测失败/环境不可修复）。
+  // 自愈范围（#724）：python / donkeycar 缺失类失败 → 自动建 venv 装依赖
+  // → 重测；其它失败维持原行为（结果显示在环境检测面板）。
+  const ensureMyPcEnvReady = useCallback(
+    async (initial: typeof myPcForm): Promise<typeof myPcForm | null> => {
+      let cfg = initial;
+      const data = await runMyPcProbe();
+      if (!data) return null; // 检测请求失败，错误已显示在环境检测面板
+      if (data.python_path && data.python_path !== cfg.pythonPath) {
+        cfg = { ...cfg, pythonPath: data.python_path }; // 用检测到的正确路径训练
+      }
+      if (data.ok) return cfg;
+
+      const failedNames = (data.checks || [])
+        .filter((c) => c.status === 'fail')
+        .map((c) => c.name);
+      const healable = failedNames.some(
+        (n) => n === 'python' || n === 'donkeycar' || n === 'donkey_cli'
+      );
+      if (!healable) return null;
+
+      const healed = await autoHealEnvironment({
+        host: cfg.host,
+        user: cfg.user,
+        password: cfg.password,
+        keyPath: cfg.keyPath,
+        remoteDirBase: cfg.remoteDirBase,
+      });
+      if (!healed) return null; // 修复失败：安装日志/错误已展示
+
+      const data2 = await runMyPcProbe();
+      if (!data2) return null;
+      if (data2.python_path && data2.python_path !== cfg.pythonPath) {
+        cfg = { ...cfg, pythonPath: data2.python_path };
+      }
+      return data2.ok ? cfg : null;
+    },
+    [runMyPcProbe, autoHealEnvironment]
+  );
+
+  const handleMyPcStart = useCallback(async () => {
+    if (myPcEnvReady !== true) {
+      const ready = await ensureMyPcEnvReady(myPcForm);
+      if (!ready) return;
+      setTrainerMyPcConfig(ready);
+      startMyPc(ready);
+      return;
+    }
+    setTrainerMyPcConfig(myPcForm);
+    startMyPc(myPcForm);
+  }, [myPcForm, myPcEnvReady, ensureMyPcEnvReady, setTrainerMyPcConfig, startMyPc]);
 
   // 断点续训：镜像 handleMyPcStart（含环境检测门槛），但走后端续训接口
   const handleMyPcResume = useCallback(async () => {
-    let cfg = myPcForm;
     if (myPcEnvReady !== true) {
-      // 还没检测过（或上次未就绪）：先自动跑环境检测，通过才继续训练
-      const data = await runMyPcProbe();
-      if (!data) return; // 检测请求失败，错误已显示在环境检测面板
-      if (data.python_path && data.python_path !== cfg.pythonPath) {
-        cfg = { ...cfg, pythonPath: data.python_path }; // 用检测到的正确路径继续训练
-      }
-      if (!data.ok) return; // 未就绪：结果显示在环境检测面板，不继续训练
+      const ready = await ensureMyPcEnvReady(myPcForm);
+      if (!ready) return;
+      setTrainerMyPcConfig(ready);
+      resumeMyPc(ready);
+      return;
     }
-    setTrainerMyPcConfig(cfg);
-    resumeMyPc(cfg);
-  }, [myPcForm, myPcEnvReady, runMyPcProbe, setTrainerMyPcConfig, resumeMyPc]);
+    setTrainerMyPcConfig(myPcForm);
+    resumeMyPc(myPcForm);
+  }, [myPcForm, myPcEnvReady, ensureMyPcEnvReady, setTrainerMyPcConfig, resumeMyPc]);
 
   const handleAction = useCallback(async () => {
     if (isRunning) {
@@ -640,7 +711,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
           <button
             onClick={handleAction}
             disabled={
-              (mode === 'mypc' && !isRunning && myPcProbe.loading) ||
+              (mode === 'mypc' && !isRunning && (myPcProbe.loading || healingEnv)) ||
               // 已启用会话筛选但一段都没勾选：禁止开始，提示文案在筛选面板里
               (mode === 'local' &&
                 !isRunning &&
@@ -657,6 +728,8 @@ export const TrainerPage = React.memo(function TrainerPage() {
               ? t('trainer.stopTraining')
               : mode === 'mypc' && myPcProbe.loading
               ? t('trainer.myPcProbeRunning')
+              : mode === 'mypc' && healingEnv
+              ? t('trainer.myPcHealingEnv')
               : mode === 'mypc' && job?.status === 'stopped'
               ? t('trainer.resumeTraining')
               : t('trainer.startTraining')}
