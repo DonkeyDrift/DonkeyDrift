@@ -125,3 +125,46 @@ def test_engine_sink_unaffected_while_gate_active(rig):
     engine_msgs = [m for m in captured
                    if "angle" in m or m.get("car_mode") is not None]
     assert engine_msgs, "AUTO 期间引擎自身下发不得被门禁影响"
+
+
+def test_idle_forwards_brake_channel(rig):
+    """刹车通道：brake 字段须透传车端并写入 drive_state（方向盘/踏板接入）。"""
+    drive, client, sent_to_car = rig
+    with client.websocket_connect("/api/drive/ws?role=client&client_id=browser-1") as ws:
+        _drain_initial(ws)
+        ws.send_json({"angle": 0.1, "throttle": 0.2, "brake": 0.8})
+        assert ws.receive_json()["type"] == "car_state"
+    assert any(m.get("brake") == 0.8 for m in sent_to_car), "brake 未透传到车端"
+    assert drive.drive_state.brake == 0.8
+
+
+def test_brake_only_challenger_can_take_over(rig):
+    """仅带刹车的挑战者视为有驾驶意图，可抢占后台空闲流的驾驶权。"""
+    import time
+
+    drive, client, sent_to_car = rig
+
+    def wait_until(pred, timeout=2.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if pred():
+                return True
+            time.sleep(0.01)
+        return False
+
+    with client.websocket_connect("/api/drive/ws?role=client&client_id=browser-1") as ws1:
+        _drain_initial(ws1)
+        ws1.send_json({"angle": 0.3, "throttle": 0.4})
+        assert ws1.receive_json()["type"] == "car_state"
+        assert drive.drive_state.driver_client_id == "browser-1"
+
+        with client.websocket_connect("/api/drive/ws?role=client&client_id=browser-2") as ws2:
+            _drain_initial(ws2)
+            # 只发刹车（非零）也算主动驾驶意图 → 应抢占驾驶权。
+            # 注意：brake 不改 drive_mode/recording/num_records，服务端不会广播
+            # car_state，故用轮询而非 receive_json 同步（否则会阻塞）。
+            ws2.send_json({"brake": 0.9})
+            assert wait_until(lambda: drive.drive_state.driver_client_id == "browser-2"), \
+                "brake 非零的挑战者应能抢占驾驶权"
+            assert drive.drive_state.brake == 0.9
+    assert any(m.get("brake") == 0.9 for m in sent_to_car)
