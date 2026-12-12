@@ -7,6 +7,14 @@
   - 注意：lg 档（1024–1279px）原本收在「⋯」里的 Donkey / Drifter Console 入口随之消失（≥1280px 仍在导航行，手机端汉堡菜单不受影响）。
   - 验证：前端全量 538 passed；`tsc --noEmit` 通过。
 
+## 2026-12-12 (340)
+
+- fix(tub): TM 面板去重与排版精简——统一 AI 清理入口、行内操作悬停显示（Issue #714）
+  - 用户反馈可点击控件太多、两个 AI 入口（库「AI 一键清理」与编辑器「AI 一键筛选」）作用重复。
+  - 统一 AI 清理：保留库头部「AI 清理」（AiCleanModal，多 tub 批量清理，#373）作为唯一入口；移除编辑器「AI 一键筛选」按钮及其扫描/确认/高亮流程（#402）——`TubEditor.tsx` 删除 handleAiCleanScan/Confirm/Close、aiClean* 状态与图表高亮，删除 `TubEditorAiCleanModal.tsx` 与 `TubEditor.aiclean.test.tsx`/`TubEditorAiCleanModal.test.tsx`；`TubEditor.test.tsx` 跨 tub 只读断言改验撤销按钮禁用（AI 清理删除的软删帧仍可在编辑器按范围恢复）。
+  - `TubLibrary.tsx`：录制行内操作图标（未置顶行的置顶/下载/删除）与未勾选行的多选框 ≥lg 悬停或聚焦行才显示（group-hover/group-focus-within），已勾选与已置顶状态常显；移动端保持常显。
+  - 验证：vitest（TubLibrary/TubEditor/playhead）56 passed；tsc + `npm run build` 通过。Playwright 实测：TM 区 AI 按钮仅 1 个（AI Clean）、编辑器工具行无 AI Filter、行内图标默认 opacity 0 悬停后 1、单屏布局保持（1440×900 视频 268 + 图表 220、无横向滚动）。
+
 ## 2026-12-12 (338)
 
 - refactor(webui): 驾驶目标切换保存后自动重启驾驶——移除「已保存，需重启驾驶生效」与手动重启按钮（交互重构，直接处理）
