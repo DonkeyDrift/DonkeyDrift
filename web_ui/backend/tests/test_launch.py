@@ -207,6 +207,110 @@ def test_forward_launch_drive_passthrough_launcher_error(monkeypatch):
         "error": "未找到有效的 mycar 项目（需包含 manage.py 和 myconfig.py）"}
 
 
+def test_forward_launch_drive_falls_back_to_local_when_launcher_unreachable(
+    monkeypatch, tmp_path
+):
+    # Mac/TUI 场景无 launcher(:8090)：/drive 转发连接失败时本机直接拉起兜底
+    launch = importlib.import_module("routers.launch")
+
+    def fake_post(path, body, timeout_s, forwarded_host=None):
+        raise ConnectionRefusedError("connection refused")
+
+    monkeypatch.setattr(launch, "_post_to_launcher", fake_post)
+    monkeypatch.setattr(launch, "_resolve_local_project_dir", lambda: tmp_path)
+
+    captured = {}
+
+    def fake_launch_drive(project_dir=None, model=None, on_event=None):
+        captured["project_dir"] = project_dir
+        return {"url": "http://192.0.2.10:8001/#/drive", "reused": True,
+                "web_pid": 1, "car_pid": 2, "backend_port": 8001}
+
+    monkeypatch.setattr(
+        "donkeycar.management.launch_ops.launch_drive", fake_launch_drive)
+
+    resp = asyncio.run(launch.launch_drive(_FakeRequest()))
+
+    assert captured["project_dir"] == tmp_path
+    assert resp.status_code == 200
+    data = json.loads(resp.body)
+    assert data["status"] == "launched"
+    assert data["url"] == "http://192.0.2.10:8001/#/drive"
+    assert data["backend_port"] == 8001
+    assert data["project"] == str(tmp_path)
+
+
+def test_forward_launch_drive_local_fallback_without_project_returns_error(
+    monkeypatch
+):
+    # 兜底时找不到有效 mycar 项目：报错而非静默只起 Web
+    launch = importlib.import_module("routers.launch")
+
+    def fake_post(path, body, timeout_s, forwarded_host=None):
+        raise ConnectionRefusedError("connection refused")
+
+    monkeypatch.setattr(launch, "_post_to_launcher", fake_post)
+    monkeypatch.setattr(launch, "_resolve_local_project_dir", lambda: None)
+
+    resp = asyncio.run(launch.launch_drive(_FakeRequest()))
+
+    assert resp.status_code == 500
+    data = json.loads(resp.body)
+    assert data["status"] == "error"
+    assert "mycar" in data["error"]
+
+
+def test_forward_launch_drive_local_fallback_maps_launch_error(monkeypatch,
+                                                              tmp_path):
+    # launch_ops 抛 LaunchError（如 web 就绪超时）：转成前端可读 error
+    launch = importlib.import_module("routers.launch")
+    from donkeycar.management.launch_ops import LaunchError
+
+    def fake_post(path, body, timeout_s, forwarded_host=None):
+        raise ConnectionRefusedError("connection refused")
+
+    monkeypatch.setattr(launch, "_post_to_launcher", fake_post)
+    monkeypatch.setattr(launch, "_resolve_local_project_dir", lambda: tmp_path)
+
+    def fake_launch_drive(project_dir=None, model=None, on_event=None):
+        raise LaunchError("web_timeout", "Web UI 在 60s 内未就绪")
+
+    monkeypatch.setattr(
+        "donkeycar.management.launch_ops.launch_drive", fake_launch_drive)
+
+    resp = asyncio.run(launch.launch_drive(_FakeRequest()))
+
+    assert resp.status_code == 500
+    assert json.loads(resp.body) == {
+        "status": "error", "error": "Web UI 在 60s 内未就绪"}
+
+
+def test_resolve_local_project_dir_prefers_last_car_path(monkeypatch, tmp_path):
+    # 优先用 Web UI 记录的 last_car_path（与前端 configPath 同源）
+    launch = importlib.import_module("routers.launch")
+    project = tmp_path / "mycar"
+    project.mkdir()
+    (project / "manage.py").write_text("")
+    (project / "myconfig.py").write_text("")
+    state = tmp_path / "loader.json"
+    state.write_text(json.dumps({"last_car_path": str(project)}))
+
+    monkeypatch.setattr(launch, "_LAST_CAR_PATH_FILE", state)
+    monkeypatch.setattr(launch, "_KNOWN_MYCAR_DIR", tmp_path / "nope")
+
+    assert launch._resolve_local_project_dir() == project
+
+
+def test_resolve_local_project_dir_returns_none_when_no_valid_project(
+    monkeypatch, tmp_path
+):
+    launch = importlib.import_module("routers.launch")
+    monkeypatch.setattr(launch, "_LAST_CAR_PATH_FILE", tmp_path / "missing.json")
+    monkeypatch.setattr(launch, "_KNOWN_MYCAR_DIR", tmp_path / "nope")
+
+    assert launch._resolve_local_project_dir() is None
+
+
 def test_forward_launch_launcher_unreachable_returns_502(monkeypatch):
     launch = importlib.import_module("routers.launch")
 
