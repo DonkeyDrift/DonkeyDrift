@@ -1,3 +1,8 @@
+## 2026-12-12 (345)
+
+- fix(trainer): probe 开发目录 venv 扫描深度 5→8——Mac 项目 venv（~/Projects/Donkey/Car/DonkeyDrift/.venv，路径深度 7）此前扫不到，实测修正后可按解释器择优自动选中带依赖的项目 venv（Issue #724 补充）
+  - TONY007 实测：Mac（192.168.3.41）probe 原回退到无依赖的 /usr/local/bin/python3（donkeycar fail）；修复后应命中项目 .venv 并 ok。
+
 ## 2026-12-12 (344)
 
 - fix(trainer): 车载电脑训练 Keras 3 fit() 不接受 workers 参数（第三弹，Issue #727）
