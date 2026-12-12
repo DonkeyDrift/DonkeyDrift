@@ -316,7 +316,7 @@ describe('TubEditor 跨 Tub 只读合并视图', () => {
     expect(screen.getByText('tubEditor.crossTubReadOnlyBadge')).toBeInTheDocument();
     expect(screen.getByText('tubEditor.delete')).toBeDisabled();
     expect(screen.getByText('tubEditor.restore')).toBeDisabled();
-    expect(screen.getByLabelText('tubEditor.aiFilterEntryAria')).toBeDisabled();
+    expect(screen.getByLabelText('tubEditor.undoAria')).toBeDisabled();
   });
 
   it('框选了有效范围时删除/恢复按钮仍禁用，title 换成只读提示', () => {
