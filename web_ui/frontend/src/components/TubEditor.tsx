@@ -24,7 +24,7 @@ import {
 } from 'chart.js';
 import type { Chart as ChartInstance, Plugin } from 'chart.js';
 import { Line } from 'react-chartjs-2';
-import { LineChart, Redo2, RotateCcw, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
+import { LineChart, Redo2, RotateCcw, Undo2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Pause, Play } from 'lucide-react';
 
 ChartJS.register(
   CategoryScale,
@@ -52,6 +52,82 @@ import {
 
 // 两次点击选择的锚点（模块级变量，避免组件重新挂载时 ref 重置导致锚点丢失）
 let globalSelectionAnchorIndex: number | null = null;
+
+/** TM 回放控制行（#721 从录制库区移来，放在编辑器时间轴下方）：
+ *  按钮只读写全局 store（tubPlaybackPlaying / currentIndex），回放循环与画面绘制
+ *  仍由 TubLibrary 执行；currentIndex 在点击时按需读取，本行不订阅帧号，
+ *  避免回放期间 ~30fps 的全局帧同步触发整行/整编辑器重渲染。 */
+const TubPlaybackControls: React.FC = () => {
+  const { t } = useTranslation();
+  const playing = useStore((state) => state.tubPlaybackPlaying);
+  const setPlaying = useStore((state) => state.setTubPlaybackPlaying);
+  const activeSessionId = useStore((state) => state.activeSessionId);
+  const sessionRecordCount = useStore((state) => state.activeSessionRecords.length);
+  const canPlay = activeSessionId != null && sessionRecordCount > 0;
+
+  const jump = (idx: number) => {
+    const state = useStore.getState();
+    setPlaying(false);
+    const max = Math.max(0, state.activeSessionRecords.length - 1);
+    state.setCurrentIndex(Math.max(0, Math.min(max, idx)));
+  };
+  const step = (delta: number) => jump(useStore.getState().currentIndex + delta);
+
+  return (
+    <div className="mt-2 flex shrink-0 items-center gap-2" data-testid="tub-playback-controls">
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={t('tub.firstRecordAria')}
+        disabled={!canPlay || playing}
+        onClick={() => jump(0)}
+      >
+        <ChevronsLeft className="w-4 h-4" />
+        <span className="ml-1 text-xs">{t('tub.first')}</span>
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={t('tub.prevRecordAria')}
+        disabled={!canPlay || playing}
+        onClick={() => step(-1)}
+      >
+        <ChevronLeft className="w-4 h-4" />
+      </Button>
+      <Button
+        size="sm"
+        variant={playing ? 'danger' : 'primary'}
+        className="flex-1"
+        disabled={!canPlay}
+        aria-label={playing ? t('tub.stopPlaybackAria') : t('tub.startPlaybackAria')}
+        onClick={() => setPlaying(!useStore.getState().tubPlaybackPlaying)}
+      >
+        {playing
+          ? <><Pause className="w-4 h-4" /> {t('tub.stop')}</>
+          : <><Play className="w-4 h-4" /> {t('tub.play')}</>}
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={t('tub.nextRecordAria')}
+        disabled={!canPlay || playing}
+        onClick={() => step(1)}
+      >
+        <ChevronRight className="w-4 h-4" />
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={t('tub.lastRecordAria')}
+        disabled={!canPlay || playing}
+        onClick={() => jump(useStore.getState().activeSessionRecords.length - 1)}
+      >
+        <span className="mr-1 text-xs">{t('tub.last')}</span>
+        <ChevronsRight className="w-4 h-4" />
+      </Button>
+    </div>
+  );
+};
 
 export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) => {
   const { t } = useTranslation();
@@ -2171,6 +2247,8 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
             </>
           )}
         </div>
+        {/* 回放控制（#721 从录制库区移来）：首/上一帧/播放/下一帧/尾，置于时间轴下方 */}
+        <TubPlaybackControls />
       </CardContent>
     </>
   );
