@@ -1,3 +1,8 @@
+## 2026-12-12 (346)
+
+- fix(trainer): probe 开发目录 venv 扫描去掉 -type f——venv 的 bin/python 是符号链接（uv/系统 venv 皆然），-type f 匹配不到，Mac 项目 venv 仍扫不出；去掉后按路径匹配（Issue #724 补充 2）
+  - 实测链：depth 5→8 后 Mac probe 仍回退系统 Python，查证 .venv/bin/python 为 symlink。
+
 ## 2026-12-12 (345)
 
 - fix(trainer): probe 开发目录 venv 扫描深度 5→8——Mac 项目 venv（~/Projects/Donkey/Car/DonkeyDrift/.venv，路径深度 7）此前扫不到，实测修正后可按解释器择优自动选中带依赖的项目 venv（Issue #724 补充）

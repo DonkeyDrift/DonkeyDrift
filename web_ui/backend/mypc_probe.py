@@ -235,7 +235,7 @@ def _discover_env_pythons(ssh) -> List[str]:
     venv_cmd = (
         "sh -c 'for r in \"$HOME/Projects\" \"$HOME/projects\" \"$HOME/code\" "
         "\"$HOME/dev\" \"$HOME/Developer\" \"$HOME/workspace\"; do "
-        "find \"$r\" -maxdepth 8 -type f "
+        "find \"$r\" -maxdepth 8 "
         "\\( -path \"*/.venv/bin/python\" -o -path \"*/.venv/bin/python3\" \\) "
         "2>/dev/null; done'"
     )
