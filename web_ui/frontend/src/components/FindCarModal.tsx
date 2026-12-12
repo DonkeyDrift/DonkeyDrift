@@ -73,7 +73,7 @@ export const FindCarModal: React.FC<{ open: boolean; onClose: () => void }> = ({
           <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
           {t('common.findCar.scanning')}
         </div>
-      ) : esp32Ips.length === 0 ? (
+      ) : ddIps.length === 0 && esp32Ips.length === 0 ? (
         <div className="py-8 text-center text-sm text-zinc-400">{t('common.findCar.notFound')}</div>
       ) : (
         <div className="space-y-4 text-sm">
