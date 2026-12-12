@@ -13,6 +13,7 @@ import {
 } from '../services/api';
 import { AdvancedOptions } from '../components/trainer/AdvancedOptions';
 import { LocalConfigForm } from '../components/trainer/LocalConfigForm';
+import { LocalAdvancedFields } from '../components/trainer/LocalAdvancedFields';
 import { RemoteConfigForm } from '../components/trainer/RemoteConfigForm';
 import { MyPcProbePanel } from '../components/trainer/MyPcProbePanel';
 import { TubSelector } from '../components/trainer/TubSelector';
@@ -420,74 +421,90 @@ export const TrainerPage = React.memo(function TrainerPage() {
                 tubCandidates={tubCandidates}
                 currentTubPath={currentTubPath}
               />
-              <SessionFilterPicker
-                tub={trainerLocalConfig.tub}
-                tubCandidates={tubCandidates}
-                enabled={sessionFilter.enabled}
-                selected={sessionFilter.selected}
-                onChange={setSessionFilter}
-                onSessionsChange={handleFilterSessionsChange}
-              />
-              {/* 训练数据范围摘要：家族布局下「默认全部训练」实际覆盖整个
-                  家族（后端展开），此处列出将参与训练的 Tub 段数/帧数，
-                  避免只训根 tub 的静默漏训 */}
-              {sessionFilterList &&
-                sessionFilterList.path === sessionFilterFetchPath &&
-                sessionFilterList.sessions.length > 0 &&
-                (() => {
-                  const filterActive =
-                    sessionFilter.enabled && !sessionFilter.isFullSelection;
-                  const scoped = filterActive
-                    ? sessionFilterList.sessions.filter((s) =>
-                        sessionFilter.selected.includes(
-                          `${s.tub_path}::${s.session_id}`
+              {/* 高级选项独立折叠区（与局域网主机同款）：模型配置/超参数、
+                  会话筛选、范围摘要、训练日志。展开 = advancedEnabled
+                  （高级覆盖生效、写 myconfig.py），折叠 = 不生效 */}
+              <AdvancedOptions
+                icon={<SlidersHorizontal className="w-5 h-5" />}
+                title={t('trainer.advancedOptions')}
+                defaultOpen={trainerLocalConfig.advancedEnabled}
+                externalOpen={job?.status === 'running'}
+                onToggle={(open) => setTrainerLocalConfig({ advancedEnabled: open })}
+              >
+                <LocalAdvancedFields
+                  config={trainerLocalConfig}
+                  onConfigChange={(patch) => setTrainerLocalConfig(patch)}
+                />
+                <SessionFilterPicker
+                  tub={trainerLocalConfig.tub}
+                  tubCandidates={tubCandidates}
+                  enabled={sessionFilter.enabled}
+                  selected={sessionFilter.selected}
+                  onChange={setSessionFilter}
+                  onSessionsChange={handleFilterSessionsChange}
+                />
+                {/* 训练数据范围摘要：家族布局下「默认全部训练」实际覆盖整个
+                    家族（后端展开），此处列出将参与训练的 Tub 段数/帧数，
+                    避免只训根 tub 的静默漏训 */}
+                {sessionFilterList &&
+                  sessionFilterList.path === sessionFilterFetchPath &&
+                  sessionFilterList.sessions.length > 0 &&
+                  (() => {
+                    const filterActive =
+                      sessionFilter.enabled && !sessionFilter.isFullSelection;
+                    const scoped = filterActive
+                      ? sessionFilterList.sessions.filter((s) =>
+                          sessionFilter.selected.includes(
+                            `${s.tub_path}::${s.session_id}`
+                          )
                         )
-                      )
-                    : sessionFilterList.sessions;
-                  const scopedTubs = new Set(scoped.map((s) => s.tub_path)).size;
-                  const scopedFrames = scoped.reduce(
-                    (sum, s) => sum + s.record_count,
-                    0
-                  );
-                  return (
-                    <div
-                      className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-2"
-                      data-testid="training-scope-summary"
-                    >
-                      <div className="text-sm text-zinc-300">
-                        {t('trainer.trainingScopeTitle')}
+                      : sessionFilterList.sessions;
+                    const scopedTubs = new Set(scoped.map((s) => s.tub_path)).size;
+                    const scopedFrames = scoped.reduce(
+                      (sum, s) => sum + s.record_count,
+                      0
+                    );
+                    return (
+                      <div
+                        className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-2"
+                        data-testid="training-scope-summary"
+                      >
+                        <div className="text-sm text-zinc-300">
+                          {t('trainer.trainingScopeTitle')}
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          {filterActive
+                            ? t('trainer.trainingScopeFiltered', {
+                                segments: scoped.length,
+                                tubs: scopedTubs,
+                                frames: scopedFrames,
+                              })
+                            : t('trainer.trainingScopeAll', {
+                                tubs: scopedTubs,
+                                frames: scopedFrames,
+                              })}
+                        </div>
+                        {filterActive && scoped.length > 0 && (
+                          <ul className="max-h-24 overflow-y-auto space-y-1 border-t border-zinc-800 pt-2">
+                            {scoped.map((s) => (
+                              <li
+                                key={`${s.tub_path}::${s.session_id}`}
+                                className="text-xs text-zinc-500 font-mono"
+                              >
+                                {s.tub_name}/{s.session_id}
+                                <span className="text-zinc-600">
+                                  {' '}
+                                  · {t('trainer.sessionFilterFrames', { count: s.record_count })}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
-                      <div className="text-xs text-zinc-400">
-                        {filterActive
-                          ? t('trainer.trainingScopeFiltered', {
-                              segments: scoped.length,
-                              tubs: scopedTubs,
-                              frames: scopedFrames,
-                            })
-                          : t('trainer.trainingScopeAll', {
-                              tubs: scopedTubs,
-                              frames: scopedFrames,
-                            })}
-                      </div>
-                      {filterActive && scoped.length > 0 && (
-                        <ul className="max-h-24 overflow-y-auto space-y-1 border-t border-zinc-800 pt-2">
-                          {scoped.map((s) => (
-                            <li
-                              key={`${s.tub_path}::${s.session_id}`}
-                              className="text-xs text-zinc-500 font-mono"
-                            >
-                              {s.tub_name}/{s.session_id}
-                              <span className="text-zinc-600">
-                                {' '}
-                                · {t('trainer.sessionFilterFrames', { count: s.record_count })}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  );
-                })()}
+                    );
+                  })()}
+                <LogPanel job={job} />
+              </AdvancedOptions>
             </>
           ) : mode === 'mypc' ? (
             <>
@@ -614,7 +631,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
             />
           )}
 
-          {mode !== 'mypc' && <LogPanel job={job} />}
+          {mode === 'online' && <LogPanel job={job} />}
         </div>
 
         <div className="space-y-6">

@@ -342,6 +342,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
     fireEvent.click(await screen.findByLabelText(/data\/26-10-20_0/));
@@ -364,6 +366,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
     fireEvent.click(await screen.findByLabelText(/data\/26-10-20_0/));
@@ -387,6 +391,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
     await screen.findByLabelText(/data\/26-10-20_0/);
@@ -408,6 +414,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
 
@@ -439,6 +447,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
     });
     useStore.setState({ trainerMode: 'local', tubPath: '/abs/data' });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     // 初始 tub ./data（默认）：启用并勾选一段
     fireEvent.click(screen.getByTestId('session-filter-enable'));
@@ -464,6 +474,8 @@ describe('TrainerPage 训练数据范围摘要', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     await waitFor(() =>
       expect(
@@ -483,6 +495,8 @@ describe('TrainerPage 训练数据范围摘要', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
     fireEvent.click(await screen.findByLabelText(/data\/26-10-20_0/));
@@ -505,6 +519,8 @@ describe('TrainerPage 训练数据范围摘要', () => {
   it('会话列表为空：不渲染摘要（Picker 已给出空态提示）', async () => {
     useStore.setState({ trainerMode: 'local' });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     await waitFor(() => expect(mockListFamilyTubSessions).toHaveBeenCalled());
     expect(screen.queryByTestId('training-scope-summary')).toBeNull();
@@ -648,5 +664,37 @@ describe('TrainerPage mypc 连接记忆自动填充密码', () => {
       useStore.getState().setTrainerMyPcConfig({ password: 'manual-pw' });
     });
     expect(useStore.getState().trainerMyPcConfig.password).toBe('manual-pw');
+  });
+});
+
+describe('TrainerPage local 高级选项独立折叠区', () => {
+  it('默认收起：会话筛选/摘要/日志在折叠区内不可见；展开后可见', () => {
+    useStore.setState({ trainerMode: 'local' });
+    render(<TrainerPage />);
+
+    const toggle = screen.getByRole('button', {
+      name: /trainer\.advancedOptions/,
+    });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const content = screen.getByTestId('advanced-options-content');
+    expect(content).not.toBeVisible();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(content).toBeVisible();
+  });
+
+  it('展开/收起切换同步 store.advancedEnabled（高级覆盖生效语义不变）', () => {
+    useStore.setState({ trainerMode: 'local' });
+    expect(useStore.getState().trainerLocalConfig.advancedEnabled).toBe(false);
+    render(<TrainerPage />);
+
+    const toggle = screen.getByRole('button', {
+      name: /trainer\.advancedOptions/,
+    });
+    fireEvent.click(toggle);
+    expect(useStore.getState().trainerLocalConfig.advancedEnabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(useStore.getState().trainerLocalConfig.advancedEnabled).toBe(false);
   });
 });
