@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Menu as MenuIcon, MoreHorizontal, X } from 'lucide-react';
-import { Menu } from './Menu';
+import { Menu as MenuIcon, X } from 'lucide-react';
 import { FabActions } from './FabActions';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { GitHubLink } from './GitHubLink';
@@ -34,14 +33,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const isDonkey = location.pathname === '/donkey';
   const isFullBleed = isConsole || isDonkey;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  // 桌面端「更多入口」溢出菜单（FindCar）——顶栏拥挤时收起
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
 
-  // 切换路由后收起手机菜单与溢出菜单
+  // 切换路由后收起手机菜单
   useEffect(() => {
     setMobileMenuOpen(false);
-    setMoreMenuOpen(false);
   }, [location.pathname]);
 
   // Publish the real rendered header height as --header-h so pages can offset
@@ -89,7 +85,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 条目间距由 gap-6 单一来源提供：display:contents 包装层提升出来的
                 链接同样是 flex item，自动吃到同一 gap，无需也不允许再叠 space-x */}
             <nav className="hidden lg:flex items-center gap-6 text-sm font-medium h-14 ml-4">
-              {/* Donkey / Drifter Console 入口在 ≥xl 进主导航，lg 档收进「⋯」菜单 */}
+              {/* Donkey / Drifter Console 入口在 ≥xl 进主导航 */}
               <div className="hidden xl:contents">
                 <DonkeyEntryLink />
                 <DrifterConsoleEntryLink />
@@ -99,31 +95,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   {t(item.labelKey)}
                 </Link>
               ))}
-              {/* FindCar 入口收进「⋯」溢出菜单（顶栏空间让给主导航） */}
-              <Menu
-                open={moreMenuOpen}
-                onOpenChange={setMoreMenuOpen}
-                className="relative"
-                panelClassName="right-0 top-10"
-                trigger={
-                  <button
-                    type="button"
-                    aria-label={t('common.nav.more')}
-                    onClick={() => setMoreMenuOpen((open) => !open)}
-                    className="hit-44 flex items-center justify-center w-8 h-8 rounded-full text-zinc-400 hover:text-zinc-100 transition-colors"
-                  >
-                    <MoreHorizontal className="w-5 h-5" />
-                  </button>
-                }
-              >
-                <div className="flex min-w-[180px] flex-col gap-1 rounded-xl border border-zinc-800 bg-zinc-900 p-2 shadow-float">
-                  <div className="flex flex-col gap-1 xl:hidden">
-                    <DonkeyEntryLink />
-                    <DrifterConsoleEntryLink />
-                  </div>
-                  <FindCarEntryLink />
-                </div>
-              </Menu>
+              {/* Find-DKC 直接进主导航（原「⋯」溢出菜单已移除） */}
+              <FindCarEntryLink className="flex items-center gap-1 text-sm font-medium text-zinc-400 hover:text-cyan-400 transition-colors whitespace-nowrap cursor-pointer" />
             </nav>
             <div className="ml-auto hidden lg:flex items-center gap-4">
               <VersionBadge />

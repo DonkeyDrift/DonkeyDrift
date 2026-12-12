@@ -1,3 +1,12 @@
+## 2026-12-12 (339)
+
+- refactor(webui): 顶栏删除「⋯」溢出菜单，Find-DKC 直接进主导航（布局调整，直接处理）
+  - `web_ui/frontend/src/components/Layout.tsx`：桌面导航移除 MoreHorizontal「⋯」菜单与 `moreMenuOpen` 状态；`FindCarEntryLink` 直接放入导航行（样式与流程锚点一致）。
+  - `web_ui/frontend/src/components/EnterButtons.tsx`：`FindCarEntryLink` 新增可选 `className`（默认仍为面板样式，导航行传行内样式）。
+  - `web_ui/frontend/src/i18n/messages/common.ts`：删除不再使用的 `common.nav.more`。
+  - 注意：lg 档（1024–1279px）原本收在「⋯」里的 Donkey / Drifter Console 入口随之消失（≥1280px 仍在导航行，手机端汉堡菜单不受影响）。
+  - 验证：前端全量 538 passed；`tsc --noEmit` 通过。
+
 ## 2026-12-12 (338)
 
 - refactor(webui): 驾驶目标切换保存后自动重启驾驶——移除「已保存，需重启驾驶生效」与手动重启按钮（交互重构，直接处理）
