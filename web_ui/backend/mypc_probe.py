@@ -229,6 +229,20 @@ def _discover_env_pythons(ssh) -> List[str]:
             found.append(f"{bin_dir}/python")
             break
 
+    # 4. 开发目录下的项目 venv（如 ~/Projects/Donkey/Car/DonkeyDrift/.venv/bin/python、
+    #    ~/projects/DonkeyDrift/.venv/bin/python）——用户自建的项目环境经常不在
+    #    conda 根目录，这里限定常见开发根目录与深度扫描，避免全盘 find。
+    venv_cmd = (
+        "sh -c 'for r in \"$HOME/Projects\" \"$HOME/projects\" \"$HOME/code\" "
+        "\"$HOME/dev\" \"$HOME/Developer\" \"$HOME/workspace\"; do "
+        "find \"$r\" -maxdepth 5 -type f "
+        "\\( -path \"*/.venv/bin/python\" -o -path \"*/.venv/bin/python3\" \\) "
+        "2>/dev/null; done'"
+    )
+    _, out, _ = _run_remote(ssh, venv_cmd, timeout=20)
+    if out:
+        found.extend(line.strip() for line in out.splitlines() if line.strip())
+
     # De-duplicate while preserving order
     seen = set()
     ordered = []

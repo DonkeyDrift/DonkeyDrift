@@ -1159,12 +1159,14 @@ def test_install_api_job_and_sse_stop_at_failed_stage(monkeypatch):
     assert status.status_code == 200
     assert status.json()["job_id"] == created["job_id"]
     assert status.json()["status"] == "failed"
-    assert status.json()["error"] == "环境配置失败，退出码: 42"
+    # 失败原因现在并入日志尾部（#723/#724 错误可见性），前缀断言即可
+    assert status.json()["error"].startswith("环境配置失败，退出码: 42")
+    assert "resolver failed" in status.json()["error"]
     assert status.json()["finished_at"] is not None
     assert events[-1]["type"] == "status"
     assert events[-1]["status"] == "failed"
     error_events = [event for event in events if event["type"] == "error"]
-    assert not error_events or error_events[-1]["message"] == "环境配置失败，退出码: 42"
+    assert not error_events or error_events[-1]["message"].startswith("环境配置失败，退出码: 42")
 
     lines = list(job.logs)
     stage_lines = [line for line in lines if re.fullmatch(r"\[\d+/\d+\] .+", line)]

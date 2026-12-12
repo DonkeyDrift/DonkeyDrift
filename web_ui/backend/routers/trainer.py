@@ -94,6 +94,16 @@ class MyPcInstallRequest(BaseModel):
     key_path: str = ""
 
 
+class MyPcSelfInstallRequest(BaseModel):
+    """训练环境自动修复（#724）：建共享 venv + 装 PyPI donkeydrifter[pc]。"""
+    host: str
+    user: str
+    password: str = ""
+    port: int = 22
+    remote_dir_base: str = "~/projects"
+    key_path: str = ""
+
+
 class AimoConvertRequest(BaseModel):
     """AIMO 云端 NPU 转换请求（.onnx/.tflite/.pb/.pt/.pth/saved_model → .aidem）。
 
@@ -246,6 +256,25 @@ async def install_mypc(request: MyPcInstallRequest):
             repo_path=request.repo_path,
             gym_path=request.gym_path,
             python_path=request.python_path,
+            port=request.port,
+            key_path=request.key_path,
+        )
+    )
+
+    return {"job_id": job.id, "status": job.status}
+
+
+@router.post("/mypc/self-install")
+async def self_install_mypc(request: MyPcSelfInstallRequest):
+    """训练环境自动修复：在目标电脑建共享 venv 并安装 PyPI 训练依赖。"""
+    job = job_manager.create_job("mypc_install")
+    asyncio.create_task(
+        job_manager.run_self_install(
+            job,
+            host=request.host,
+            user=request.user,
+            password=request.password,
+            remote_dir_base=request.remote_dir_base,
             port=request.port,
             key_path=request.key_path,
         )

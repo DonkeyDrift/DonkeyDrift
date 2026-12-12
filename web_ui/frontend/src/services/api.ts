@@ -384,6 +384,19 @@ export const probeMyPc = async (cfg: {
   return response.data;
 };
 
+/** 训练环境自动修复（#724）：目标电脑建共享 venv + 装 PyPI 训练依赖。 */
+export const selfInstallMyPc = async (cfg: {
+  host: string;
+  user: string;
+  password: string;
+  port?: number;
+  remote_dir_base?: string;
+  key_path?: string;
+}) => {
+  const response = await api.post('/trainer/mypc/self-install', cfg);
+  return response.data as { job_id: string; status: string };
+};
+
 export interface MyPcClientInfo {
   ip: string;
   is_loopback: boolean;

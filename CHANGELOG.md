@@ -1,9 +1,29 @@
-## 2026-12-12 (343)
+## 2026-12-12 (345)
 
 - fix(webui): Find-DKC 同一主机只显示主用局域网入口——修复多网卡被画成三个 Donkey Drift（Issue #717）
   - 根因：TONY007 同时有有线 `192.168.3.53`、Wi-Fi `192.168.3.62` 与 Tailscale `100.75.173.57`，`FindCarModal` 把 `/connector/local_ips` 返回的每条地址都作为一项显示。
   - `web_ui/frontend/src/components/FindCarModal.tsx`：排除 Tailscale / ZeroTier / WireGuard / macOS 虚拟网卡，只展示首个普通局域网地址；后端完整网卡列表与其他调用方不受影响。
   - 测试：新增三网卡真实数据回归用例，修复前因仍显示 Wi-Fi 地址而失败，修复后通过；前端全量测试、`tsc --noEmit` 与生产构建通过。
+## 2026-12-12 (344)
+
+- fix(trainer): 车载电脑训练 Keras 3 fit() 不接受 workers 参数（第三弹，Issue #727）
+  - `donkeycar/parts/keras.py`：fit 调用去掉 `workers=1, use_multiprocessing=False`（Keras 3 已移除这两个参数；Keras 2 中它们本就是默认值，行为不变）。
+  - 实测链：.keras 后缀修复后训练进入 fit() 再崩 `TypeError: unexpected keyword argument 'workers'`，本次修复后应进入训练循环。
+  - 测试：本机 Keras 2 下 test_keras + keras 后缀 12 例全过；TONY007 部署后实测。
+
+## 2026-12-12 (343)
+
+- fix(trainer): 车载电脑训练 Keras 3 ModelCheckpoint .keras 后缀崩溃（Issue #723）
+  - `donkeycar/pipeline/training.py`：新增 `_ensure_keras_suffix`，训练模型路径统一补 `.keras` 后缀（Keras 2/3 双兼容），保存/转换/读取全程同路径；TensorRT 分支对 `.keras` 同样先转 savedmodel。
+  - 实测根因：Keras 3 的 ModelCheckpoint 要求 filepath 以 `.keras` 结尾，否则 ValueError 退出码 1。
+
+- feat(trainer): 局域网主机训练环境自动修复（自愈）（Issue #724）
+  - **解释器择优增强**：`mypc_probe._discover_env_pythons` 新增开发目录项目 venv 扫描（~/Projects、~/projects、~/code 等 maxdepth 5 的 `*/.venv/bin/python`），探测时自动选中能 `import donkeycar` 的解释器并写回（此前 Mac 项目 .venv 不在候选，回退到无依赖的系统 Python）。
+  - **自动安装**：新增 `web_ui/backend/trainer_self_install.py` 与 `/api/trainer/mypc/self-install`——在目标电脑共享路径（remote_dir_base/DonkeyDrift/.venv）创建 venv 并 `pip install donkeydrifter[pc]`（PyPI 包，无需源码 checkout），幂等、失败回显明确原因。
+  - **前端闭环**：TrainerPage 环境检测失败且失败项为 python/donkeycar 类时，自动触发 self-install（按钮显示「环境自动修复中…」）→ 完成后自动重测 → 通过即开始训练（开始/续训共用 `ensureMyPcEnvReady`）；非环境类失败维持原行为。
+  - **失败原因可见性**：`trainer_engine` 失败原因并入最近日志尾部（run_local/run_aimo/online/mypc 全链路），UI 不再只显示「Exit code: 1」。
+  - 测试：新增 self_install 4 例、error_tail 3 例、probe venv 扫描 1 例、keras 后缀 3 例；TrainerPage 自愈 2 例；更新 installer 既有断言（前缀匹配）。后端 814 过、前端 539 过、tsc 通过。
+
 ## 2026-12-12 (342)
 
 - fix(tub): TM 播放器区再精简——纯画面 + 播放控制移至编辑器时间轴下方（Issue #721）
