@@ -1,3 +1,11 @@
+## 2026-12-12 (338)
+
+- refactor(webui): 驾驶目标切换保存后自动重启驾驶——移除「已保存，需重启驾驶生效」与手动重启按钮（交互重构，直接处理）
+  - `web_ui/frontend/src/components/drive/DriveTargetCard.tsx`：保存成功（目标切换 / 点选模拟器 IP / 手动输入 / 改预览模式）后经 600ms 防抖自动调用 `restartDriving()`（连续保存合并为一次重启），无需手动点「重启驾驶生效」；重启中显示「正在重启驾驶…」，成功后显示「驾驶进程已重启，等待车端上线…」，失败仍给 /donkey 降级链接。
+  - `web_ui/frontend/src/i18n/messages/drive.ts`：新增 `drive.targetAutoRestarting`；删除 `drive.targetSavedNeedRestart` 与 `drive.targetRestartButton`。
+  - 测试：`DriveTargetCard.test.tsx` 断言改为「保存后自动调用 restartDriving、无手动重启按钮」。
+  - 验证：前端全量 538 passed；`tsc --noEmit` 通过。
+
 ## 2026-12-11 (337)
 
 - feat(webui): 驾驶目标选择器新增第三项「第三视角漂移」——选中显示漂移卡
