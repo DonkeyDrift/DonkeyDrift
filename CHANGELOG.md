@@ -1,3 +1,10 @@
+## 2026-12-12 (344)
+
+- fix(trainer): 车载电脑训练 Keras 3 fit() 不接受 workers 参数（第三弹，Issue #727）
+  - `donkeycar/parts/keras.py`：fit 调用去掉 `workers=1, use_multiprocessing=False`（Keras 3 已移除这两个参数；Keras 2 中它们本就是默认值，行为不变）。
+  - 实测链：.keras 后缀修复后训练进入 fit() 再崩 `TypeError: unexpected keyword argument 'workers'`，本次修复后应进入训练循环。
+  - 测试：本机 Keras 2 下 test_keras + keras 后缀 12 例全过；TONY007 部署后实测。
+
 ## 2026-12-12 (343)
 
 - fix(trainer): 车载电脑训练 Keras 3 ModelCheckpoint .keras 后缀崩溃（Issue #723）
