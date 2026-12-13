@@ -111,6 +111,23 @@ summary,
   -webkit-touch-callout: none;
 }
 
+/* ---------- Select 下拉箭头位置（Issue #735） ----------
+ * 原生箭头贴着右边缘太靠边：去掉原生外观，用自定义 chevron 背景把箭头
+ * 往中心移（right 0.65rem），并预留右 padding 防止选中文字压住箭头。
+ * select[class] 提高特异性以覆盖组件上的 px-* 工具类；multiple/size>1
+ * 的列表型 select 本无箭头，排除在外。 */
+select:not([multiple]):not([size]) {
+  -webkit-appearance: none;
+  appearance: none;
+}
+select[class]:not([multiple]):not([size]) {
+  padding-right: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+  background-size: 1rem;
+}
+
 /* 移动端细节：去掉点击灰闪；链接/按钮跳过双击缩放延迟
    （虚拟摇杆、canvas、range 滑杆等拖拽控件不受影响）。 */
 html {

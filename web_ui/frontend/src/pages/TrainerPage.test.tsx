@@ -60,17 +60,19 @@ const { mockStartMyPc, mockResumeMyPc, mockJobState, mockStartLocal } = vi.hoist
     session_ids?: string[];
     session_filter?: Record<string, string[]>;
   }) => Promise<void>>(() => Promise.resolve()),
-  mockJobState: { job: null as { status: string } | null },
+  mockJobState: {
+    // per-mode jobs（Issue #735）：键为训练模式
+    jobs: {} as Record<string, { status: string } | undefined>,
+  },
 }));
 vi.mock('../hooks/useTrainingJob', () => ({
   useTrainingJob: () => ({
-    job: mockJobState.job,
+    jobs: mockJobState.jobs,
     startLocal: mockStartLocal,
     startOnline: vi.fn(),
     startMyPc: mockStartMyPc,
     resumeMyPc: mockResumeMyPc,
     stopJob: vi.fn(),
-    isRunning: false,
   }),
 }));
 
@@ -179,7 +181,7 @@ beforeEach(() => {
     verified: false,
     ssh: '',
   });
-  mockJobState.job = null;
+  mockJobState.jobs = {};
   useStore.setState({
     trainerMode: 'mypc',
     trainerLocalConfig: {
@@ -306,7 +308,7 @@ describe('TrainerPage mypc 先检测后训练', () => {
 
 describe('TrainerPage mypc 断点续训', () => {
   it('任务已停止时主按钮显示「继续」，点击后先检测环境再走续训接口', async () => {
-    mockJobState.job = { status: 'stopped' };
+    mockJobState.jobs = { mypc: { status: 'stopped' } };
     mockProbe.mockResolvedValue(
       probeResult({ ok: true, python_path: '/detected/python' })
     );
@@ -756,5 +758,51 @@ describe('TrainerPage mypc 训练环境自愈', () => {
     await waitFor(() => expect(mockProbe).toHaveBeenCalledTimes(1));
     expect(mockSelfInstallMyPc).not.toHaveBeenCalled();
     expect(mockStartMyPc).not.toHaveBeenCalled();
+  });
+});
+
+describe('TrainerPage 并行训练（Issue #735）', () => {
+  it('车端在跑时切到本机：本机不显示「停止训练」（各模式独立 job）', async () => {
+    mockJobState.jobs = { local: { status: 'running' } };
+    useStore.setState({ trainerMode: 'local' });
+    render(<TrainerPage />);
+
+    // 车端 tab：显示停止训练
+    expect(
+      screen.getByRole('button', { name: 'trainer.stopTraining' })
+    ).toBeInTheDocument();
+
+    // 切到本机 tab：显示开始训练（不被 local 的 running 波及）
+    await act(async () => {
+      useStore.getState().setTrainerMode('mypc');
+    });
+    expect(
+      screen.getByRole('button', { name: 'trainer.startTraining' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'trainer.stopTraining' })
+    ).toBeNull();
+  });
+
+  it('训练运行中高级选项不再自动展开（local 与 mypc 两处）', async () => {
+    mockJobState.jobs = { local: { status: 'running' } };
+    useStore.setState({ trainerMode: 'local' });
+    const { unmount } = render(<TrainerPage />);
+
+    // local：running 状态下高级选项仍收起
+    const localToggle = screen.getByRole('button', {
+      name: /trainer\.advancedOptions/,
+    });
+    expect(localToggle).toHaveAttribute('aria-expanded', 'false');
+    unmount();
+
+    mockJobState.jobs = { mypc: { status: 'running' } };
+    useStore.setState({ trainerMode: 'mypc' });
+    render(<TrainerPage />);
+
+    const mypcToggle = screen.getByRole('button', {
+      name: /trainer\.advancedOptions/,
+    });
+    expect(mypcToggle).toHaveAttribute('aria-expanded', 'false');
   });
 });

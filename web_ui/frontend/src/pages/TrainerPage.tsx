@@ -46,7 +46,10 @@ export const TrainerPage = React.memo(function TrainerPage() {
   // 训练模式挂全局 store：ModeTabs 在 FlowPage 的 trainer section 头（#178），
   // 切走再切回、或从其它入口进来时模式都保持
   const mode = useStore((s) => s.trainerMode);
-  const { job, startLocal, startOnline, startMyPc, resumeMyPc, stopJob, isRunning } = useTrainingJob();
+  const { jobs, startLocal, startOnline, startMyPc, resumeMyPc, stopJob } = useTrainingJob();
+  // 每个训练模式各自独立 job：车端与本机可同时训练、各自停止（Issue #735）
+  const job = jobs[mode] ?? null;
+  const isRunning = job?.status === 'running';
   const {
     configPath,
     trainerOnlineConfig, setTrainerOnlineConfig,
@@ -458,7 +461,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
 
   const handleAction = useCallback(async () => {
     if (isRunning) {
-      stopJob();
+      stopJob(mode);
     } else if (mode === 'local') {
       handleLocalStart();
     } else if (mode === 'mypc') {
@@ -499,7 +502,6 @@ export const TrainerPage = React.memo(function TrainerPage() {
                 icon={<SlidersHorizontal className="w-5 h-5" />}
                 title={t('trainer.advancedOptions')}
                 defaultOpen={trainerLocalConfig.advancedEnabled}
-                externalOpen={job?.status === 'running'}
                 onToggle={(open) => setTrainerLocalConfig({ advancedEnabled: open })}
               >
                 <LocalAdvancedFields
@@ -613,7 +615,6 @@ export const TrainerPage = React.memo(function TrainerPage() {
               <AdvancedOptions
                 icon={<SlidersHorizontal className="w-5 h-5" />}
                 title={t('trainer.advancedOptions')}
-                externalOpen={job?.status === 'running'}
               >
                 {/* 连接与模型：主机/用户名/私钥/模型字段折叠在此（minimal 卡片只留密码+一键获取） */}
                 <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
