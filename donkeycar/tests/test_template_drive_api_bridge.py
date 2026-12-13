@@ -28,16 +28,17 @@ def test_complete_template_always_uses_hot_loadable_pilot_holder():
 
 
 def test_complete_template_drive_api_bridge_outputs_include_car_mode_cmd():
-    """complete 模板的 DriveApiBridge 输出须按 9 元组顺序对齐，car/mode_cmd 落到第 8 位、reset_car 第 9 位。
+    """complete 模板的 DriveApiBridge 输出须按 10 元组顺序对齐，car/mode_cmd 落到第 8 位、reset_car 第 9 位、restart_race 第 10 位。
 
     run_threaded 返回 (angle, throttle, brake, mode, recording, buttons,
-    reconnect_simulator, car_mode_cmd, reset_car)。outputs 若少写 reconnect_simulator，
-    car/mode_cmd 会错接到 reconnect_simulator 布尔值，导致车控模式命令失效。
+    reconnect_simulator, car_mode_cmd, reset_car, restart_race)。outputs 若少写
+    reconnect_simulator，car/mode_cmd 会错接到 reconnect_simulator 布尔值，
+    导致车控模式命令失效；少写末位则比赛重启标志被静默丢弃。
     """
     source = (_TEMPLATES_DIR / "complete.py").read_text(encoding="utf-8")
     expected = (
         "outputs=['user/steering', 'user/throttle', 'user/brake', 'user/mode', "
-        "'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car']"
+        "'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car', 'restart_race']"
     )
     assert expected in source
 

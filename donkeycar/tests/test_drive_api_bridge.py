@@ -125,7 +125,7 @@ def test_drive_api_bridge_sends_base64_frame(monkeypatch):
 
     outputs = bridge.run_threaded(img_arr="rgb-image", num_records=7, mode="user", recording=False)
 
-    assert outputs == (0.0, 0.0, 0.0, "user", False, {}, False, None, False)
+    assert outputs == (0.0, 0.0, 0.0, "user", False, {}, False, None, False, False)
     assert encoded_images == ["converted-rgb-image-4"]
     assert encoded_params == [[cv2.IMWRITE_JPEG_QUALITY, 95]]
     assert [p for p in sent_payloads if p.get("type") == "frame"] == [{
@@ -927,19 +927,23 @@ def test_drive_api_bridge_handles_reconnect_simulator():
     bridge = DriveApiBridge(server_url="ws://localhost:8000/api/drive/ws", auto_start=False)
     bridge._handle_message({"type": "reconnect_simulator"})
     bridge._handle_message({"type": "reset_car"})
+    bridge._handle_message({"type": "restart_race"})
 
     assert bridge.reconnect_simulator is True
     assert bridge.reset_car is True
+    assert bridge.restart_race is True
 
     outputs = bridge.run_threaded(img_arr=None, num_records=0, mode="user", recording=False)
     # outputs order: angle, throttle, brake, mode, recording, buttons,
-    #                reconnect_simulator, car_mode_cmd, reset_car
-    assert len(outputs) == 9, f"expected 9 outputs, got {len(outputs)}: {outputs}"
+    #                reconnect_simulator, car_mode_cmd, reset_car, restart_race
+    assert len(outputs) == 10, f"expected 10 outputs, got {len(outputs)}: {outputs}"
     assert outputs[6] is True
     assert outputs[7] is None
     assert outputs[8] is True
+    assert outputs[9] is True
     assert bridge.reconnect_simulator is False
     assert bridge.reset_car is False
+    assert bridge.restart_race is False
 
 
 def test_drive_api_bridge_caches_last_num_records():

@@ -515,6 +515,25 @@ class DonkeyGymEnv(object):
         except Exception as e:
             print(f"[DonkeyGymEnv] 发送就近复位指令失败: {e}")
 
+    def request_restart_race(self):
+        """比赛重启：完整重开一局（Web UI 重启按钮/Enter 快捷键的模拟器侧入口）。
+
+        发 sdsim 的 restart_race 消息：模拟器复位车辆与圈数、计时器归零
+        并自动开表、挑战物（锥桶等）复位。经 _env_client() 穿透 wrapper
+        拿到底层 SDClient 直发；旧版模拟器未注册该消息时仅打一行日志
+        忽略，不报错、不影响驾驶（与 reset_to_nearest 同一兼容策略）。
+        """
+        client = self._env_client()
+        send_now = getattr(client, "send_now", None)
+        if not callable(send_now):
+            print("[DonkeyGymEnv] 比赛重启失败：底层模拟器客户端不可用")
+            return
+        try:
+            send_now({"msg_type": "restart_race"})
+            print("[DonkeyGymEnv] 已发送比赛重启指令 (restart_race)")
+        except Exception as e:
+            print(f"[DonkeyGymEnv] 发送比赛重启指令失败: {e}")
+
     def update(self):
         while self.running:
             # 如果未连接，检查配置是否有更新并尝试重连
@@ -575,7 +594,8 @@ class DonkeyGymEnv(object):
                         self._close_env()
                 time.sleep(1.0)
 
-    def run_threaded(self, steering, throttle, brake=None, reconnect=False, reset_car=False):
+    def run_threaded(self, steering, throttle, brake=None, reconnect=False, reset_car=False,
+                     restart_race=False):
         # 采集链路分段耗时诊断:DRIVE_DGYM_TIMING=1 时每 5s 把 gym 客户端
         # recv/parse/telemetry 累计耗时打到 drive 日志(排查源帧率问题用,默认关)。
         now_diag = time.time()
@@ -611,6 +631,9 @@ class DonkeyGymEnv(object):
 
         if reset_car:
             self.request_reset_to_nearest()
+
+        if restart_race:
+            self.request_restart_race()
 
         if self.env is not None:
             # 保持 connected 与真实 TCP 健康一致：SimConnectionState（遥测

@@ -23,7 +23,7 @@ import { useGamepadStore } from '../store/useGamepadStore';
 import { useStore } from '../store/useStore';
 import { useTelemetryStore } from '../store/useTelemetryStore';
 import { createDriveClientId, listModels, loadModelToCar, getApiErrorMessage } from '../services/api';
-import { sendResetCar } from '../services/apiDrive';
+import { sendResetCar, sendRestartRace } from '../services/apiDrive';
 import { useGamepadDrive } from '../hooks/useGamepadDrive';
 import { useGyroDrive } from '../hooks/useGyroDrive';
 import { useElementWidth, useElementHeight } from '../hooks/useElementWidth';
@@ -31,7 +31,7 @@ import { useTranslation } from '@/i18n';
 import { cn } from '../lib/utils';
 import { freshControl } from '../lib/inputFreshness';
 import { mixBrakeThrottle } from '../lib/gamepadMapping';
-import { AlertTriangle, Circle, ChevronLeft, ChevronRight, Info, Joystick, Loader2, Lock, Maximize2, Minimize2, RotateCcw, WifiOff } from 'lucide-react';
+import { AlertTriangle, Circle, ChevronLeft, ChevronRight, Flag, Info, Joystick, Loader2, Lock, Maximize2, Minimize2, RotateCcw, WifiOff } from 'lucide-react';
 import { SectionCardTitle } from '../components/ui/SectionCardTitle';
 
 type DrivePageProps = {
@@ -155,6 +155,11 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
   const resetCarLockRef = useRef(false);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   const resetNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 比赛重启按钮：与复位按钮同一套锁/提示模式
+  const [restartRaceLock, setRestartRaceLock] = useState(false);
+  const restartRaceLockRef = useRef(false);
+  const [restartNotice, setRestartNotice] = useState<string | null>(null);
+  const restartNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [currentModel, setCurrentModel] = useState<string>('');
   const [modelLoading, setModelLoading] = useState(false);
   const [modelNotice, setModelNotice] = useState<string | null>(null);
@@ -459,6 +464,28 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
       });
   }, [t]);
 
+  // 比赛重启：后端转发 restart_race 给车端，sim 端重生车辆、清圈、计时归零
+  // 自动开表、挑战物复位（DoRestartRace）。Enter 快捷键与按钮共用本 handler。
+  const handleRestartRace = useCallback(() => {
+    if (restartRaceLockRef.current) return;
+    restartRaceLockRef.current = true;
+    setRestartRaceLock(true);
+    window.setTimeout(() => {
+      restartRaceLockRef.current = false;
+      setRestartRaceLock(false);
+    }, 800);
+
+    sendRestartRace()
+      .then(() => setRestartNotice(t('drive.restartRace')))
+      .catch((err) => {
+        setRestartNotice(`${t('drive.restartRaceFailed')}: ${getApiErrorMessage(err)}`);
+      })
+      .finally(() => {
+        if (restartNoticeTimerRef.current) clearTimeout(restartNoticeTimerRef.current);
+        restartNoticeTimerRef.current = setTimeout(() => setRestartNotice(null), 4000);
+      });
+  }, [t]);
+
   // 快捷键（仅在 drive section 可见时启用，避免流程页其它区域误触 #178）
   useDriveHotkeys({
     enabled: active,
@@ -467,6 +494,8 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
     onSetModeUser: () => handleModeChange('user'),
     onSetModeAutoSteer: () => handleModeChange('local_angle'),
     onSetModeFullAuto: () => handleModeChange('local'),
+    onResetCar: handleResetCar,
+    onRestartRace: handleRestartRace,
   });
 
   const formatDuration = (s: number) => {
@@ -712,7 +741,7 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
                       </div>
                       <ProgrammableButtons className="w-full max-w-[240px]" />
                       {driveTarget === 'sim' && (
-                        <div className="w-full max-w-[240px] flex flex-col items-center gap-1">
+                        <div className="w-full max-w-[240px] flex flex-col items-center gap-2">
                           <button
                             onClick={handleResetCar}
                             disabled={resetCarLock || !carState.online}
@@ -724,6 +753,18 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
                           </button>
                           {resetNotice && (
                             <div className="text-xs text-zinc-400 text-center">{resetNotice}</div>
+                          )}
+                          <button
+                            onClick={handleRestartRace}
+                            disabled={restartRaceLock || !carState.online}
+                            title={t('drive.restartRaceHint')}
+                            className="w-full flex items-center justify-center gap-2 rounded-lg border bg-zinc-900 px-3 py-2 text-sm text-zinc-200 border-zinc-800 transition-colors hover:bg-zinc-800 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70"
+                          >
+                            <Flag className={cn('w-4 h-4', restartRaceLock && 'animate-spin')} />
+                            {t('drive.restartRace')}
+                          </button>
+                          {restartNotice && (
+                            <div className="text-xs text-zinc-400 text-center">{restartNotice}</div>
                           )}
                         </div>
                       )}
@@ -738,7 +779,8 @@ export const DrivePage = React.memo(function DrivePage({ active = true }: DriveP
                       <ParameterPanel className="w-full max-w-[360px]" />
                       <div className="text-xs text-zinc-500 text-center">
                         {t('drive.hotkeysLine1')}<br />
-                        {t('drive.hotkeysLine2')}
+                        {t('drive.hotkeysLine2')}<br />
+                        {t('drive.hotkeysLine3')}
                       </div>
                     </div>
                   </>

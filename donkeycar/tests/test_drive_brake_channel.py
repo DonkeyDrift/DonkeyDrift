@@ -37,6 +37,7 @@ EXPECTED_CTR_OUTPUTS = [
     "reconnect_simulator",
     "car/mode_cmd",
     "reset_car",
+    "restart_race",
 ]
 
 # 判定 ctr outputs 时用的锚点键（各模板首个驾驶通道键名不同：angle / steering）
@@ -171,7 +172,7 @@ def test_bridge_returns_brake_at_third_position():
     bridge._handle_message({"angle": 0.1, "throttle": 0.2, "brake": 0.7})
     outputs = bridge.run_threaded(img_arr=None, num_records=0, mode="user", recording=False)
 
-    assert len(outputs) == 9, f"run_threaded 应为 9 元组，实际 {len(outputs)}: {outputs}"
+    assert len(outputs) == 10, f"run_threaded 应为 10 元组，实际 {len(outputs)}: {outputs}"
     assert outputs[0] == 0.1 and outputs[1] == 0.2, f"angle/throttle 位错: {outputs}"
     assert outputs[2] == pytest.approx(0.7), f"brake 未落在第 3 位: {outputs}"
 

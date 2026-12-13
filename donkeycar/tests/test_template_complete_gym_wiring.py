@@ -106,6 +106,17 @@ def test_reset_car_wired_to_reset_car_param():
     )
 
 
+def test_restart_race_wired_to_restart_race_param():
+    """'restart_race' 通道必须对位 run_threaded 的 restart_race 参数（比赛重启）。"""
+    inputs = _gym_inputs()
+    param_names = _run_threaded_param_names()
+    assert "restart_race" in inputs, f"inputs 缺少 restart_race: {inputs}"
+    idx = inputs.index("restart_race")
+    assert param_names[idx] == "restart_race", (
+        f"restart_race 落在参数 {param_names[idx]!r}，比赛重启会触发错误的参数路径"
+    )
+
+
 def test_brake_channel_present_before_reconnect():
     """brake 通道必须显式占位，否则后续信号整体前移一位（错位根因）。"""
     inputs = _gym_inputs()

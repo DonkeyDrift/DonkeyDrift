@@ -671,6 +671,7 @@ class DriveApiBridge:
         self.buttons: Dict[str, bool] = {}
         self.reconnect_simulator = False
         self.reset_car = False
+        self.restart_race = False
 
         self.connected = False
         self.ws = None
@@ -873,6 +874,9 @@ class DriveApiBridge:
             return
         if msg.get("type") == "reset_car":
             self.reset_car = True
+            return
+        if msg.get("type") == "restart_race":
+            self.restart_race = True
             return
         if msg.get("type") in ("load_model", "restart_with_model"):
             # issue #003 热加载：运行时原子替换推理模型，无需重启车端进程。
@@ -1420,7 +1424,9 @@ class DriveApiBridge:
         self.reconnect_simulator = False
         reset_car = self.reset_car
         self.reset_car = False
-        return self.angle, self.throttle, self.brake, self.mode, self.recording, buttons, reconnect, car_mode_cmd, reset_car
+        restart_race = self.restart_race
+        self.restart_race = False
+        return self.angle, self.throttle, self.brake, self.mode, self.recording, buttons, reconnect, car_mode_cmd, reset_car, restart_race
 
     def run(self, img_arr=None, num_records=0, mode=None, recording=None,
             imu_gz=None, imu_gx=None, imu_gy=None,

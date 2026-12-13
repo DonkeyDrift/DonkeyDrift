@@ -7,6 +7,8 @@ interface UseDriveHotkeysOptions {
   onSetModeUser?: () => void;
   onSetModeAutoSteer?: () => void;
   onSetModeFullAuto?: () => void;
+  onResetCar?: () => void;
+  onRestartRace?: () => void;
 }
 
 /**
@@ -16,6 +18,8 @@ interface UseDriveHotkeysOptions {
  * U - 人工模式
  * S - AI 转向模式
  * A - 全自动模式
+ * Backspace - 复位小车（preventDefault 兼拦浏览器后退）
+ * Enter - 比赛重启
  */
 export const useDriveHotkeys = ({
   enabled = true,
@@ -24,6 +28,8 @@ export const useDriveHotkeys = ({
   onSetModeUser,
   onSetModeAutoSteer,
   onSetModeFullAuto,
+  onResetCar,
+  onRestartRace,
 }: UseDriveHotkeysOptions) => {
   useEffect(() => {
     if (!enabled) return;
@@ -57,6 +63,14 @@ export const useDriveHotkeys = ({
           e.preventDefault();
           onSetModeFullAuto?.();
           break;
+        case 'backspace':
+          e.preventDefault();
+          onResetCar?.();
+          break;
+        case 'enter':
+          e.preventDefault();
+          onRestartRace?.();
+          break;
       }
     };
 
@@ -69,5 +83,7 @@ export const useDriveHotkeys = ({
     onSetModeUser,
     onSetModeAutoSteer,
     onSetModeFullAuto,
+    onResetCar,
+    onRestartRace,
   ]);
 };

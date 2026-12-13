@@ -873,7 +873,7 @@ def add_user_controller(V, cfg, use_joystick, input_image='ui/image_array',
                   'sim/connected']
     V.add(ctr,
           inputs=ctr_inputs,
-          outputs=['user/steering', 'user/throttle', 'user/brake', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car'],
+          outputs=['user/steering', 'user/throttle', 'user/brake', 'user/mode', 'recording', 'web/buttons', 'reconnect_simulator', 'car/mode_cmd', 'reset_car', 'restart_race'],
           threaded=True)
 
     #
@@ -956,7 +956,7 @@ def add_simulator(V, cfg):
                            vflip=getattr(cfg, 'CAMERA_VFLIP', False),
                            hflip=getattr(cfg, 'CAMERA_HFLIP', False))
         threaded = True
-        inputs = ['steering', 'throttle', 'brake', 'reconnect_simulator', 'reset_car']
+        inputs = ['steering', 'throttle', 'brake', 'reconnect_simulator', 'reset_car', 'restart_race']
         outputs = ['cam/image_array']
 
         if cfg.SIM_RECORD_LOCATION:

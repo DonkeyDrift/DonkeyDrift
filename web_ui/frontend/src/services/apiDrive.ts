@@ -149,3 +149,9 @@ export const sendResetCar = async () => {
   return response.data as { success: boolean };
 };
 
+/** 比赛重启（后端转发 restart_race 命令给车端：重生+清圈+计时归零+挑战物复位）。 */
+export const sendRestartRace = async () => {
+  const response = await api.post('/drive/restart_race');
+  return response.data as { success: boolean };
+};
+

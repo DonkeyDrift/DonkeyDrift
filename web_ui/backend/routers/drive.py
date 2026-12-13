@@ -559,6 +559,23 @@ async def reset_car():
     return {"success": True}
 
 
+@router.post("/restart_race")
+async def restart_race():
+    """比赛重启：转发 restart_race 命令给车端（dgym 发 sim 的 restart_race）。
+
+    完整重开一局——车辆重生、圈数清零、计时器归零并自动开表、挑战物复位
+    （sim 端 TcpCarHandler.DoRestartRace）。与 reset_car 同为 fire-and-forget
+    人工指令，无需 ACK；车端离线返回 503，前端据此置灰按钮并提示。
+    """
+    if not drive_state.car_online():
+        raise HTTPException(status_code=503, detail="车端未连接")
+
+    sent = await drive_state.send_to_car({"type": "restart_race"})
+    if not sent:
+        raise HTTPException(status_code=502, detail="指令下发失败")
+    return {"success": True}
+
+
 # ------------------------------------------------------------------
 # WebRTC 信令接口
 # ------------------------------------------------------------------

@@ -878,3 +878,73 @@ def test_session_reset_clears_e2e_and_clock_fields():
     assert stats["clock_offset_ms"] is None
     assert stats["e2e_latency_p95_ms"] == 0.0
     assert stats["e2e_samples"] == 0
+
+
+# ------------------------------------------------------------------
+# 复位 / 比赛重启端点（fire-and-forget 人工指令）
+# ------------------------------------------------------------------
+
+def test_reset_car_forwards_to_car(monkeypatch):
+    client, drive = make_online_client()
+    sent_to_car = []
+
+    async def fake_send_to_car(payload):
+        sent_to_car.append(payload)
+        return True
+
+    monkeypatch.setattr(drive.drive_state, "send_to_car", fake_send_to_car)
+
+    response = client.post("/api/drive/reset_car")
+
+    assert response.status_code == 200
+    assert response.json() == {"success": True}
+    assert sent_to_car == [{"type": "reset_car"}]
+
+
+def test_reset_car_returns_503_when_offline():
+    client, _ = make_client()  # offline by default
+
+    response = client.post("/api/drive/reset_car")
+
+    assert response.status_code == 503
+    assert "车端未连接" in response.json()["detail"]
+
+
+def test_restart_race_forwards_to_car(monkeypatch):
+    client, drive = make_online_client()
+    sent_to_car = []
+
+    async def fake_send_to_car(payload):
+        sent_to_car.append(payload)
+        return True
+
+    monkeypatch.setattr(drive.drive_state, "send_to_car", fake_send_to_car)
+
+    response = client.post("/api/drive/restart_race")
+
+    assert response.status_code == 200
+    assert response.json() == {"success": True}
+    assert sent_to_car == [{"type": "restart_race"}]
+
+
+def test_restart_race_returns_503_when_offline():
+    client, _ = make_client()  # offline by default
+
+    response = client.post("/api/drive/restart_race")
+
+    assert response.status_code == 503
+    assert "车端未连接" in response.json()["detail"]
+
+
+def test_restart_race_returns_502_when_send_fails(monkeypatch):
+    client, drive = make_online_client()
+
+    async def fake_send_to_car(payload):
+        return False
+
+    monkeypatch.setattr(drive.drive_state, "send_to_car", fake_send_to_car)
+
+    response = client.post("/api/drive/restart_race")
+
+    assert response.status_code == 502
+    assert "指令下发失败" in response.json()["detail"]
