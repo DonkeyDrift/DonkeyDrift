@@ -12,6 +12,8 @@ Find DKC 就能找到本机，不再依赖按需启动的 DD Web。覆盖：
 上报核心本身（payload/请求契约）的测试见 tests/test_findcar.py。
 """
 
+import io
+import json
 import signal
 
 import pytest
@@ -21,10 +23,10 @@ from donkeycar.launcher import server as launcher_server
 
 
 _CONFIGURED = findcar.FindCarConfig(
-    url="https://find-dkc.pages.dev", enabled=True, interval_seconds=1
+    url="https://find-dkc-eok.pages.dev", enabled=True, interval_seconds=1
 )
 _CONFIGURED_SLOW = findcar.FindCarConfig(
-    url="https://find-dkc.pages.dev", enabled=True, interval_seconds=300
+    url="https://find-dkc-eok.pages.dev", enabled=True, interval_seconds=300
 )
 
 
@@ -270,3 +272,42 @@ def test_run_server_starts_reporter_and_sends_offline_on_exit(monkeypatch):
 
     assert started == [18099]
     assert offline == [18099]
+
+
+def _relay_request(body, monkeypatch):
+    handler = launcher_server.LauncherHandler.__new__(launcher_server.LauncherHandler)
+    handler.path = "/api/findcar/relay/report"
+    handler.headers = {"Content-Length": str(len(body))}
+    handler.rfile = io.BytesIO(body)
+    responses = []
+    handler._serve_json = lambda payload, code=200, **kwargs: responses.append((code, payload))
+    monkeypatch.setattr(findcar, "load_config", lambda: _CONFIGURED)
+    handler.do_POST()
+    return responses
+
+
+def test_findcar_relay_forwards_esp32_json(monkeypatch):
+    forwarded = []
+    monkeypatch.setattr(findcar, "forward_report", lambda cfg, body: forwarded.append(body) or True)
+    payload = {"device_id": "9451dc48f530", "type": "esp32", "lan_ip": "192.168.3.9"}
+
+    responses = _relay_request(json.dumps(payload).encode("utf-8"), monkeypatch)
+
+    assert responses == [(200, {"ok": True})]
+    assert json.loads(forwarded[0]) == payload
+
+
+def test_findcar_relay_rejects_invalid_json(monkeypatch):
+    monkeypatch.setattr(findcar, "forward_report", lambda cfg, body: (_ for _ in ()).throw(AssertionError("must not forward")))
+
+    responses = _relay_request(b"not-json", monkeypatch)
+
+    assert responses[0][0] == 400
+
+
+def test_findcar_relay_rejects_oversized_body(monkeypatch):
+    monkeypatch.setattr(findcar, "forward_report", lambda cfg, body: (_ for _ in ()).throw(AssertionError("must not forward")))
+
+    responses = _relay_request(b"x" * 5000, monkeypatch)
+
+    assert responses[0][0] == 413

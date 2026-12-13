@@ -10,7 +10,9 @@ import json
 import logging
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+
+from donkeycar.findcar import migrate_findcar_url
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +24,16 @@ DEFAULT_INTERVAL_SECONDS = 150
 
 
 class FindCarConfig(BaseModel):
-    """findcar 配置：Pages Functions 上报地址与开关。"""
+    """findcar 配置：Find DKC API 上报地址与开关。"""
 
     url: str = ""
     enabled: bool = False
     interval_seconds: int = DEFAULT_INTERVAL_SECONDS
+
+    @field_validator("url")
+    @classmethod
+    def migrate_legacy_url(cls, value: str) -> str:
+        return migrate_findcar_url(value)
 
 
 def load_config() -> FindCarConfig:
