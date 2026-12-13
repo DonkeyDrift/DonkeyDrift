@@ -1,10 +1,12 @@
 ## 2026-12-13 (349)
 
-- feat(findcar): 主机心跳迁移到 GitHub Pages 配套 Netlify API（Issue #725）
-  - `donkeycar/findcar.py`：新增当前 API 地址与旧 Pages 地址映射；launcher 每次读取旧配置都会自动迁到 `https://find-dkc-api.netlify.app`，保留 enabled 与心跳间隔，无需用户手动改配置。
+- feat(findcar): 主机心跳迁移到 GitHub Pages 配套 Cloudflare Pages Functions API（Issue #725）
+  - `donkeycar/findcar.py`：新增当前 API 地址与旧 Pages 地址映射；launcher 每次读取旧配置都会自动迁到 `https://find-dkc-eok.pages.dev`，保留 enabled 与心跳间隔，无需用户手动改配置。
   - `web_ui/backend/findcar.py`：Pydantic 配置读写同步旧地址迁移，POST 返回与落盘均使用新地址；现有 `/api/findcar/config` 契约保持不变。
   - 保留 DNS 快重试、DoH + SNI 兜底、动态端口和下线标记；更新 launcher / 配置模块中的托管说明。
-  - 测试：核心与 launcher 39 例、Web 配置接口 10 例通过；旧地址迁移用例在修复前失败。Linux staged 验证 32 failed / 1437 passed / 18 skipped，失败 ID 集合与 origin/Tony 基线逐项一致（Keras 3 / gym / tubplot 环境项），零新增。部署实测在合并前补齐。
+  - `donkeycar/launcher/server.py`：新增 `POST /api/findcar/relay/report`，接收 ≤4 KiB 的 ESP32 JSON 并校验设备字段；`findcar.forward_report` 复用同一 HTTPS 转发与 DNS 韧性，车辆不再承担 TLS/HTTP 内存峰值（Issue #734）。
+  - 后端选型实测：Netlify 在电脑端可用，但 boardB v1.10.43 上报返回 -1 并触发 TASK_WDT，已回滚；API 统一改为固件历史已验证的 Cloudflare Pages Functions + KV（Issue #274）。
+  - 测试：核心与 launcher 43 例、Web 配置接口 10 例通过；旧地址迁移、中继保真/非法输入/超大 body 用例在修复前失败。Linux staged 验证 32 failed / 1441 passed / 18 skipped，失败 ID 集合与 origin/Tony 基线逐项一致（Keras 3 / gym / tubplot 环境项），零新增。部署实测在合并前补齐。
 
 ## 2026-12-12 (348)
 

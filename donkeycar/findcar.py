@@ -2,7 +2,7 @@
 """一键找车（Find DKC）主机心跳上报核心——纯标准库，由常驻 launcher 调用。
 
 只要主机开机、launcher 服务（donkeydrifter-launcher.service）在跑，就周期性把
-本机局域网地址上报到 Netlify Functions，固定网页
+本机局域网地址上报到 Cloudflare Pages Functions，固定网页
 https://lyt259.github.io/find-donkeycar/ 打开即列出本机。去 token 公开上报，无需共享口令。
 
 历史：上报原挂在 DD Web 后端（web_ui/backend，:8000）的 lifespan 上，但 DD Web
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 # 配置文件路径（与 connector 的 ~/.donkeycar_web_connector.json 命名惯例一致；
 # 与 DD Web 的 /api/findcar/config 接口读写同一份文件）
 CONFIG_PATH: Path = Path.home() / ".donkeycar_findcar.json"
-DEFAULT_FINDCAR_URL = "https://find-dkc-api.netlify.app"
+DEFAULT_FINDCAR_URL = "https://find-dkc-eok.pages.dev"
 LEGACY_FINDCAR_URL = "https://find-dkc.pages.dev"
 
 
@@ -264,22 +264,15 @@ def _post_report_via_ip(parsed: urllib.parse.SplitResult, ip: str, body: bytes, 
         conn.close()
 
 
-def report_once(
-    cfg: FindCarConfig, port: int, state: str = STATE_ONLINE, timeout: int = 8
+def _report_body_once(
+    cfg: FindCarConfig, body: bytes, state: str, timeout: int = 8
 ) -> bool:
-    """通过 HTTPS POST 上报一次心跳；成功返回 True，异常返回 False。
-
-    在线心跳对 DNS 抖动有韧性：系统 DNS 解析失败时先隔几秒快重试一次，
-    仍失败则走 DoH 兜底解析 + 按 IP 直连（SNI/Host 保持原域名）再试——
-    「网络通、只是本机 DNS 坏」时心跳仍能送达。下线标记（state=offline）
-    保持尽力而为的单发，不在退出路径上拖延关停。
-    """
+    """通过 HTTPS POST 上报给定 JSON body，保留 DNS 快重试与 DoH 兜底。"""
     base = cfg.url.strip().rstrip("/")
     if not base:
         logger.warning("findcar 心跳未上报：未配置 Find DKC API URL")
         return False
     url = base + "/report"
-    body = json.dumps(build_payload(port, state), ensure_ascii=False).encode("utf-8")
 
     try:
         _post_report(url, body, timeout)
@@ -320,6 +313,19 @@ def report_once(
             "findcar 心跳 DoH 兜底直连失败（%s -> %s）", host, ip, exc_info=True
         )
         return False
+
+
+def report_once(
+    cfg: FindCarConfig, port: int, state: str = STATE_ONLINE, timeout: int = 8
+) -> bool:
+    """构造本机心跳并上报一次；成功返回 True，异常返回 False。"""
+    body = json.dumps(build_payload(port, state), ensure_ascii=False).encode("utf-8")
+    return _report_body_once(cfg, body, state, timeout)
+
+
+def forward_report(cfg: FindCarConfig, body: bytes, timeout: int = 8) -> bool:
+    """把 ESP32 的局域网中继 body 原样转发到 Find DKC API。"""
+    return _report_body_once(cfg, body, STATE_ONLINE, timeout)
 
 
 def report_offline(cfg: Optional[FindCarConfig] = None, port: int = 8090) -> bool:

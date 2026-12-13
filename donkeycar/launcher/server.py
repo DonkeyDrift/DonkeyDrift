@@ -1391,6 +1391,9 @@ class LauncherHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         """处理 POST 请求。"""
         parsed = urlparse(self.path)
+        if parsed.path == "/api/findcar/relay/report":
+            self._handle_findcar_relay()
+            return
         if not self._authorize(parsed, is_get=False):
             return
         path = parsed.path
@@ -1504,6 +1507,33 @@ class LauncherHandler(http.server.BaseHTTPRequestHandler):
             return None, ({"status": "error",
                            "error": "请求体必须是 JSON 对象"},)
         return body, None
+
+    def _handle_findcar_relay(self):
+        """接收 ESP32 的局域网 HTTP 上报并转发到 Find DKC API。"""
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            self._serve_json({"error": "invalid Content-Length"}, code=400)
+            return
+        if content_length > 4096:
+            self._serve_json({"error": "request body too large"}, code=413)
+            return
+        body, err = self._read_json_body()
+        if err is not None:
+            self._serve_json(err[0], code=400)
+            return
+        if (body.get("type") != "esp32"
+                or not isinstance(body.get("device_id"), str) or not body["device_id"]
+                or not isinstance(body.get("lan_ip"), str) or not body["lan_ip"]):
+            self._serve_json({"error": "expected ESP32 device_id and lan_ip"}, code=400)
+            return
+        cfg = findcar.load_config()
+        if not findcar.is_configured(cfg):
+            self._serve_json({"ok": False, "error": "relay not configured"}, code=503)
+            return
+        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        ok = findcar.forward_report(cfg, payload)
+        self._serve_json({"ok": bool(ok)}, code=200 if ok else 502)
 
     def _handle_launch_kimi_code_web(self):
         """POST /api/launch/kimi-code-web：启动/复用 kimi web，回 URL。
