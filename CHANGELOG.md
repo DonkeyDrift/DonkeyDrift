@@ -1,3 +1,11 @@
+## 2026-12-13 (350)
+
+- feat(trainer): 车端/本机并行训练 + 开始训练不自动展开高级选项 + 下拉箭头位置（Issue #735）
+  - **并行训练**：`useTrainingJob` 重构为 per-mode jobs——local / mypc / online 各自独立 job 与 SSE，可同时训练、各自停止、各自进度日志；`start*` 只拦截同模式重复启动（跨模式互不影响），保留在途防抖、卸载清理与 rehydrate 竞态守卫；刷新恢复仍基于 activeTraining（最后启动的任务），最近操作的 job 镜像到 store.trainingJob 保持向后兼容。
+  - **不自动展开**：移除 local 与 mypc 两处 `externalOpen={job?.status === 'running'}`——训练中高级选项不再强制弹出，完全由用户手动开合。
+  - **下拉箭头**：全局 `select`（非 multiple/size）改 `appearance:none` + 自定义 chevron 背景（`right 0.65rem`、预留 `pr`），箭头离右边缘更远；`select[class]` 特异性覆盖组件 px-* 工具类。
+  - 测试：TrainerPage 新增并行切换/不自动展开 2 例；useTrainingJob 竞态用例按 per-mode 架构重写 1 例；前端全量 66 文件 543 例全过、tsc 通过。
+
 ## 2026-12-13 (349)
 
 - feat(findcar): 主机心跳迁移到 GitHub Pages 配套 Cloudflare Pages Functions API（Issue #725）
