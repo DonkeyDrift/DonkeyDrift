@@ -3,17 +3,12 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { DonkeyEntryLink, DrifterConsoleEntryLink, FindCarEntryLink } from './EnterButtons';
+import { DonkeyEntryLink, DrifterConsoleEntryLink } from './EnterButtons';
 
 vi.mock('@/i18n', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
-}));
-vi.mock('@/services/api', () => ({
-  discoverConnectorConsoles: vi.fn(),
-  getConnectorLocalIps: vi.fn(() => Promise.resolve([])),
-  getDonkeyUrl: vi.fn(() => 'http://localhost:8090/'),
 }));
 
 describe('entry link components (Issue #175 nav-link style)', () => {
@@ -22,14 +17,17 @@ describe('entry link components (Issue #175 nav-link style)', () => {
       <MemoryRouter>
         <DonkeyEntryLink />
         <DrifterConsoleEntryLink />
-        <FindCarEntryLink />
       </MemoryRouter>,
     );
-    const findCarBtn = screen.getByText('common.enterButtons.findCar').closest('button');
-    expect(findCarBtn).toBeInTheDocument();
+    const donkeyLink = screen.getByText('common.enterButtons.donkey').closest('a');
+    const consoleLink = screen.getByText('common.enterButtons.drifterConsole').closest('a');
+    expect(donkeyLink).toBeInTheDocument();
+    expect(consoleLink).toBeInTheDocument();
     // 弱化处理：更小字号 + 更淡颜色，一眼可辨为高级选项
-    expect(findCarBtn?.className).toContain('text-xs');
-    expect(findCarBtn?.className).toContain('text-zinc-500');
+    expect(donkeyLink?.className).toContain('text-xs');
+    expect(donkeyLink?.className).toContain('text-zinc-500');
+    expect(consoleLink?.className).toContain('text-xs');
+    expect(consoleLink?.className).toContain('text-zinc-500');
   });
 });
 
