@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Layout } from './Layout';
 
@@ -54,5 +54,13 @@ describe('Layout 桌面导航间距（flex gap 单一来源）', () => {
     // 间距只允许来自 nav 的 gap：包装层自带 space-x 会让 DC 吃到
     // margin+gap 双重间距（48px）或依赖 margin 拼间距（脆弱结构）
     expect(wrapper?.className).not.toMatch(/\bspace-x-/);
+  });
+
+  it('桌面顶栏与手机菜单均不再渲染 Find-DKC 入口', () => {
+    renderLayout();
+    expect(screen.queryByText(/Find-DKC/i)).not.toBeInTheDocument();
+    const menuBtn = screen.getByRole('button', { name: /菜单|Menu/i });
+    fireEvent.click(menuBtn);
+    expect(screen.queryByText(/Find-DKC/i)).not.toBeInTheDocument();
   });
 });

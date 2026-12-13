@@ -1,3 +1,12 @@
+## 2026-12-13 (351)
+
+- fix(webui): 移除 DonkeyDrifter 顶栏与手机菜单中的 Find-DKC 入口与弹窗（Issue #736）
+  - 起因：顶栏 `Find-DKC` 弹窗挂在带 `backdrop-blur-xl` 的 `<header>` 内被裁切且点击页面空白处无法关闭；独立找车网页 `https://lyt259.github.io/find-donkeycar/` 已上线，用户确认直接删除页内 Find-DKC 入口。
+  - `web_ui/frontend/src/components/Layout.tsx`、`EnterButtons.tsx`：移除桌面顶栏与手机菜单中的 `<FindCarEntryLink />`（内嵌 `/console` Drifter Console 共享顶栏同步移除），清理未用导入。
+  - 删除 `web_ui/frontend/src/components/FindCarModal.tsx` 与 `FindCarModal.test.tsx`（共享 `Modal.tsx` 保留）；`services/api.ts` 移除仅被其调用的 `getConnectorLocalIps`（保留 `discoverConnectorConsoles` 与后端 `/api/connector/local_ips`）；`i18n/messages/common.ts` 移除对应中英各 7 条词条。
+  - 保留独立找车网页及后台主机心跳/中继；车端独立 Drifter Console 已核实无 Find-DKC 界面入口，无需改动固件。
+  - 测试：`EnterButtons.test.tsx` 改验 `DonkeyEntryLink` / `DrifterConsoleEntryLink` 弱化样式，`Layout.test.tsx` 新增桌面顶栏与手机菜单无 `Find-DKC` 断言；前端全量 65 文件 537 例通过、`tsc -b --noEmit` 与生产构建通过。
+
 ## 2026-12-13 (350)
 
 - feat(trainer): 车端/本机并行训练 + 开始训练不自动展开高级选项 + 下拉箭头位置（Issue #735）

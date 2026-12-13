@@ -6,7 +6,7 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 import { GitHubLink } from './GitHubLink';
 import { CarConnectorButton } from './CarConnectorButton';
 import { VersionBadge } from './VersionBadge';
-import { DonkeyEntryLink, DrifterConsoleEntryLink, FindCarEntryLink } from './EnterButtons';
+import { DonkeyEntryLink, DrifterConsoleEntryLink } from './EnterButtons';
 import { ConsoleDevToggle, ConsoleMuteButton, ConsoleOtaButton } from './ConsoleControls';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { useTranslation } from '@/i18n';
@@ -95,8 +95,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   {t(item.labelKey)}
                 </Link>
               ))}
-              {/* Find-DKC 直接进主导航（原「⋯」溢出菜单已移除） */}
-              <FindCarEntryLink className="flex items-center gap-1 text-sm font-medium text-zinc-400 hover:text-cyan-400 transition-colors whitespace-nowrap cursor-pointer" />
             </nav>
             <div className="ml-auto hidden lg:flex items-center gap-4">
               <VersionBadge />
@@ -150,7 +148,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <div className="mt-1 border-t border-zinc-800/60">
                 <DonkeyEntryLink />
                 <DrifterConsoleEntryLink />
-                <FindCarEntryLink />
               </div>
             </nav>
           </div>
