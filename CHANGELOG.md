@@ -1,3 +1,10 @@
+## 2026-12-14 (354)
+
+- fix(trainer): 已训练模型 / 竞技场模型列表按修改时间倒序，新训练的模型排最上（Issue #744）
+  - 起因：12-13 22:33 车端训练出的 `pilot_1797167842841.tflite` 在「已训练模型」里"找不到"。模型实际已保存到 `/home/dkc/projects/mycar/models/`，接口也能返回，只是列表按文件名字母序（`sorted(os.listdir)`）把 `pilot_…` 排在第 4 行，用户截图里列表在可视区底边被截断，只露出 3 个旧模型。
+  - `routers/trainer.py list_models` 与 `routers/arena.py list_models`（竞技场「扫描模型」）：返回前按 `modified` 倒序，覆盖文件、`.savedmodel` 目录与子目录 `.aidem` 三类条目；前端不二次排序，Drive 页模型选择器同步受益。
+  - 测试：`test_trainer_models.py` 新增 1 例（三类条目字母序与时间序相反时按时间倒序）、`test_arena.py` 新增 1 例；后端全量 834 passed / 5 skipped。
+
 ## 2026-12-14 (353)
 
 - fix(trainer): 训练进度条不准确——已完成仍停在 22%、刚开始就走一截、验证行回退、torch epoch 不识别（Issue #740）

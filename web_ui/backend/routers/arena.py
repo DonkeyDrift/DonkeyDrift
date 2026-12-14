@@ -429,6 +429,8 @@ async def list_models(working_dir: Optional[str] = None, model_type: Optional[st
                 "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
                 "compatible": True,
             })
+    # 最新修改的排最上（Issue #744，与 trainer /models 同口径）
+    items.sort(key=lambda item: item["modified"], reverse=True)
     return {"models": items}
 
 
