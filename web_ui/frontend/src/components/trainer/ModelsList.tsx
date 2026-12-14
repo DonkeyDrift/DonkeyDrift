@@ -32,6 +32,39 @@ function previewUrl(path: string): string {
   return API_URL + '/trainer/models/preview?path=' + encodeURIComponent(path);
 }
 
+// 悬停 loss 曲线预览的落位（Issue #746）：不再跟随光标，悬停时只算一次。
+// 优先钉在「已训练模型」卡片左侧（训练页左栏「高级」下方的空白处）；
+// 左侧没有空间（窄屏单列）、或左栏在该纵向范围内有内容（高级选项展开）、
+// 或卡片太矮放不下时，退回到卡片内部、列表上方渲染（推开列表，不遮挡）。
+export type HoverPlacement =
+  | { kind: 'fixed'; left: number; top: number }
+  | { kind: 'inline' };
+
+export const HOVER_PREVIEW_W = 260;
+export const HOVER_PREVIEW_H = 230;
+const HOVER_GAP = 12;
+const HOVER_MARGIN = 8;
+
+export function computeHoverPlacement(card: HTMLElement): HoverPlacement {
+  const cardRect = card.getBoundingClientRect();
+  // 训练页两栏 grid 的首个子元素 = 左栏（训练配置 / 高级选项），预览不得压在它上面
+  const grid = card.closest('[data-trainer-grid]');
+  const leftCol = grid?.firstElementChild as HTMLElement | null;
+  const obstacleBottom =
+    leftCol && leftCol !== card ? leftCol.getBoundingClientRect().bottom : 0;
+
+  const left = cardRect.left - HOVER_PREVIEW_W - HOVER_GAP;
+  const top = Math.max(cardRect.top, obstacleBottom + HOVER_GAP);
+  const fitsLeft = left >= HOVER_MARGIN;
+  // 必须完整落在卡片纵向范围内：向下越过卡片会压住下方的 Pilot Arena 区域
+  const fitsVertically =
+    top + HOVER_PREVIEW_H <= Math.min(cardRect.bottom, window.innerHeight - HOVER_MARGIN);
+  if (fitsLeft && fitsVertically) {
+    return { kind: 'fixed', left, top };
+  }
+  return { kind: 'inline' };
+}
+
 const fileInputClass =
   'mt-1 block w-full text-xs text-zinc-300 file:mr-2 file:rounded file:border-0 file:bg-cyan-500/20 file:px-2 file:py-1 file:text-xs file:text-cyan-300';
 
@@ -62,11 +95,10 @@ export const ModelsList: React.FC = () => {
   const [hoverPreview, setHoverPreview] = useState<{
     path: string;
     name: string;
-    x: number;
-    y: number;
+    placement: HoverPlacement;
   } | null>(null);
   const hoverTimer = useRef<number | null>(null);
-  const hoverPos = useRef({ x: 0, y: 0 });
+  const cardRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -123,27 +155,34 @@ export const ModelsList: React.FC = () => {
   // Cleanup the hover timer on unmount
   useEffect(() => clearHover, [clearHover]);
 
-  const handleRowMouseEnter = (m: ModelItem) => (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!m.previewPath) return;
-    hoverPos.current = { x: e.clientX + 16, y: e.clientY + 20 };
+  // 预览是按悬停那一刻的布局钉死的：页面滚动 / 窗口尺寸变化后位置即失效，
+  // 直接隐藏（用户重新悬停会按新布局再算）
+  useEffect(() => {
+    if (!hoverPreview) return;
+    const hide = () => clearHover();
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [hoverPreview, clearHover]);
+
+  // 悬停 300ms 后在固定位置显示 loss 曲线（不跟随光标，Issue #746）
+  const handleRowMouseEnter = (m: ModelItem) => () => {
+    if (!m.previewPath || !cardRef.current) return;
     if (hoverTimer.current !== null) {
       window.clearTimeout(hoverTimer.current);
     }
     hoverTimer.current = window.setTimeout(() => {
+      hoverTimer.current = null;
+      if (!cardRef.current) return;
       setHoverPreview({
         path: m.previewPath as string,
         name: m.name,
-        x: hoverPos.current.x,
-        y: hoverPos.current.y,
+        placement: computeHoverPlacement(cardRef.current),
       });
     }, 300);
-  };
-
-  const handleRowMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    hoverPos.current = { x: e.clientX + 16, y: e.clientY + 20 };
-    setHoverPreview((prev) =>
-      prev ? { ...prev, x: hoverPos.current.x, y: hoverPos.current.y } : prev,
-    );
   };
 
   const handleRowMouseLeave = () => clearHover();
@@ -206,7 +245,7 @@ export const ModelsList: React.FC = () => {
   }, [uploadTarget, uploadLossImage, uploadMetaJson, configPath, refresh, t]);
 
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-3 relative">
+    <div ref={cardRef} className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-3 relative">
       <div className="flex items-center justify-between">
         <SectionCardTitle
           icon={<Boxes className="w-5 h-5" />}
@@ -250,13 +289,32 @@ export const ModelsList: React.FC = () => {
         <div className="text-sm text-zinc-600">{t('trainer.noModels')}</div>
       )}
 
+      {/* 左侧没空间（窄屏 / 高级选项展开）时退回到卡片内列表上方：固定、不遮挡 */}
+      {hoverPreview && hoverPreview.placement.kind === 'inline' && (
+        <div
+          className="bg-zinc-950 border border-zinc-700 rounded-lg p-3 pointer-events-none"
+          data-testid="loss-chart-tooltip"
+          data-placement="inline"
+        >
+          <div className="text-xs text-zinc-400 mb-1 truncate" title={hoverPreview.name}>
+            {hoverPreview.name}
+          </div>
+          <img
+            src={previewUrl(hoverPreview.path)}
+            alt={t('trainer.lossChartAlt')}
+            className="rounded max-w-[260px] mx-auto"
+            style={{ maxHeight: 180 }}
+            draggable={false}
+          />
+        </div>
+      )}
+
       <div className="space-y-2 max-h-64 overflow-y-auto">
         {models.map((m) => (
           <div
             key={m.name}
             className="bg-zinc-950 rounded px-3 py-2 border border-zinc-800/50 cursor-default"
             onMouseEnter={handleRowMouseEnter(m)}
-            onMouseMove={handleRowMouseMove}
             onMouseLeave={handleRowMouseLeave}
           >
             {/* Row 1: model name + loss badge */}
@@ -382,23 +440,25 @@ export const ModelsList: React.FC = () => {
         ))}
       </div>
 
-      {/* Hover loss chart tooltip */}
-      {hoverPreview && (
+      {/* Hover loss chart preview: 钉在卡片左侧空白处，不随光标移动（Issue #746） */}
+      {hoverPreview && hoverPreview.placement.kind === 'fixed' && (
         <div
           className="fixed z-40 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl p-3 pointer-events-none"
           style={{
-            left: Math.min(hoverPreview.x, Math.max(0, window.innerWidth - 260)),
-            top: Math.min(hoverPreview.y, Math.max(0, window.innerHeight - 220)),
+            left: hoverPreview.placement.left,
+            top: hoverPreview.placement.top,
+            width: HOVER_PREVIEW_W,
           }}
           data-testid="loss-chart-tooltip"
+          data-placement="fixed"
         >
-          <div className="text-xs text-zinc-400 mb-1 truncate max-w-[220px]" title={hoverPreview.name}>
+          <div className="text-xs text-zinc-400 mb-1 truncate" title={hoverPreview.name}>
             {hoverPreview.name}
           </div>
           <img
             src={previewUrl(hoverPreview.path)}
             alt={t('trainer.lossChartAlt')}
-            className="rounded max-w-[220px]"
+            className="rounded w-full h-auto"
             style={{ maxHeight: 180 }}
             draggable={false}
           />

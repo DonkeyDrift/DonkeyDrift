@@ -499,7 +499,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6" data-trainer-grid>
         <div className="space-y-6">
           {mode === 'local' ? (
             <>

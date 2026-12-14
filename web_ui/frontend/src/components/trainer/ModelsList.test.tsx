@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { ModelsList } from './ModelsList';
+import { ModelsList, computeHoverPlacement, HOVER_PREVIEW_W, HOVER_PREVIEW_H } from './ModelsList';
 
 // 回归测试（issue 001）：loss 曲线浮窗遮挡相邻行操作按钮。
 // 修复后：悬停不再弹出；点击 loss 徽章打开真正的 modal（遮罩 + 居中 +
@@ -87,7 +87,91 @@ describe('ModelsList', () => {
       { timeout: 1500 },
     );
 
+    // 移动光标位置不变：不再跟随光标（Issue #746）
+    const tooltip = screen.getByTestId('loss-chart-tooltip');
+    const leftBefore = tooltip.style.left;
+    const topBefore = tooltip.style.top;
+    fireEvent.mouseMove(row!, { clientX: 500, clientY: 500 });
+    expect(tooltip.style.left).toBe(leftBefore);
+    expect(tooltip.style.top).toBe(topBefore);
+
     fireEvent.mouseLeave(row!);
+    expect(screen.queryByTestId('loss-chart-tooltip')).toBeNull();
+  });
+
+  it('Issue #746：宽屏左侧有空位时钉在「已训练模型」卡片左边、左栏下方', () => {
+    const grid = document.createElement('div');
+    grid.setAttribute('data-trainer-grid', '');
+    const leftCol = document.createElement('div');
+    const rightCol = document.createElement('div');
+    const card = document.createElement('div');
+    rightCol.appendChild(card);
+    grid.append(leftCol, rightCol);
+
+    // 桌面 1440×900：卡片在右栏 [740..1400, 300..660]，左栏底部在 280（在卡片之上）
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+    leftCol.getBoundingClientRect = () =>
+      ({ left: 24, right: 716, top: 60, bottom: 280, width: 692, height: 220 } as DOMRect);
+    card.getBoundingClientRect = () =>
+      ({ left: 740, right: 1400, top: 300, bottom: 660, width: 660, height: 360 } as DOMRect);
+
+    const p = computeHoverPlacement(card);
+    expect(p).toEqual({ kind: 'fixed', left: 740 - HOVER_PREVIEW_W - 12, top: 300 });
+  });
+
+  it('Issue #746：左栏向下侵入卡片纵向范围但下方仍够放时，下移到左栏底部以下', () => {
+    const grid = document.createElement('div');
+    grid.setAttribute('data-trainer-grid', '');
+    const leftCol = document.createElement('div');
+    const card = document.createElement('div');
+    grid.append(leftCol, card);
+
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+    // 左栏底部在 360，卡片在 [300..700]：360+12+230 = 602 <= 700，仍可钉在左栏下方
+    leftCol.getBoundingClientRect = () =>
+      ({ left: 24, right: 716, top: 60, bottom: 360, width: 692, height: 300 } as DOMRect);
+    card.getBoundingClientRect = () =>
+      ({ left: 740, right: 1400, top: 300, bottom: 700, width: 660, height: 400 } as DOMRect);
+
+    const p = computeHoverPlacement(card);
+    expect(p).toEqual({ kind: 'fixed', left: 740 - HOVER_PREVIEW_W - 12, top: 372 });
+  });
+
+  it('Issue #746：左侧空间不足（窄屏单列）或左栏展开占满时退回 inline（卡片内列表上方）', () => {
+    const grid = document.createElement('div');
+    grid.setAttribute('data-trainer-grid', '');
+    const leftCol = document.createElement('div');
+    const card = document.createElement('div');
+    grid.append(leftCol, card);
+
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+    // 场景 1：窄屏单列，card.left = 16，左侧放不下
+    leftCol.getBoundingClientRect = () =>
+      ({ left: 16, right: 374, top: 60, bottom: 260, width: 358, height: 200 } as DOMRect);
+    card.getBoundingClientRect = () =>
+      ({ left: 16, right: 374, top: 300, bottom: 660, width: 358, height: 360 } as DOMRect);
+    expect(computeHoverPlacement(card)).toEqual({ kind: 'inline' });
+
+    // 场景 2：桌面两栏但高级选项展开，左栏拉到 bottom = 600，360px 卡片下只剩 60px < HOVER_PREVIEW_H
+    leftCol.getBoundingClientRect = () =>
+      ({ left: 24, right: 716, top: 60, bottom: 600, width: 692, height: 540 } as DOMRect);
+    card.getBoundingClientRect = () =>
+      ({ left: 740, right: 1400, top: 300, bottom: 300 + HOVER_PREVIEW_H + 100, width: 660, height: HOVER_PREVIEW_H + 100 } as DOMRect);
+    expect(computeHoverPlacement(card)).toEqual({ kind: 'inline' });
+  });
+
+  it('Issue #746：悬停显示后滚动页面立即隐藏预览', async () => {
+    render(<ModelsList />);
+    await waitFor(() => expect(screen.getByText('m1.tflite')).toBeInTheDocument());
+
+    const row = screen.getByText('m1.tflite').closest('div.bg-zinc-950');
+    fireEvent.mouseEnter(row!);
+    await waitFor(
+      () => expect(screen.getByTestId('loss-chart-tooltip')).toBeInTheDocument(),
+      { timeout: 1500 },
+    );
+
+    fireEvent.scroll(window);
     expect(screen.queryByTestId('loss-chart-tooltip')).toBeNull();
   });
 
