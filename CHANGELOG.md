@@ -1,3 +1,11 @@
+## 2026-12-14 (357)
+
+- fix(trainer): 悬停 loss 曲线 fixed 预览 Portal 到 body，修正被 section 包含块整体偏移 (+92, +93) 的问题（Issue #749）
+  - #748 部署后车端 8005 真实 hover 复测：`style.left/top` 算得正确（456/453 = 卡片左缘 728 − 272 / 卡片顶），但 `getBoundingClientRect` 是 (548, 546)，预览右缘压进卡片约 80px。
+  - 根因：FlowPage 每个 `<section>` 带内联 `content-visibility: auto`（省渲染），它施加 layout containment，**成为 `position: fixed` 后代的包含块**；预览 DOM 在卡片子树内，`left/top` 被解释成相对 section 原点 (92, 93)。扫描 transform/filter/contain/will-change 都查不到，`offsetParent` 指向该 section 才定位到。
+  - 修正：fixed 预览改用 `createPortal(…, document.body)` 渲染，脱离 section；inline 回退保持原位。
+  - 测试：`ModelsList.test.tsx` 新增 1 例（伪造成宽屏几何 → fixed 预览的 `parentElement === document.body`、不在卡片内、left/top 数值正确）；前端全量 67 文件 563 例、`tsc` 与生产构建通过；车端 8005 真实 hover 复测 `style.left === rect.left`、`style.top === rect.top`。
+
 ## 2026-12-14 (356)
 
 - fix(trainer): 悬停 loss 曲线落位修正——左栏障碍按内容底边判定，inline 回退改到列表下方消除闪烁死循环（Issue #746）

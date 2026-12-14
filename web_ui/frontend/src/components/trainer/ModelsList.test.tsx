@@ -208,6 +208,30 @@ describe('ModelsList', () => {
     expect(list.compareDocumentPosition(tip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('Issue #749：fixed 预览 Portal 到 body，不留在卡片子树里（section 的 content-visibility:auto 会成为 fixed 包含块）', async () => {
+    render(<ModelsList />);
+    await waitFor(() => expect(screen.getByText('m1.tflite')).toBeInTheDocument());
+
+    // 把卡片伪造成宽屏两栏下的几何：左侧有空间 → fixed
+    const card = screen.getByText('trainer.trainedModels').closest('div.bg-zinc-900') as HTMLElement;
+    card.getBoundingClientRect = () =>
+      ({ left: 740, right: 1400, top: 300, bottom: 700, width: 660, height: 400 } as DOMRect);
+
+    const row = screen.getByText('m1.tflite').closest('div.bg-zinc-950');
+    fireEvent.mouseEnter(row!);
+    await waitFor(
+      () => expect(screen.getByTestId('loss-chart-tooltip')).toBeInTheDocument(),
+      { timeout: 1500 },
+    );
+
+    const tip = screen.getByTestId('loss-chart-tooltip');
+    expect(tip.getAttribute('data-placement')).toBe('fixed');
+    expect(tip.parentElement).toBe(document.body);
+    expect(card.contains(tip)).toBe(false);
+    expect(tip.style.left).toBe(`${740 - HOVER_PREVIEW_W - 12}px`);
+    expect(tip.style.top).toBe('300px');
+  });
+
   it('Issue #746：悬停显示后滚动页面立即隐藏预览', async () => {
     render(<ModelsList />);
     await waitFor(() => expect(screen.getByText('m1.tflite')).toBeInTheDocument());
