@@ -1,3 +1,10 @@
+## 2026-12-14 (352)
+
+- feat(trainer): 默认模型名改为「日期.时间-来源」格式（Issue #739）
+  - 例：`2026.12.14-18:09:32-Mac`。`TrainerPage.tsx` 新增 `defaultModelName`/`resolveModelName`：本地时间 `YYYY.MM.DD-HH:mm:ss-来源`，来源按模式——本机=Mac、车端=Car、云端=Cloud。
+  - 三处接入：车端启动（原 `pilot_<毫秒时间戳>`）、本机与云端启动（原 conf 默认 `model`）；用户在高级选手填模型名优先；断点续训沿用历史名不受影响。
+  - 测试：TrainerPage 新增 3 例（车端默认/手填优先、本机默认）；前端全量 65 文件 540 例全过、tsc 通过。
+
 ## 2026-12-13 (351)
 
 - fix(webui): 移除 DonkeyDrifter 顶栏与手机菜单中的 Find-DKC 入口与弹窗（Issue #736）
