@@ -137,7 +137,7 @@ describe('ModelsList', () => {
     expect(p).toEqual({ kind: 'fixed', left: 740 - HOVER_PREVIEW_W - 12, top: 372 });
   });
 
-  it('Issue #746：左侧空间不足（窄屏单列）或左栏展开占满时退回 inline（卡片内列表上方）', () => {
+  it('Issue #746：左侧空间不足（窄屏单列）或左栏展开占满时退回 inline（卡片内列表下方）', () => {
     const grid = document.createElement('div');
     grid.setAttribute('data-trainer-grid', '');
     const leftCol = document.createElement('div');
@@ -152,12 +152,60 @@ describe('ModelsList', () => {
       ({ left: 16, right: 374, top: 300, bottom: 660, width: 358, height: 360 } as DOMRect);
     expect(computeHoverPlacement(card)).toEqual({ kind: 'inline' });
 
-    // 场景 2：桌面两栏但高级选项展开，左栏拉到 bottom = 600，360px 卡片下只剩 60px < HOVER_PREVIEW_H
-    leftCol.getBoundingClientRect = () =>
+    // 场景 2：桌面两栏但高级选项展开，左栏内容（子元素）拉到 bottom = 600，卡片下只剩 60px < HOVER_PREVIEW_H
+    const expanded = document.createElement('div');
+    leftCol.appendChild(expanded);
+    expanded.getBoundingClientRect = () =>
       ({ left: 24, right: 716, top: 60, bottom: 600, width: 692, height: 540 } as DOMRect);
     card.getBoundingClientRect = () =>
       ({ left: 740, right: 1400, top: 300, bottom: 300 + HOVER_PREVIEW_H + 100, width: 660, height: HOVER_PREVIEW_H + 100 } as DOMRect);
     expect(computeHoverPlacement(card)).toEqual({ kind: 'inline' });
+  });
+
+  it('Issue #746：左栏容器被 grid 拉伸到与右栏同高，但内容只到上方——仍按内容底边判定左侧有空位', () => {
+    // 真机实测：左栏是 grid item（align-items:stretch），容器盒 bottom=664 与卡片底齐平，
+    // 但它最后一个子元素（高级选项折叠面板）bottom=302，在卡片顶 342 之上 → 左侧其实有空白。
+    // 误用容器盒底边会永远判成"左侧被占满"，全部退回 inline 并触发悬停闪烁死循环。
+    const grid = document.createElement('div');
+    grid.setAttribute('data-trainer-grid', '');
+    const leftCol = document.createElement('div');
+    const child = document.createElement('div');
+    leftCol.appendChild(child);
+    const card = document.createElement('div');
+    grid.append(leftCol, card);
+
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+    leftCol.getBoundingClientRect = () =>
+      ({ left: 92, right: 704, top: 68, bottom: 664, width: 612, height: 596 } as DOMRect);
+    child.getBoundingClientRect = () =>
+      ({ left: 92, right: 704, top: 248, bottom: 302, width: 612, height: 54 } as DOMRect);
+    card.getBoundingClientRect = () =>
+      ({ left: 728, right: 1340, top: 342, bottom: 664, width: 612, height: 322 } as DOMRect);
+
+    expect(computeHoverPlacement(card)).toEqual({
+      kind: 'fixed',
+      left: 728 - HOVER_PREVIEW_W - 12,
+      top: 342,
+    });
+  });
+
+  it('Issue #746：inline 回退渲染在列表下方（放上方会让行离开光标触发 mouseleave，形成闪烁死循环）', async () => {
+    // jsdom 无布局（rect 全 0）→ computeHoverPlacement 走 inline
+    render(<ModelsList />);
+    await waitFor(() => expect(screen.getByText('m1.tflite')).toBeInTheDocument());
+
+    const row = screen.getByText('m1.tflite').closest('div.bg-zinc-950');
+    fireEvent.mouseEnter(row!);
+    await waitFor(
+      () => expect(screen.getByTestId('loss-chart-tooltip')).toBeInTheDocument(),
+      { timeout: 1500 },
+    );
+
+    const tip = screen.getByTestId('loss-chart-tooltip');
+    expect(tip.getAttribute('data-placement')).toBe('inline');
+    const list = row!.closest('.max-h-64')!;
+    // 列表在文档顺序上先于预览：预览插入不改变任何行的位置
+    expect(list.compareDocumentPosition(tip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('Issue #746：悬停显示后滚动页面立即隐藏预览', async () => {

@@ -35,7 +35,7 @@ function previewUrl(path: string): string {
 // 悬停 loss 曲线预览的落位（Issue #746）：不再跟随光标，悬停时只算一次。
 // 优先钉在「已训练模型」卡片左侧（训练页左栏「高级」下方的空白处）；
 // 左侧没有空间（窄屏单列）、或左栏在该纵向范围内有内容（高级选项展开）、
-// 或卡片太矮放不下时，退回到卡片内部、列表上方渲染（推开列表，不遮挡）。
+// 或卡片太矮放不下时，退回到卡片内部、列表**下方**渲染（行不动，不遮挡）。
 export type HoverPlacement =
   | { kind: 'fixed'; left: number; top: number }
   | { kind: 'inline' };
@@ -45,13 +45,24 @@ export const HOVER_PREVIEW_H = 230;
 const HOVER_GAP = 12;
 const HOVER_MARGIN = 8;
 
+/** 左栏需要避让的底边：取其子元素（训练配置 / 高级选项）的最低底边。
+ *  左栏是 grid item，默认 align-items:stretch 会被拉到与右栏同高，直接用
+ *  容器盒底边会把「左侧有空白」误判成「左侧被占满」。 */
+export function leftColumnObstacleBottom(leftCol: HTMLElement | null): number {
+  if (!leftCol) return 0;
+  let bottom = 0;
+  for (const child of Array.from(leftCol.children)) {
+    bottom = Math.max(bottom, (child as HTMLElement).getBoundingClientRect().bottom);
+  }
+  return bottom > 0 ? bottom : leftCol.getBoundingClientRect().bottom;
+}
+
 export function computeHoverPlacement(card: HTMLElement): HoverPlacement {
   const cardRect = card.getBoundingClientRect();
   // 训练页两栏 grid 的首个子元素 = 左栏（训练配置 / 高级选项），预览不得压在它上面
   const grid = card.closest('[data-trainer-grid]');
   const leftCol = grid?.firstElementChild as HTMLElement | null;
-  const obstacleBottom =
-    leftCol && leftCol !== card ? leftCol.getBoundingClientRect().bottom : 0;
+  const obstacleBottom = leftColumnObstacleBottom(leftCol);
 
   const left = cardRect.left - HOVER_PREVIEW_W - HOVER_GAP;
   const top = Math.max(cardRect.top, obstacleBottom + HOVER_GAP);
@@ -289,26 +300,6 @@ export const ModelsList: React.FC = () => {
         <div className="text-sm text-zinc-600">{t('trainer.noModels')}</div>
       )}
 
-      {/* 左侧没空间（窄屏 / 高级选项展开）时退回到卡片内列表上方：固定、不遮挡 */}
-      {hoverPreview && hoverPreview.placement.kind === 'inline' && (
-        <div
-          className="bg-zinc-950 border border-zinc-700 rounded-lg p-3 pointer-events-none"
-          data-testid="loss-chart-tooltip"
-          data-placement="inline"
-        >
-          <div className="text-xs text-zinc-400 mb-1 truncate" title={hoverPreview.name}>
-            {hoverPreview.name}
-          </div>
-          <img
-            src={previewUrl(hoverPreview.path)}
-            alt={t('trainer.lossChartAlt')}
-            className="rounded max-w-[260px] mx-auto"
-            style={{ maxHeight: 180 }}
-            draggable={false}
-          />
-        </div>
-      )}
-
       <div className="space-y-2 max-h-64 overflow-y-auto">
         {models.map((m) => (
           <div
@@ -439,6 +430,28 @@ export const ModelsList: React.FC = () => {
           </div>
         ))}
       </div>
+
+      {/* 左侧没空间（窄屏单列 / 高级选项展开占满）时退回到卡片内、列表**下方**：
+          必须放在列表下方——放在上方会让列表整体下移，行离开光标触发 mouseleave，
+          预览移除后行又回到光标下再触发 mouseenter，形成 300ms 一次的闪烁死循环 */}
+      {hoverPreview && hoverPreview.placement.kind === 'inline' && (
+        <div
+          className="bg-zinc-950 border border-zinc-700 rounded-lg p-3 pointer-events-none"
+          data-testid="loss-chart-tooltip"
+          data-placement="inline"
+        >
+          <div className="text-xs text-zinc-400 mb-1 truncate" title={hoverPreview.name}>
+            {hoverPreview.name}
+          </div>
+          <img
+            src={previewUrl(hoverPreview.path)}
+            alt={t('trainer.lossChartAlt')}
+            className="rounded max-w-[260px] mx-auto"
+            style={{ maxHeight: 180 }}
+            draggable={false}
+          />
+        </div>
+      )}
 
       {/* Hover loss chart preview: 钉在卡片左侧空白处，不随光标移动（Issue #746） */}
       {hoverPreview && hoverPreview.placement.kind === 'fixed' && (
