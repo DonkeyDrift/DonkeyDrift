@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { listModels, deleteModel, downloadModelUrl, loadModelToCar, importModel, uploadModelLoss, API_URL, getApiErrorMessage } from '../../services/api';
 import { useStore } from '../../store/useStore';
 import { FileText, Copy, TrendingDown, Download, Send, Trash2, Boxes, X, Upload, ImagePlus, Cpu } from 'lucide-react';
@@ -453,30 +454,35 @@ export const ModelsList: React.FC = () => {
         </div>
       )}
 
-      {/* Hover loss chart preview: 钉在卡片左侧空白处，不随光标移动（Issue #746） */}
-      {hoverPreview && hoverPreview.placement.kind === 'fixed' && (
-        <div
-          className="fixed z-40 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl p-3 pointer-events-none"
-          style={{
-            left: hoverPreview.placement.left,
-            top: hoverPreview.placement.top,
-            width: HOVER_PREVIEW_W,
-          }}
-          data-testid="loss-chart-tooltip"
-          data-placement="fixed"
-        >
-          <div className="text-xs text-zinc-400 mb-1 truncate" title={hoverPreview.name}>
-            {hoverPreview.name}
-          </div>
-          <img
-            src={previewUrl(hoverPreview.path)}
-            alt={t('trainer.lossChartAlt')}
-            className="rounded w-full h-auto"
-            style={{ maxHeight: 180 }}
-            draggable={false}
-          />
-        </div>
-      )}
+      {/* Hover loss chart preview: 钉在卡片左侧空白处，不随光标移动（Issue #746）。
+          必须Portal 到 body：FlowPage 每个 <section> 带内联 content-visibility:auto，
+          它施加 layout containment，会成为 position:fixed 后代的包含块——留在卡片
+          子树里时 left/top 会被解释成相对 section 原点，整体偏移 (Issue #749) */}
+      {hoverPreview && hoverPreview.placement.kind === 'fixed' &&
+        createPortal(
+          <div
+            className="fixed z-40 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl p-3 pointer-events-none"
+            style={{
+              left: hoverPreview.placement.left,
+              top: hoverPreview.placement.top,
+              width: HOVER_PREVIEW_W,
+            }}
+            data-testid="loss-chart-tooltip"
+            data-placement="fixed"
+          >
+            <div className="text-xs text-zinc-400 mb-1 truncate" title={hoverPreview.name}>
+              {hoverPreview.name}
+            </div>
+            <img
+              src={previewUrl(hoverPreview.path)}
+              alt={t('trainer.lossChartAlt')}
+              className="rounded w-full h-auto"
+              style={{ maxHeight: 180 }}
+              draggable={false}
+            />
+          </div>,
+          document.body,
+        )}
 
       {/* Loss chart preview modal */}
       {activePreview && (
