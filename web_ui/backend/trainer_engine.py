@@ -283,6 +283,7 @@ class TrainingJobManager:
                 pass  # already set
             elif job.process.returncode == 0:
                 job.status = 'completed'
+                self._finish_progress(job)
             else:
                 job.status = 'failed'
                 # 并入最近日志尾部：Exit code 单独看不出真实原因
@@ -304,7 +305,21 @@ class TrainingJobManager:
                     logger.warning('清理会话筛选文件失败 %s: %s',
                                    session_filter_path, e)
             job.finished_at = datetime.now().isoformat()
-            job.publish({"type": "status", "status": job.status, "error": job.error_message})
+            job.publish({"type": "status", "status": job.status,
+                         "error": job.error_message,
+                         "progress": self._progress_payload(job)})
+
+    @staticmethod
+    def _progress_payload(job: TrainingJob) -> dict:
+        p = job.progress
+        return {
+            "currentEpoch": p.current_epoch,
+            "totalEpochs": p.total_epochs,
+            "currentStep": p.current_step,
+            "totalSteps": p.total_steps,
+            "loss": p.loss,
+            "globalPercent": p.global_percent,
+        }
 
     # ------------------------------------------------------------------
     # AIMO cloud NPU conversion (.onnx/.tflite/.pb/.pt/.pth/saved_model → .aidem)
@@ -464,12 +479,14 @@ class TrainingJobManager:
                         )
                     elif msg_type == "progress":
                         d = msg.get("data", {})
+                        # loss 缺省（None）表示沿用上次的 loss：终态 100% 事件
+                        # 不带 loss，不能把面板上的数字清成 --
                         job.progress = TrainingProgress(
                             current_epoch=d.get("currentEpoch", 0),
                             total_epochs=d.get("totalEpochs", 0),
                             current_step=d.get("currentStep", 0),
                             total_steps=d.get("totalSteps", 0),
-                            loss=d.get("loss"),
+                            loss=d.get("loss") if d.get("loss") is not None else job.progress.loss,
                             global_percent=d.get("globalPercent", 0.0),
                         )
                     elif msg_type == "log":
@@ -487,9 +504,12 @@ class TrainingJobManager:
                 job.status = 'failed'
             else:
                 job.status = 'completed'
+                self._finish_progress(job)
 
         job.finished_at = datetime.now().isoformat()
-        job.publish({"type": "status", "status": job.status, "error": job.error_message})
+        job.publish({"type": "status", "status": job.status,
+                     "error": job.error_message,
+                     "progress": self._progress_payload(job)})
 
     # ------------------------------------------------------------------
     # My-PC training (SSH callback to the user's own computer)
@@ -678,41 +698,79 @@ class TrainingJobManager:
         except Exception:
             pass
 
+    @staticmethod
+    def _finish_progress(job: TrainingJob):
+        """训练成功收尾：进度归位到 100%。
+
+        早停时 current_epoch 可能小于 total_epochs（例如 22/100）：保留真实
+        已训轮数不伪造，只把 global_percent 置 100、当前轮步数归位。
+        """
+        p = job.progress
+        if p.total_steps > 0:
+            p.current_step = p.total_steps
+        p.global_percent = 100.0
+
     def _parse_line(self, job: TrainingJob, line: str):
-        """Parse Keras-style training output for local jobs."""
+        """Parse Keras-style training output for local jobs.
+
+        兼容 Keras 2（``Epoch 1/100`` + ``[====>...]``）、Keras 3
+        （``Epoch 1/100`` + ``━━━``）与 torch 回退（小写 ``epoch 1/100``）。
+
+        百分比推进规则（Issue #740）：
+        - 只有**训练**进度条行（带步数、不带 val_loss）才按
+          ``(ce-1)/te + (cs/ts)/te`` 重算；
+        - 每个 epoch 末尾的**验证**进度条行（带 val_loss）步数是验证集
+          比例，比训练末步小，用它重算会让进度条回退——只更新 loss，
+          不动百分比；
+        - 没有步数的行（汇总行、torch 行）不重算；torch 行按已完成
+          epoch 数 ``(ce-1)/te`` 估算，否则 torch 训练永远 0%。
+        """
         try:
             line = _clean_training_line(line)
             if not line:
                 return
 
-            epoch_match = re.search(r"Epoch (\d+)/(\d+)", line)
+            # torch 回退打印 "epoch 1/100 - loss: x - val_loss: y"，整行同时
+            # 含 epoch 与 loss；Keras 的 Epoch 行单独一行
+            epoch_match = re.search(r"(?i)\bepoch (\d+)/(\d+)", line)
             if epoch_match:
                 job.progress.current_epoch = int(epoch_match.group(1))
                 job.progress.total_epochs = int(epoch_match.group(2))
-                return
 
-            # 兼容 Keras 2 的 [====>...] 与 Keras 3 的 ━━━ Unicode 粗线进度条
+            # 兼容 Keras 2 的 [====>...] 与 Keras 3 的 ━━━ Unicode 粗线进度条。
+            # 每个 epoch 末尾的验证进度条（带 val_loss）步数是验证集比例，
+            # 比训练末步小：既不推进百分比，也不覆盖步数，否则面板的
+            # 「步数」会从 437/437 跳回 1/50、进度条回退（Issue #740）
             step_match = re.match(r"^\s*(\d+)/(\d+)\s+[\[━]", line)
-            if step_match:
+            is_validation_bar = step_match is not None and "val_loss" in line
+            if step_match is not None and not is_validation_bar:
                 job.progress.current_step = int(step_match.group(1))
                 job.progress.total_steps = int(step_match.group(2))
 
-            # Progress bars may contain multiple "loss:" keys;
-            # the last one is the current value.
+            # 只取独立的 "loss:" 键；"val_loss:" 末尾同样匹配 loss:，
+            # 否则验证 loss 会被当成训练 loss 显示
             loss_match = None
-            for m in re.finditer(r"loss: ([\d.]+(?:e[+-]?\d+)?)", line):
+            for m in re.finditer(r"(?<![a-z_])loss: ([\d.]+(?:e[+-]?\d+)?)", line):
                 loss_match = m
             if loss_match:
                 job.progress.loss = float(loss_match.group(1))
 
-            if job.progress.total_epochs > 0 and job.progress.total_steps > 0:
-                ce = job.progress.current_epoch
-                te = job.progress.total_epochs
-                cs = job.progress.current_step
-                ts = job.progress.total_steps
-                completed = (ce - 1) / te
-                current = (cs / ts) / te
-                job.progress.global_percent = (completed + current) * 100
+            if epoch_match and "-" not in line:
+                return  # Keras 的 "Epoch n/m" 单独行到此为止
+
+            ce = job.progress.current_epoch
+            te = job.progress.total_epochs
+            cs = job.progress.current_step
+            ts = job.progress.total_steps
+            if te <= 0:
+                return
+
+            if step_match is not None and not is_validation_bar and ts > 0:
+                job.progress.global_percent = ((ce - 1) / te + (cs / ts) / te) * 100
+            elif epoch_match is not None and "val_loss" in line:
+                # torch 行：无步数，按已完成 epoch 估算
+                job.progress.global_percent = max(
+                    job.progress.global_percent, (ce - 1) / te * 100)
         except Exception:
             pass
 

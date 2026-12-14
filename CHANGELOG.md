@@ -1,3 +1,19 @@
+## 2026-12-14 (353)
+
+- fix(trainer): 训练进度条不准确——已完成仍停在 22%、刚开始就走一截、验证行回退、torch epoch 不识别（Issue #740）
+  - 根因（两条解析路径 `trainer_engine._parse_line`（车端）与 `web_online_trainer._parse_training_output_web`（本机/云端）同病）：(a) 成功收尾只改 status 不改进度，终态 `status` SSE 不带 progress → 「已完成 22%」；(b) 无步数的行用残留 step 重算百分比，`val_loss:` 被 `loss:` 正则命中当作训练 loss；(c) 每个 epoch 末尾的验证进度条（带 val_loss）步数是验证集比例，用它重算会让进度条从 50% 回退到 25%、步数从 437/437 跳回 1/50；(d) torch 回退打印小写 `epoch 1/100` 不被 `Epoch (\d+)` 识别，百分比永远 0%。
+  - 解析器统一规则：epoch 正则 `(?i)\bepoch` 大小写不敏感；只有**训练**进度条行（带步数、不带 val_loss）按 `(ce-1)/te + (cs/ts)/te` 推进百分比并更新步数；验证行只刷 loss；无步数行不重算；torch 行按已完成 epoch 数估算。loss 只取独立 `loss:` 键（`(?<![a-z_])` 排除 `val_loss`）。
+  - 收尾归位：`run_local` / `_pump_thread_queue` 成功时 `global_percent=100`、当前轮步数归位（保留真实 `current_epoch` 不伪造早停轮数），终态 `status` 消息附带最终 `progress`；`web_online_trainer` 检测到 `Finished training` 补发 100% 事件；loss-only 进度事件沿用上次步数与 loss，不再把前端打回「正在初始化」。
+  - 前端：`useTrainingJob` 终态 `completed` 强制 100%（后端附带 / 旧后端兜底），`progress` 事件 `loss:null` 沿用上次值；`ProgressPanel` completed 显示 100%，去掉 2% 最小宽度（0% 时条宽 0，避免「刚开始就走了一截」）。
+  - 全系统盘点：`SimCollectCard`（step/total 真实计数）与 `NpuConvertModal`（`[k/5]` 阶段进度）准确无需改；`FlowPage`/`TubEditor` 的 progress 是滚动指示器。
+  - 测试：后端新增 `test_trainer_progress.py` 13 例、`test_web_online_trainer_progress.py` 补 6 例；前端 `ProgressPanel.test.tsx` 补 3 例、`useTrainingJob.test.ts` 补 4 例；后端全量 832 passed、前端全量 67 文件 553 例、tsc 与生产构建通过。
+
+- fix(webui): 全站鼠标点击按钮后残留蓝色外圈焦点框（Issue #741）
+  - 根因：`index.css` 全局 `:focus-visible { outline: 2px solid var(--accent) }`；Safari/WebKit 下鼠标点击 `<button>` 同样匹配 `:focus-visible`，点完「开始训练」外圈蓝框一直残留。
+  - 保留键盘焦点环（`UI_DESIGN.md` §7），只隐藏鼠标/触控来源的：新增 `:focus:not(:focus-visible) { outline: none }`（Chrome/Firefox 兜底）+ `html[data-input-modality='pointer'] :focus-visible:not(input/textarea/select/[contenteditable]) { outline: none }`（覆盖 Safari）；`lib/inputModality.ts` 在 `pointerdown` 打 pointer 标记、无修饰键 `keydown` 切回 keyboard，`main.tsx` 安装。文本输入框不受影响（光标位置需要焦点指示）。
+  - 实测（内置浏览器，计算样式）：Tab 到按钮 `outline: solid 2px rgb(41,151,255)`；鼠标点按钮 `focusVisible=true` 但 `outline: none`；Tab 切回环恢复；鼠标点输入框仍有环。
+  - 测试：`inputModality.test.ts` 6 例、`focusRing.test.ts` CSS 契约 3 例。
+
 ## 2026-12-14 (352)
 
 - feat(trainer): 默认模型名改为「日期.时间-来源」格式（Issue #739）
