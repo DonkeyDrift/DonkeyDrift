@@ -761,6 +761,11 @@ async def list_models(working_dir: Optional[str] = None):
         dpath = os.path.join(models_dir, dname)
         if os.path.isdir(dpath) and not dname.lower().endswith(".savedmodel"):
             _add_subdir_aidem(dpath, dname)
+
+    # 最新修改的排最上（Issue #744）：按文件名字母序会让新训练的
+    # pilot_…/2026.12.14-… 沉在旧模型下面，列表稍长就被截在可视区外，
+    # 用户误以为训练产物丢失
+    items.sort(key=lambda item: item["modified"], reverse=True)
     return {"models": items}
 
 

@@ -767,3 +767,23 @@ def test_predict_cache_misses_after_record_deletion_reload(monkeypatch, tmp_path
     resp = client.post(f"/api/arena/pilots/{pilot_id}/predict", json=payload)
     assert resp.status_code == 200
     assert FakePilot.run_count == 2, "删除重载后同一下标指向不同物理记录，不得命中旧缓存"
+
+
+def test_list_models_newest_modified_first(tmp_path):
+    """Issue #744：按修改时间倒序（与 trainer /models 同口径），新训练的在前。"""
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    (models_dir / "aaa_old.tflite").write_bytes(b"a")
+    (models_dir / "zzz_new.tflite").write_bytes(b"b")
+    os.utime(models_dir / "aaa_old.tflite", (1_700_000_000, 1_700_000_000))
+    os.utime(models_dir / "zzz_new.tflite", (1_700_000_200, 1_700_000_200))
+
+    from routers import arena
+
+    client = TestClient(FastAPI())
+    client.app.include_router(arena.router, prefix="/api/arena")
+
+    response = client.get("/api/arena/models", params={"working_dir": str(tmp_path)})
+
+    assert response.status_code == 200
+    assert [i["name"] for i in response.json()["models"]] == ["zzz_new.tflite", "aaa_old.tflite"]
