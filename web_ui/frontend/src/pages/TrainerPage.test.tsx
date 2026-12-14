@@ -806,3 +806,55 @@ describe('TrainerPage 并行训练（Issue #735）', () => {
     expect(mypcToggle).toHaveAttribute('aria-expanded', 'false');
   });
 });
+
+describe('TrainerPage 默认模型名（Issue #739）', () => {
+  it('车端未手填模型名：使用「日期.时间-Car」默认名', async () => {
+    useStore.setState({ trainerMode: 'local' });
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockStartLocal).toHaveBeenCalledTimes(1));
+    expect(mockStartLocal.mock.calls[0]?.[0]?.model).toMatch(
+      /^\.\/models\/\d{4}\.\d{2}\.\d{2}-\d{2}:\d{2}:\d{2}-Car$/
+    );
+  });
+
+  it('车端手填模型名：优先用手填的', async () => {
+    useStore.setState({
+      trainerMode: 'local',
+      trainerLocalConfig: {
+        ...useStore.getState().trainerLocalConfig,
+        model: 'my_pilot',
+      },
+    });
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockStartLocal).toHaveBeenCalledTimes(1));
+    expect(mockStartLocal.mock.calls[0]?.[0]?.model).toBe('./models/my_pilot');
+  });
+
+  it('本机默认模型名：旧默认值 model 视为未填，改用「日期.时间-Mac」', async () => {
+    mockProbe.mockResolvedValue(probeResult({ ok: true, python_path: '/py' }));
+    useStore.setState({
+      trainerMyPcConfig: {
+        ...useStore.getState().trainerMyPcConfig,
+        modelName: 'model',
+      },
+    });
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockStartMyPc).toHaveBeenCalledTimes(1));
+    expect(mockStartMyPc).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelName: expect.stringMatching(
+          /^\d{4}\.\d{2}\.\d{2}-\d{2}:\d{2}:\d{2}-Mac$/
+        ),
+      })
+    );
+  });
+});

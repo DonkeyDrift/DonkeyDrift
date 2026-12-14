@@ -41,6 +41,21 @@ const TRAINING_KEYS = [
   'PRUNE_VAL_LOSS_DEGRADATION_LIMIT',
 ];
 
+// 默认模型显示名：YYYY.MM.DD-HH:mm:ss-来源（Issue #739，例 2026.12.14-18:09:32-Mac）。
+// 来源按训练模式：本机=Mac、车端=Car、云端=Cloud。时间取本地时间。
+export const defaultModelName = (source: 'Mac' | 'Car' | 'Cloud') => {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())}` +
+    `-${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}-${source}`;
+};
+
+// 用户在高级选手填了模型名则优先；空或旧默认值（conf 的 'model'）视为未填
+const resolveModelName = (typed: string, source: 'Mac' | 'Car' | 'Cloud') => {
+  const t = typed.trim();
+  return t && t !== 'model' ? t : defaultModelName(source);
+};
+
 export const TrainerPage = React.memo(function TrainerPage() {
   const { t } = useTranslation();
   // 训练模式挂全局 store：ModeTabs 在 FlowPage 的 trainer section 头（#178），
@@ -304,7 +319,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
   }, [configPath, setTrainerLocalConfig]);
 
   const handleLocalStart = useCallback(async () => {
-    const modelName = trainerLocalConfig.model.trim() || `pilot_${Date.now()}`;
+    const modelName = resolveModelName(trainerLocalConfig.model, 'Car');
 
     // Save training config to myconfig.py
     const trainingConfig: Record<string, string | number | boolean> = {};
@@ -355,8 +370,12 @@ export const TrainerPage = React.memo(function TrainerPage() {
   }, [trainerLocalConfig, configPath, startLocal, sessionFilter]);
 
   const handleOnlineStart = useCallback(() => {
-    setTrainerOnlineConfig(onlineForm);
-    startOnline(onlineForm);
+    const next = {
+      ...onlineForm,
+      modelName: resolveModelName(onlineForm.modelName, 'Cloud'),
+    };
+    setTrainerOnlineConfig(next);
+    startOnline(next);
   }, [onlineForm, setTrainerOnlineConfig, startOnline]);
 
   // 训练环境自动修复（#724）：在目标电脑建共享 venv 并安装 PyPI 训练依赖，
@@ -438,12 +457,14 @@ export const TrainerPage = React.memo(function TrainerPage() {
     if (myPcEnvReady !== true) {
       const ready = await ensureMyPcEnvReady(myPcForm);
       if (!ready) return;
-      setTrainerMyPcConfig(ready);
-      startMyPc(ready);
+      const next = { ...ready, modelName: resolveModelName(ready.modelName, 'Mac') };
+      setTrainerMyPcConfig(next);
+      startMyPc(next);
       return;
     }
-    setTrainerMyPcConfig(myPcForm);
-    startMyPc(myPcForm);
+    const next = { ...myPcForm, modelName: resolveModelName(myPcForm.modelName, 'Mac') };
+    setTrainerMyPcConfig(next);
+    startMyPc(next);
   }, [myPcForm, myPcEnvReady, ensureMyPcEnvReady, setTrainerMyPcConfig, startMyPc]);
 
   // 断点续训：镜像 handleMyPcStart（含环境检测门槛），但走后端续训接口
