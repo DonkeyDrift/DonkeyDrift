@@ -18,16 +18,18 @@ export const ProgressPanel: React.FC<ProgressPanelProps> = ({ job }) => {
     return () => clearInterval(timer);
   }, [job?.status]);
   const { progress, status, startedAt, finishedAt } = job ?? {};
+  const isCompleted = status === 'completed';
+  // 已完成必须显示 100%（Issue #740）：即便后端最后一条进度事件没走到头
   const rawPercent = job
-    ? Math.min(100, Math.max(0, progress!.globalPercent))
+    ? isCompleted
+      ? 100
+      : Math.min(100, Math.max(0, progress!.globalPercent))
     : 0;
-  // 小百分比时进度条至少显示一点宽度，避免视觉上一直 0%
-  const barPercent =
-    job && progress!.totalSteps > 0 && rawPercent < 0.1
-      ? Math.max(2, rawPercent)
-      : rawPercent;
+  // 条宽 = 真实百分比：不再给小值垫 2% 最小宽度，否则 0.05% 看起来像
+  // 「刚开始就走了一截」；初始化态（totalSteps=0）走下面的脉冲条
+  const barPercent = rawPercent;
   const isInitializing = job && status === 'running' && progress!.totalSteps === 0;
-  const isSmallPercent = job && progress!.totalSteps > 0 && rawPercent < 0.1;
+  const isSmallPercent = job && !isCompleted && progress!.totalSteps > 0 && rawPercent < 0.1;
   const percentLabel = isSmallPercent ? rawPercent.toFixed(2) : rawPercent.toFixed(1);
 
   const statusColor = job

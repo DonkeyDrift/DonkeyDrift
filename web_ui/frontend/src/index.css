@@ -90,6 +90,21 @@
   outline-offset: 2px;
 }
 
+/* 焦点环只给键盘用户看（Issue #741）：鼠标/触控点击后焦点留在控件上，
+   但用户已经知道焦点在哪，外圈蓝框只是残留噪音。
+   - Chrome/Firefox：原生启发式对鼠标聚焦不匹配 :focus-visible，
+     下面这条兜底非文本控件的边角情况；
+   - Safari/WebKit：点击 <button> 同样匹配 :focus-visible，必须靠
+     html[data-input-modality="pointer"] 标记（main.tsx 在 pointerdown 时打、
+     keydown 时切回 keyboard）隐藏。
+   文本输入框不在此列：点击后光标位置需要焦点指示，且它们自带 ring 样式。 */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+html[data-input-modality='pointer'] :focus-visible:not(input):not(textarea):not(select):not([contenteditable='true']) {
+  outline: none;
+}
+
 /* 文本全局可选中可复制（用户需求：标题等所有内容都要能选择复制）；
    仅交互控件（按钮/链接/自定义可点元素/下拉/折叠头）保持不可选中，
    防止点击/拖拽时误出选区。拖拽面板（虚拟摇杆等）自带 select-none。 */

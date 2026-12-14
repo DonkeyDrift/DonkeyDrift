@@ -14,6 +14,44 @@ import {
 type JobMode = TrainingJob['mode'];
 type JobMap = Partial<Record<JobMode, TrainingJob>>;
 
+// SSE / REST 返回的进度快照（后端 TrainingProgress 的 camelCase 形态）
+interface ProgressPayload {
+  currentEpoch?: number;
+  totalEpochs?: number;
+  currentStep?: number;
+  totalSteps?: number;
+  loss?: number | null;
+  globalPercent?: number;
+}
+
+const progressFromPayload = (d: ProgressPayload, fallbackLoss: number | null) => ({
+  currentEpoch: d.currentEpoch ?? 0,
+  totalEpochs: d.totalEpochs ?? 0,
+  currentStep: d.currentStep ?? 0,
+  totalSteps: d.totalSteps ?? 0,
+  loss: d.loss ?? fallbackLoss,
+  globalPercent: d.globalPercent ?? 0,
+});
+
+/** 终态进度归位（Issue #740）：completed 必须显示 100%——后端 status 消息
+ *  附带最终 progress；没带（旧后端/丢包）时沿用 fallback，completed 由前端兜底。 */
+const finalProgress = (
+  d: ProgressPayload | undefined,
+  status: TrainingJob['status'],
+  fallback: TrainingJob['progress'] | undefined = undefined,
+): TrainingJob['progress'] => {
+  const base = d
+    ? progressFromPayload(d, fallback?.loss ?? null)
+    : fallback ?? { currentEpoch: 0, totalEpochs: 0, currentStep: 0, totalSteps: 0, loss: null, globalPercent: 0 };
+  if (status !== 'completed') return base;
+  const ts = base.totalSteps;
+  return {
+    ...base,
+    currentStep: ts > 0 ? ts : base.currentStep,
+    globalPercent: 100,
+  };
+};
+
 /**
  * 训练任务按模式（local / mypc / online）各自独立管理：车端与本机可同时
  * 训练、各自停止、各自进度与日志（Issue #735）。每个模式一条独立 SSE。
@@ -40,7 +78,10 @@ export function useTrainingJob() {
     }
   }, []);
 
-  const patchJob = useCallback((mode: JobMode, patch: Partial<TrainingJob> | null) => {
+  const patchJob = useCallback((
+    mode: JobMode,
+    patch: Partial<TrainingJob> | ((cur: TrainingJob) => Partial<TrainingJob>) | null,
+  ) => {
     setJobs((prev) => {
       if (patch === null) {
         const next = { ...prev };
@@ -49,7 +90,7 @@ export function useTrainingJob() {
       }
       const cur = prev[mode];
       if (!cur) return prev;
-      return { ...prev, [mode]: { ...cur, ...patch } };
+      return { ...prev, [mode]: { ...cur, ...(typeof patch === 'function' ? patch(cur) : patch) } };
     });
   }, []);
 
@@ -78,26 +119,24 @@ export function useTrainingJob() {
           appendLog(mode, msg.line);
         } else if (msg.type === 'progress') {
           const d = msg.data || {};
-          patchJob(mode, {
-            progress: {
-              currentEpoch: d.currentEpoch ?? 0,
-              totalEpochs: d.totalEpochs ?? 0,
-              currentStep: d.currentStep ?? 0,
-              totalSteps: d.totalSteps ?? 0,
-              loss: d.loss ?? null,
-              globalPercent: d.globalPercent ?? 0,
-            },
-          });
+          // loss 为 null 表示本行没有 loss 信息（如终态 100% 事件），沿用上次值
+          patchJob(mode, (prev) => ({
+            progress: progressFromPayload(d, prev.progress.loss),
+          }));
         } else if (msg.type === 'error') {
           // 后端训练流程异常时推送的 error 消息，显示到日志面板，避免静默失败
           appendLog(mode, msg.message || 'Unknown error');
         } else if (msg.type === 'status') {
           if (['completed', 'failed', 'stopped'].includes(msg.status)) {
-            patchJob(mode, {
-              status: msg.status,
+            const finalStatus = msg.status as TrainingJob['status'];
+            patchJob(mode, (cur) => ({
+              status: finalStatus,
               finishedAt: new Date().toISOString(),
               errorMessage: msg.error ?? null,
-            });
+              // 终态进度归位（Issue #740）：后端 status 消息附带最终 progress
+              // （已完成 = 100%）；没带时沿用当前进度，completed 由前端兜底到 100%
+              progress: finalProgress(msg.progress, finalStatus, cur.progress),
+            }));
             closeSse(mode);
           }
         }
@@ -153,14 +192,9 @@ export function useTrainingJob() {
           id: active.id,
           mode: active.mode,
           status: status.status,
-          progress: {
-            currentEpoch: status.progress?.currentEpoch ?? 0,
-            totalEpochs: status.progress?.totalEpochs ?? 0,
-            currentStep: status.progress?.currentStep ?? 0,
-            totalSteps: status.progress?.totalSteps ?? 0,
-            loss: status.progress?.loss ?? null,
-            globalPercent: status.progress?.globalPercent ?? 0,
-          },
+          // 刷新恢复的进度以 /status 快照为准；已完成的任务后端已归位 100%，
+          // 旧后端记录则由 finalProgress 兜底
+          progress: finalProgress(status.progress, status.status),
           logs: [],
           startedAt: status.started_at ?? new Date().toISOString(),
           finishedAt: status.finished_at,

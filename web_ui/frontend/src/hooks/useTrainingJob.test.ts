@@ -224,3 +224,97 @@ describe('useTrainingJob SSE 连接生命周期（#488）', () => {
     expect(mockCreateLogStream).not.toHaveBeenCalled();
   });
 });
+
+describe('useTrainingJob 终态进度归位（Issue #740）', () => {
+  it('收到 completed 终态：进度强制 100%，步数/epoch 归位', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const es = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(es as never);
+    const { result } = renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    act(() => {
+      es.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'status',
+          status: 'completed',
+          progress: {
+            currentEpoch: 10, totalEpochs: 10,
+            currentStep: 20, totalSteps: 20,
+            loss: 0.5, globalPercent: 100,
+          },
+        }),
+      }));
+    });
+
+    const job = result.current.jobs.local!;
+    expect(job.status).toBe('completed');
+    expect(job.progress.globalPercent).toBe(100);
+    expect(job.progress.currentStep).toBe(20);
+    expect(job.progress.currentEpoch).toBe(10);
+  });
+
+  it('收到 completed 终态但消息不带 progress（旧后端）：前端兜底 100%', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const es = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(es as never);
+    const { result } = renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    act(() => {
+      es.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'status', status: 'completed' }),
+      }));
+    });
+
+    const job = result.current.jobs.local!;
+    expect(job.status).toBe('completed');
+    expect(job.progress.globalPercent).toBe(100);
+    // 沿用刷新恢复时已知的 epoch/step，而非归零
+    expect(job.progress.totalEpochs).toBe(10);
+    expect(job.progress.totalSteps).toBe(20);
+  });
+
+  it('收到 stopped 终态：进度保留最后值，不强制 100%', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const es = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(es as never);
+    const { result } = renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    act(() => {
+      es.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'status', status: 'stopped' }),
+      }));
+    });
+
+    const job = result.current.jobs.local!;
+    expect(job.status).toBe('stopped');
+    expect(job.progress.globalPercent).toBe(32.5);
+  });
+
+  it('实时 progress 事件 loss 为 null 时沿用上次 loss', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const es = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(es as never);
+    const { result } = renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    act(() => {
+      es.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'progress',
+          data: { currentEpoch: 4, totalEpochs: 10, currentStep: 6, totalSteps: 20, loss: null, globalPercent: 35 },
+        }),
+      }));
+    });
+
+    const job = result.current.jobs.local!;
+    expect(job.progress.globalPercent).toBe(35);
+    expect(job.progress.loss).toBe(0.5);
+  });
+});
