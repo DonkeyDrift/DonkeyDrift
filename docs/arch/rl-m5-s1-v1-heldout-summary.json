@@ -1,0 +1,252 @@
+{
+  "B0": {
+    "7": {
+      "0": {
+        "episodes": 24,
+        "mean_ep_rew": 99.8665,
+        "std_ep_rew": 74.3349,
+        "offtrack_rate": 0.0,
+        "terminated_rate": 1.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 156.7,
+        "instance_mean_ep_rews": [
+          99.548,
+          100.185
+        ]
+      },
+      "1": {
+        "episodes": 24,
+        "mean_ep_rew": 80.4267,
+        "std_ep_rew": 59.3255,
+        "offtrack_rate": 0.5417,
+        "terminated_rate": 0.4583,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 139.4,
+        "instance_mean_ep_rews": [
+          77.367,
+          83.486
+        ]
+      },
+      "2": {
+        "episodes": 24,
+        "mean_ep_rew": 56.0277,
+        "std_ep_rew": 41.3469,
+        "offtrack_rate": 0.4167,
+        "terminated_rate": 0.5833,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 111.1,
+        "instance_mean_ep_rews": [
+          52.938,
+          59.118
+        ]
+      }
+    },
+    "8": {
+      "0": {
+        "episodes": 24,
+        "mean_ep_rew": 101.9027,
+        "std_ep_rew": 75.8335,
+        "offtrack_rate": 0.0833,
+        "terminated_rate": 0.9167,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 158.3,
+        "instance_mean_ep_rews": [
+          101.7,
+          102.106
+        ]
+      },
+      "1": {
+        "episodes": 24,
+        "mean_ep_rew": 95.8216,
+        "std_ep_rew": 74.8145,
+        "offtrack_rate": 0.0417,
+        "terminated_rate": 0.9583,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 156.7,
+        "instance_mean_ep_rews": [
+          92.467,
+          99.176
+        ]
+      },
+      "2": {
+        "episodes": 24,
+        "mean_ep_rew": 53.8975,
+        "std_ep_rew": 42.1826,
+        "offtrack_rate": 0.5417,
+        "terminated_rate": 0.4583,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 104.9,
+        "instance_mean_ep_rews": [
+          57.291,
+          50.504
+        ]
+      }
+    },
+    "9": {
+      "0": {
+        "episodes": 24,
+        "mean_ep_rew": 101.6634,
+        "std_ep_rew": 74.3319,
+        "offtrack_rate": 0.0417,
+        "terminated_rate": 0.9583,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 154.2,
+        "instance_mean_ep_rews": [
+          101.719,
+          101.608
+        ]
+      },
+      "1": {
+        "episodes": 24,
+        "mean_ep_rew": 90.5954,
+        "std_ep_rew": 68.5473,
+        "offtrack_rate": 0.1667,
+        "terminated_rate": 0.8333,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 148.8,
+        "instance_mean_ep_rews": [
+          89.483,
+          91.708
+        ]
+      },
+      "2": {
+        "episodes": 24,
+        "mean_ep_rew": 46.3536,
+        "std_ep_rew": 26.7807,
+        "offtrack_rate": 0.2083,
+        "terminated_rate": 0.7917,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 93.7,
+        "instance_mean_ep_rews": [
+          50.353,
+          42.355
+        ]
+      }
+    }
+  },
+  "B1": {
+    "7": {
+      "0": {
+        "episodes": 24,
+        "mean_ep_rew": 191.4401,
+        "std_ep_rew": 107.3218,
+        "offtrack_rate": 1.0,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 216.2,
+        "instance_mean_ep_rews": [
+          191.464,
+          191.416
+        ]
+      },
+      "1": {
+        "episodes": 24,
+        "mean_ep_rew": 192.4027,
+        "std_ep_rew": 108.182,
+        "offtrack_rate": 1.0,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 217.9,
+        "instance_mean_ep_rews": [
+          192.359,
+          192.446
+        ]
+      },
+      "2": {
+        "episodes": 24,
+        "mean_ep_rew": 193.8984,
+        "std_ep_rew": 109.2702,
+        "offtrack_rate": 1.0,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 220.7,
+        "instance_mean_ep_rews": [
+          193.946,
+          193.851
+        ]
+      }
+    },
+    "8": {
+      "0": {
+        "episodes": 24,
+        "mean_ep_rew": 174.0448,
+        "std_ep_rew": 99.8431,
+        "offtrack_rate": 1.0,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 199.5,
+        "instance_mean_ep_rews": [
+          174.04,
+          174.049
+        ]
+      },
+      "1": {
+        "episodes": 24,
+        "mean_ep_rew": 403.3265,
+        "std_ep_rew": 330.9584,
+        "offtrack_rate": 1.0,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 453.0,
+        "instance_mean_ep_rews": [
+          423.911,
+          382.742
+        ]
+      },
+      "2": {
+        "episodes": 24,
+        "mean_ep_rew": 676.5138,
+        "std_ep_rew": 526.7908,
+        "offtrack_rate": 0.9167,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0833,
+        "mean_ep_len": 871.6,
+        "instance_mean_ep_rews": [
+          546.266,
+          806.762
+        ]
+      }
+    },
+    "9": {
+      "0": {
+        "episodes": 24,
+        "mean_ep_rew": 190.8156,
+        "std_ep_rew": 107.0216,
+        "offtrack_rate": 1.0,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 215.6,
+        "instance_mean_ep_rews": [
+          190.807,
+          190.824
+        ]
+      },
+      "1": {
+        "episodes": 24,
+        "mean_ep_rew": 171.8807,
+        "std_ep_rew": 100.9684,
+        "offtrack_rate": 1.0,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 197.1,
+        "instance_mean_ep_rews": [
+          171.918,
+          171.844
+        ]
+      },
+      "2": {
+        "episodes": 24,
+        "mean_ep_rew": 248.6848,
+        "std_ep_rew": 187.3439,
+        "offtrack_rate": 1.0,
+        "terminated_rate": 0.0,
+        "step_budget_rate": 0.0,
+        "mean_ep_len": 276.5,
+        "instance_mean_ep_rews": [
+          238.381,
+          258.989
+        ]
+      }
+    }
+  }
+}
