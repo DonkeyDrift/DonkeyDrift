@@ -1,0 +1,68 @@
+[
+  {
+    "arm": "B0",
+    "seed": 7,
+    "attempt": 1,
+    "port_base": 11000,
+    "started_at": "2026-12-23 03:08:56",
+    "log": "outputs/s1_v2_runs/logs/train_B0_s7_a1.log",
+    "moved_prev_to": null,
+    "status": "success",
+    "wall_s": 464.8
+  },
+  {
+    "arm": "B1",
+    "seed": 7,
+    "attempt": 1,
+    "port_base": 11100,
+    "started_at": "2026-12-23 03:08:56",
+    "log": "outputs/s1_v2_runs/logs/train_B1_s7_a1.log",
+    "moved_prev_to": null,
+    "status": "success",
+    "wall_s": 495.6
+  },
+  {
+    "arm": "B0",
+    "seed": 8,
+    "attempt": 1,
+    "port_base": 11000,
+    "started_at": "2026-12-23 03:16:40",
+    "log": "outputs/s1_v2_runs/logs/train_B0_s8_a1.log",
+    "moved_prev_to": null,
+    "status": "success",
+    "wall_s": 461.5
+  },
+  {
+    "arm": "B1",
+    "seed": 8,
+    "attempt": 1,
+    "port_base": 11100,
+    "started_at": "2026-12-23 03:17:11",
+    "log": "outputs/s1_v2_runs/logs/train_B1_s8_a1.log",
+    "moved_prev_to": null,
+    "status": "success",
+    "wall_s": 489.2
+  },
+  {
+    "arm": "B0",
+    "seed": 9,
+    "attempt": 1,
+    "port_base": 11000,
+    "started_at": "2026-12-23 03:24:22",
+    "log": "outputs/s1_v2_runs/logs/train_B0_s9_a1.log",
+    "moved_prev_to": null,
+    "status": "success",
+    "wall_s": 462.2
+  },
+  {
+    "arm": "B1",
+    "seed": 9,
+    "attempt": 1,
+    "port_base": 11100,
+    "started_at": "2026-12-23 03:25:20",
+    "log": "outputs/s1_v2_runs/logs/train_B1_s9_a1.log",
+    "moved_prev_to": null,
+    "status": "success",
+    "wall_s": 491.2
+  }
+]

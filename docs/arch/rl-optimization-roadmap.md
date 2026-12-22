@@ -1,5 +1,17 @@
 # DonkeyDrift RL 优化路线图(M4 收口 → M5 双主线)
 
+> **✅ 2026-12-23 M5 S1 教师阶段收口（v2 过门，优先于下文历史条目）**：
+> - **S1 v1 按预注册判未通过**（`pair_verdict_code="H1"` 但两臂绝对门均未过，`s1_teacher_gate_pass=false`）：
+>   根因是 sim 原生 `cte` 参考段 `iActiveSpan` 每帧最多 +1 且只增不退，高速弯段滞后产生假尖峰且与离线锚索引错配。
+>   详见 [rl-m5-s1-report.md](rl-m5-s1-report.md)（提交 `634370ec`）。
+> - **S1 v2 另立更严预注册（新增 `terminated≤0.20`）后过门**：`cte_mode="geom"`（`TrackGeometry` 纯几何 `cte_geom` 与同源
+>   `geom_seg_idx` 锚定）+ 几何弧长进度（`w_progress=4.0`）+ 外圈安全网 `max_cte_w=40 W` + `target_kl=0.05`，配合早中期候选集
+>   与两档验证选模。判定 **`pair_verdict_code="H1"`（3/3 种子）、`selected_teacher_arm="B1"`（`state20_v1` + `geom`）**：
+>   B1 held-out `d=0` 72/72 满局、0 越界、0 撞墙；额外动作死时间 `50 ms` 内仍 100% 满局，建议 S3 额外死时间上限 `≤50 ms`。
+>   锁定 commit `65a21fa5`，详见 [rl-m5-s1-v2-report.md](rl-m5-s1-v2-report.md)。
+> - **关键遗留**：① 人驾同参基线仍为 `PENDING_HUMAN_DRIVER`（须真人跑 `rl-m5-s1-v2-report.md` §八命令）；② `target_kl=0.05`
+>   未阻止 50k 后 PPO 累积漂移（B1 峰值在 50k，75k 起退化），S2/S3 任何 PPO 阶段必须保留验证选模/早停，禁直接取 `final`。
+
 > **⚠ 2026-12-23 M5 S0 口径修订（优先阅读）**：S0 已在分支 `feat/rl-m5-distill` 完成，详见
 > **[rl-m5-s0-contract-report.md](rl-m5-s0-contract-report.md)**。本文件下列历史条目被 S0 证据修订：
 > - **A.3 `gain −8.114` 自查已闭环**：根因是 `pos` 被 sim 除了 8（M 尺度）而 `cte` 未除（W 尺度），v1 拟合出

@@ -1,0 +1,120 @@
+{
+  "kind": "post_hoc_physical_consistency_audit_not_part_of_gate",
+  "date": "2026-12-23",
+  "model": "outputs/rl_runs/s1v2_B1_s7/selected_model.zip",
+  "port": 13991,
+  "steps_run": 1200,
+  "sync_time_step_s": 0.05,
+  "sim_max_fps_passed": false,
+  "note_sim_max_fps": "本探针 launch_sim 未传 --max_fps 2000，墙钟 90.05s（13.3 步/s）；正式训练/评测均按预注册传 2000（train_meta.sim_max_fps=2000）。",
+  "samples": [
+    {
+      "step": 200,
+      "pos_xz": [
+        2.17,
+        -1.01
+      ],
+      "active_node": 40,
+      "total_nodes": 250,
+      "lap_sim_index_wrap": 1,
+      "lap_count_startline": 0,
+      "arc_s_m": 11.86,
+      "ds_cumsum_m": 46.4,
+      "euclid_cumsum_m": 44.71,
+      "cte_line_m": 0.374,
+      "speed": 5.37
+    },
+    {
+      "step": 400,
+      "pos_xz": [
+        6.86,
+        7.76
+      ],
+      "active_node": 240,
+      "total_nodes": 250,
+      "lap_sim_index_wrap": 1,
+      "lap_count_startline": 0,
+      "arc_s_m": 63.04,
+      "ds_cumsum_m": 97.57,
+      "euclid_cumsum_m": 93.24,
+      "cte_line_m": 0.041,
+      "speed": 5.24
+    },
+    {
+      "step": 600,
+      "pos_xz": [
+        -2.39,
+        13.41
+      ],
+      "active_node": 190,
+      "total_nodes": 250,
+      "lap_sim_index_wrap": 2,
+      "lap_count_startline": 1,
+      "arc_s_m": 49.75,
+      "ds_cumsum_m": 148.87,
+      "euclid_cumsum_m": 141.73,
+      "cte_line_m": 0.11,
+      "speed": 5.49
+    },
+    {
+      "step": 800,
+      "pos_xz": [
+        -7.75,
+        4.3
+      ],
+      "active_node": 140,
+      "total_nodes": 250,
+      "lap_sim_index_wrap": 3,
+      "lap_count_startline": 2,
+      "arc_s_m": 37.2,
+      "ds_cumsum_m": 200.89,
+      "euclid_cumsum_m": 190.99,
+      "cte_line_m": -0.097,
+      "speed": 4.71
+    },
+    {
+      "step": 1000,
+      "pos_xz": [
+        -0.68,
+        7.51
+      ],
+      "active_node": 90,
+      "total_nodes": 250,
+      "lap_sim_index_wrap": 4,
+      "lap_count_startline": 3,
+      "arc_s_m": 25.22,
+      "ds_cumsum_m": 253.48,
+      "euclid_cumsum_m": 241.45,
+      "cte_line_m": -0.356,
+      "speed": 4.26
+    },
+    {
+      "step": 1200,
+      "pos_xz": [
+        1.18,
+        -0.54
+      ],
+      "active_node": 40,
+      "total_nodes": 250,
+      "lap_sim_index_wrap": 5,
+      "lap_count_startline": 4,
+      "arc_s_m": 12.99,
+      "ds_cumsum_m": 305.84,
+      "euclid_cumsum_m": 291.86,
+      "cte_line_m": 0.282,
+      "speed": 5.42
+    }
+  ],
+  "summary": {
+    "total_nodes": 250,
+    "max_active_node_step_increase": 1,
+    "ds_cumsum_m": 305.84,
+    "euclid_cumsum_m": 291.86,
+    "ds_over_euclid": 1.0479,
+    "mean_speed_mps": 4.874,
+    "speed_times_60s_m": 292.44,
+    "centerline_perimeter_m": 64.5768,
+    "ds_net_arc_laps": 4.736,
+    "max_200step_window_telescoping_diff_m": 0.01
+  }
+}
