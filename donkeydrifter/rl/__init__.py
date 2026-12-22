@@ -14,10 +14,13 @@ from .rewards import (
     reward,
 )
 from .env import DonkeyDriftEnv
+from .contract import PolicyContract, DEFAULT_CONTRACT
 
 __all__ = [
     "DonkeyDriftEnv",
     "RewardConfig",
     "compute_beta_deg",
     "reward",
+    "PolicyContract",
+    "DEFAULT_CONTRACT",
 ]

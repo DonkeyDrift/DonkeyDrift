@@ -19,18 +19,23 @@ def test_different_seed_different_sequence():
     assert [a.sample() for _ in range(10)] != [b.sample() for _ in range(10)]
 
 
-def test_lateral_is_signed_and_in_band():
+def test_lateral_is_signed_and_in_band_m_converted_to_w():
+    """lateral 入参单位 RC 米 M,输出消息 lateral_offset 单位 W(=8M):±1.0 M → ±8 W。"""
     cur = SpawnCurriculum(CurriculumConfig(seed=1, lateral=1.0))
-    lats = [cur.sample()["lateral_offset"] for _ in range(200)]
-    assert all(-1.0 <= x <= 1.0 for x in lats)
-    signs = {1 if x > 0 else -1 if x < 0 else 0 for x in lats}
-    assert 1 in signs and -1 in signs  # 双侧都出现(防单侧偏科)
+    lats_w = [cur.sample()["lateral_offset"] for _ in range(400)]
+    assert all(-8.0 <= x <= 8.0 for x in lats_w)
+    lats_m = [x / 8.0 for x in lats_w]
+    assert all(-1.0 <= m <= 1.0 for m in lats_m)
+    assert max(lats_m) > 0.8 and min(lats_m) < -0.8  # 幅度真正达到米级(旧版只有 0.125m)
+    signs = {1 if x > 0 else -1 if x < 0 else 0 for x in lats_m}
+    assert 1 in signs and -1 in signs
 
 
-def test_heading_noise_nonnegative_and_bounded():
+def test_heading_noise_passes_amplitude_to_sim_no_double_random():
+    """heading_noise 传幅度给 sim(由 sim 按 seed 均匀抽 ±),不再课程侧先抽正偏幅值。"""
     cur = SpawnCurriculum(CurriculumConfig(seed=2, heading=8.0))
     hs = [cur.sample()["heading_noise"] for _ in range(100)]
-    assert all(0.0 <= x <= 8.0 for x in hs)
+    assert all(x == 8.0 for x in hs)
 
 
 def test_node_range_passed_through_when_set():

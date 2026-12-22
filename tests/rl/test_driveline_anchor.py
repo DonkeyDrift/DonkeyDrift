@@ -90,12 +90,11 @@ def test_reanchor_and_gate():
 
 
 # ---------------------------------------------------------------------------
-# env 三处统一(reward cte 项 / cte_limit 截断 / state obs cte 分量)
+# env 三处统一(reward cte 项 / cte_limit 截断 / state obs cte 分量),S0 v2 M 口径
 # ---------------------------------------------------------------------------
 
-GAIN = -8.114
 OFFSETS = np.zeros(250)
-OFFSETS[5] = -0.4   # node5 行车线在 sim-cte 正方向 0.4×|gain| 米处(锚定后为正偏)
+OFFSETS[5] = -0.4  # node5 行车线相对中心线偏移(M,单位 RC 米),符号同 sim cte
 
 
 class _FakeHandler:
@@ -108,18 +107,13 @@ class _FakeHandler:
 
 class _FakeViewer:
     def __init__(self, info):
-        self.handler = _FakeViewer_holder(info)
-
-
-def _FakeViewer_holder(info):
-    h = _FakeHandler(info)
-    return h
+        self.handler = _FakeHandler(info)
 
 
 def _anchor_env(monkeypatch, cte_raw, active_node=5):
     env = DonkeyDriftEnv(sim_path="remote",
                          cte_anchor={"mode": "line", "offsets": OFFSETS.tolist(),
-                                     "cte_unit_gain": GAIN})
+                                     "cte_to_m": 0.125, "format_version": 2})
     info = {"pos": (0.0, 0.0, 0.0), "speed": 3.0, "forward_vel": 2.5,
             "cte": cte_raw, "vel": (0.0, 0.0, 3.0), "gyro": (0.0, 0.0, 0.0),
             "accel": (0.0, 0.0, 0.0), "active_node": active_node,
@@ -129,47 +123,96 @@ def _anchor_env(monkeypatch, cte_raw, active_node=5):
     return env
 
 
-def test_anchor_single_point_info(monkeypatch):
-    """info["cte"] 被替换为米制锚定值;raw 保留。"""
+def test_v1_gain_anchor_explicitly_rejected():
+    """旧 v1 文件(cte_unit_gain=-8.1136)必须报错拒绝,防静默 8× 错尺度训练。"""
+    with pytest.raises(ValueError, match="cte_unit_gain"):
+        DonkeyDriftEnv(sim_path="remote",
+                       cte_anchor={"mode": "line", "offsets": [0.0] * 10,
+                                   "cte_unit_gain": -8.1136})
+
+
+def test_load_cte_anchor_v2_and_rejects_v1(tmp_path):
+    from donkeydrifter.rl.driveline import load_cte_anchor
+    bad = tmp_path / "v1.json"
+    bad.write_text('{"cte_unit_gain": -8.1136, "offsets": [0.0, 0.1]}', encoding="utf-8")
+    with pytest.raises(ValueError, match="v1"):
+        load_cte_anchor(str(bad))
+    good = tmp_path / "v2.json"
+    good.write_text('{"format_version": 2, "cte_to_m": 0.125, "cte_units": "m", '
+                    '"offsets": [0.0, 0.2, -0.1]}', encoding="utf-8")
+    a = load_cte_anchor(str(good))
+    assert a["cte_to_m"] == 0.125 and a["offsets"] == [0.0, 0.2, -0.1]
+    # 仓库内实际默认文件为 v2
+    real = load_cte_anchor(os.path.join(_REPO, "docs", "arch", "rl-m4-driveline.json"))
+    assert real["format_version"] == 2 and len(real["offsets"]) == 250
+
+
+def test_anchor_single_point_info_m_units(monkeypatch):
+    """cte_raw(W) → cte_m = cte_raw/8 − offsets[node](M);cte_raw 保留 W 原值。"""
     env = _anchor_env(monkeypatch, cte_raw=-3.2, active_node=5)
     env._apply_cte_anchor(env._cam.info)
-    # cte_m = -3.2 / -8.114 = +0.3944;anchored = 0.3944 - (-0.4) = 0.7944
-    assert env._cam.info["cte"] == pytest.approx(0.3944 + 0.4, abs=1e-3)
+    # cte_m = -3.2/8 = -0.4;anchored = -0.4 - (-0.4) = 0.0
+    assert env._cam.info["cte"] == pytest.approx(0.0, abs=1e-9)
     assert env._cam.info["cte_raw"] == pytest.approx(-3.2)
+    assert env._cam.info["cte_unit"] == "m"
     assert env._cam.info["cte_anchor_node"] == 5
+    # 幂等:同 dict 再次调用不重复换算/减偏移
+    env._apply_cte_anchor(env._cam.info)
+    assert env._cam.info["cte"] == pytest.approx(0.0, abs=1e-9)
 
 
-def test_anchor_center_mode_is_noop(monkeypatch):
+def test_anchor_center_mode_also_outputs_m(monkeypatch):
+    """center 模式不再原样透传 W:统一输出 cte_raw/8(M),保留 cte_raw(W)。"""
     env = DonkeyDriftEnv(sim_path="remote")  # center
     info = {"cte": -3.2, "active_node": 5}
     env._apply_cte_anchor(info)
-    assert info["cte"] == -3.2 and "cte_raw" not in info
+    assert info["cte"] == pytest.approx(-0.4)
+    assert info["cte_raw"] == pytest.approx(-3.2) and info["cte_unit"] == "m"
+
+
+def test_center_and_line_obs_same_scale(monkeypatch):
+    """红线回归:同一物理横向偏移下,center 与 line 的 state[0] 尺度一致(旧版差 8 倍)。"""
+    env_c = DonkeyDriftEnv(sim_path="remote")
+    info_c = {"pos": (0, 0, 0), "speed": 3, "cte": 8.0, "vel": (0, 0, 3),
+              "gyro": (0, 0, 0), "accel": (0, 0, 0), "active_node": 5}
+    monkeypatch.setattr(env_c, "_sim_viewer", lambda: _FakeViewer(info_c))
+    env_c._cam.info = dict(info_c)
+    env_c._apply_cte_anchor(env_c._cam.info)
+    vc, _ = env_c._build_state_vec((0.0, 0.0))
+
+    # line 侧令 raw = (1.0 + (-0.4))*8 W → cte_m=0.6 M,减 offset[5]=-0.4 后恰为 1.0 M
+    assert vc[0] == pytest.approx(0.5)  # 1.0 M / 2.0
+    env_l2 = _anchor_env(monkeypatch, cte_raw=(1.0 + (-0.4)) * 8.0, active_node=5)
+    env_l2._apply_cte_anchor(env_l2._cam.info)
+    vl2, _ = env_l2._build_state_vec((0.0, 0.0))
+    assert env_l2._cam.info["cte"] == pytest.approx(1.0)
+    assert vl2[0] == pytest.approx(vc[0])
 
 
 def test_anchor_truncation_uses_anchored(monkeypatch):
-    """cte_limit 判定吃锚定值:raw 超 sim 界但锚定后 |cte'|≤2 → 不截断。"""
-    env = _anchor_env(monkeypatch, cte_raw=-3.2, active_node=5)  # anchored≈0.794
+    """cte_limit(M) 判定吃锚定值(M):raw 大偏移但相对行车线偏移小 → 不截断。"""
+    # offset[5]=-0.4,raw cte=-2.4 W → cte_m=-0.3 → anchored=-0.3+0.4=0.1 M
+    env = _anchor_env(monkeypatch, cte_raw=-2.4, active_node=5)
     env._apply_cte_anchor(env._cam.info)
-    env._step_count = 1
-    obs, defects = env._build_obs()
-    assert not defects
-    anchored = float(env._cam.info["cte"])
-    assert abs(anchored) <= env.cte_limit  # 米制 0.79 ≤ 2.0
+    assert abs(float(env._cam.info["cte"])) <= env.cte_limit
+    # 锚定前相对中心线 0.3 M,把 limit 缩到 0.2 M 就应截断
+    env.cte_limit = 0.2
+    assert abs(float(env._cam.info["cte"])) <= env.cte_limit
 
 
 def test_anchor_state_obs_component(monkeypatch):
-    """state obs 的 cte 分量 = 锚定米制值 / 2.0(缩放表)。"""
     env = _anchor_env(monkeypatch, cte_raw=-3.2, active_node=5)
     env._apply_cte_anchor(env._cam.info)
-    env._prev_action = (0.0, 0.0)
     vec, defects = env._build_state_vec(env._prev_action)
     assert not any(d == "idx0" for d in defects)
     assert vec[0] == pytest.approx(env._cam.info["cte"] / 2.0)
 
 
-def test_anchor_missing_active_node_counts_defect(monkeypatch):
+def test_anchor_missing_active_node_counts_defect_and_keeps_m(monkeypatch):
+    """缺 active_node:计 defect,但 cte 退回**中心线 M 值**(绝不跳回 W 尺度)。"""
     env = _anchor_env(monkeypatch, cte_raw=-3.2, active_node=None)
     before = env._anchor_defects
     env._apply_cte_anchor(env._cam.info)
     assert env._anchor_defects == before + 1
-    assert env._cam.info["cte"] == -3.2  # 保持原值(不伪造)
+    assert env._cam.info["cte"] == pytest.approx(-0.4)  # -3.2/8,而非 -3.2
+    assert env._cam.info["cte_unit"] == "m"

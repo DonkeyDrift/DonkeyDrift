@@ -67,7 +67,8 @@ class FpvCaptureCardCamera:
                                                   # 实测两轮 0/1 互换——索引只是兜底键)
          FPV_CAPTURE_W/H/FPS = 1280/720/120 # M0 终审：120 会话档，实得稳态 120fps（fpv_rate_audit 实测 p50=8.33ms）
          FPV_CAPTURE_PIXFMT  = nv12
-         FPV_MODEL_W/H       = 320/240      # 推理输入（与 TRAINING_IMAGE_SIZE 对齐）
+         FPV_MODEL_W/H       = 320/240      # 采集层"模型帧"下采样尺寸(非 NN 输入契约);M5 S0 起 RL 策略
+                                            # NN 输入尺寸以 PolicyContract(默认 160×120)与模型 shape 为准
     """
     def latest_model_frame(self) -> tuple[np.ndarray, float]: ...   # (320x240x3 RGB, 到达单调时间)
     def latest_full_frame(self)  -> tuple[np.ndarray, float]: ...   # 720p RGB，供录制

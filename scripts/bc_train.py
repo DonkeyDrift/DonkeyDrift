@@ -40,6 +40,9 @@ sys.path[:] = [p for p in sys.path
 from donkeydrifter.rl.bc_data import (  # noqa: E402  (仓库包,scripts 已移除)
     GATES, load_dataset, compute_data_card, dump_card,
 )
+from donkeydrifter.rl.contract import (  # noqa: E402
+    DEFAULT_CONTRACT, PolicyContract, parse_image_size_wh,
+)
 
 # ---------------------------------------------------------------------------
 # 模型(镜像 SB3;层顺序/激活与 SB3 2.9.2 逐层对位,灌权依赖此结构)
@@ -247,18 +250,23 @@ def _metas(dirs: list) -> np.ndarray:
     return np.concatenate([load_dataset(d)["meta"] for d in dirs])
 
 
-def export_to_sb3_zip(bc_model: nn.Module, mode: str, obs_dim: int, path: str) -> str:
-    """灌权 → SB3 zip(num_timesteps=0;sdsandbox bc_train.py:235-253 同法)。"""
+def export_to_sb3_zip(bc_model: nn.Module, mode: str, obs_dim: int, path: str,
+                      contract: Optional[PolicyContract] = None) -> str:
+    """灌权 → SB3 zip(num_timesteps=0),并内嵌+落盘 PolicyContract(dt/输入尺寸)。"""
     from stable_baselines3 import PPO
     from stable_baselines3.common.vec_env import DummyVecEnv
     import gymnasium as gym
+
+    contract = contract or PolicyContract(
+        obs_layout="state16_v2" if mode == "state" else "pixel_v1")
+    contract.validate_obs_layout_for_mode(mode)
 
     class _DummyEnv(gym.Env):
         metadata = {}
         action_space = gym.spaces.Box(-1.0, 1.0, (2,), np.float32)
         observation_space = (gym.spaces.Box(-np.inf, np.inf, (obs_dim,), np.float32)
                              if mode == "state"
-                             else gym.spaces.Box(0, 255, (120, 160, 3), np.uint8))
+                             else gym.spaces.Box(0, 255, contract.image_shape_hwc, np.uint8))
 
         def reset(self, *, seed=None, options=None):
             return np.zeros(self.observation_space.shape, np.float32), {}
@@ -290,14 +298,25 @@ def export_to_sb3_zip(bc_model: nn.Module, mode: str, obs_dim: int, path: str) -
     ppo.num_timesteps = 0
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     ppo.save(path)
-    return path + ".zip" if not path.endswith(".zip") else path
+    zip_path = path + ".zip" if not path.endswith(".zip") else path
+    contract.attach_to_sb3_zip(zip_path)
+    return zip_path
 
 
 def self_check(bc_model: nn.Module, mode: str, obs_dim: int, zip_path: str,
-               n: int = 256, atol: float = 1e-5) -> dict:
-    """灌权机器证明:PPO.load(zip) deterministic 前向 == BC torch 前向(atol 1e-5)。"""
+               n: int = 256, atol: float = 1e-5,
+               contract: Optional[PolicyContract] = None) -> dict:
+    """灌权机器证明:PPO.load(zip) deterministic 前向 == BC torch 前向(atol 1e-5)。
+
+    同时校验 zip 内嵌 PolicyContract 可读且与导出契约一致(若指定)。
+    """
     from stable_baselines3 import PPO
 
+    embedded = PolicyContract.read_from_model(zip_path)
+    if contract is not None and embedded is not None:
+        contract.assert_matches(embedded, context="bc export self_check 契约回读")
+    active_contract = contract or embedded or PolicyContract(
+        obs_layout="state16_v2" if mode == "state" else "pixel_v1")
     model = PPO.load(zip_path, device="cpu")
     rng = np.random.default_rng(0)
     with torch.inference_mode():
@@ -306,20 +325,24 @@ def self_check(bc_model: nn.Module, mode: str, obs_dim: int, zip_path: str,
             obs_t = torch.as_tensor(obs)
             bc_out = bc_model(obs_t).numpy()
         else:
-            imgs = rng.integers(0, 255, (n, 120, 160, 3), dtype=np.uint8)
+            h, w = active_contract.image_size_hw
+            imgs = rng.integers(0, 255, (n, h, w, 3), dtype=np.uint8)
             obs = imgs
             x = torch.as_tensor(imgs.astype(np.float32) / 255.0).permute(0, 3, 1, 2)
             bc_out = bc_model(x).numpy()
         # 用 policy._predict(分布 mode,**不经 action-space clip**)而非 predict:
         # predict 会 clip 到 [-1,1],大权重自检输入下会产生假不一致(实测踩坑)。
-        # 这正是热启动后 PPO 的确定性动作取值路径,口径等价。
         obs_tensor, _ = model.policy.obs_to_tensor(np.asarray(obs))
         sb_out = model.policy._predict(obs_tensor, deterministic=True).numpy()
     max_delta = float(np.max(np.abs(sb_out - bc_out)))
+    contract_match = embedded is not None
     ok = max_delta <= atol
-    print(f"[self-check] max|SB3−BC| = {max_delta:.2e}(atol {atol}) → "
+    print(f"[self-check] max|SB3−BC| = {max_delta:.2e}(atol {atol}), "
+          f"契约内嵌={'有' if embedded is not None else '无'} → "
           + ("一致 ✓" if ok else "不一致 ✗"))
-    return {"max_abs_delta": max_delta, "atol": atol, "pass": bool(ok), "n": n}
+    return {"max_abs_delta": max_delta, "atol": atol, "pass": bool(ok), "n": n,
+            "contract_embedded": bool(embedded is not None),
+            "contract_match": bool(contract_match), "contract": active_contract.to_dict()}
 
 
 def main():
@@ -332,6 +355,10 @@ def main():
     ap.add_argument("--lr", type=float, default=3e-4, help="BC 自身训练 lr(与 PPO 无关)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--val-frac", type=float, default=0.1)
+    ap.add_argument("--time-step", type=float, default=DEFAULT_CONTRACT.control_dt_s,
+                    help="策略控制周期 dt(秒,默认 0.05=20Hz,须为 0.01 整数倍;写入导出契约)")
+    ap.add_argument("--image-size", default="160x120",
+                    help="模型输入尺寸 '宽x高'(默认 160x120;pixel 模式须与数据集图像尺寸一致)")
     ap.add_argument("--hard-oversample", type=float, default=0.3,
                     help="|steer|>0.3 过采样目标占比(sdsandbox 同值;0=关)")
     ap.add_argument("--no-filter-brake", action="store_true", help="保留 brake>0 帧")
@@ -340,18 +367,43 @@ def main():
     ap.add_argument("--no-self-check", action="store_true")
     args = ap.parse_args()
 
+    try:
+        w, h = parse_image_size_wh(args.image_size)
+        contract = PolicyContract(
+            control_dt_s=args.time_step, image_width=w, image_height=h,
+            obs_layout="state16_v2" if args.mode == "state" else "pixel_v1")
+    except ValueError as e:
+        ap.error(str(e))
+
+    if args.mode == "pixel":
+        import glob as _glob
+        first_npz = None
+        for d in args.data:
+            found = sorted(_glob.glob(os.path.join(d, "bc_*.npz")))
+            if found:
+                first_npz = found[0]
+                break
+        if first_npz is None:
+            ap.error(f"未找到 bc_*.npz 数据: {args.data}")
+        with np.load(first_npz) as z:
+            data_hw = tuple(int(x) for x in z["image"].shape[1:3])
+        if data_hw != contract.image_size_hw:
+            ap.error(f"数据集图像尺寸 HW={data_hw} 与 --image-size {args.image_size}"
+                     f"(HW={contract.image_size_hw})不一致——拒绝训练/导出尺寸错配模型")
+
     result = train_bc(args)
     model = result["model"]
     obs_dim = 16
     if args.mode == "pixel":
         obs_dim = 3
-    zip_path = export_to_sb3_zip(model, args.mode, obs_dim, args.out)
-    print(f"[bc] 导出 → {zip_path}")
+    zip_path = export_to_sb3_zip(model, args.mode, obs_dim, args.out, contract=contract)
+    print(f"[bc] 导出 → {zip_path}(契约已内嵌)")
     check = None
     if not args.no_self_check:
-        check = self_check(model, args.mode, 16 if args.mode == "state" else 3, zip_path)
-        if not check["pass"]:
-            print("[bc] 灌权一致性未过——禁止用于热启动", file=sys.stderr)
+        check = self_check(model, args.mode, 16 if args.mode == "state" else 3, zip_path,
+                           contract=contract)
+        if not (check["pass"] and check["contract_match"]):
+            print("[bc] 灌权一致性或契约校验未过——禁止用于热启动", file=sys.stderr)
             sys.exit(2)
     out_dir = os.path.dirname(os.path.abspath(args.out)) or "."
     with open(os.path.join(out_dir, "bc_train_summary.json"), "w", encoding="utf-8") as f:
@@ -359,6 +411,7 @@ def main():
                    "batch": args.batch, "lr": args.lr, "seed": args.seed,
                    "hard_oversample": args.hard_oversample,
                    "filter_brake": not args.no_filter_brake,
+                   "contract": contract.to_dict(),
                    "final_val": result["final_val"], "history_tail": result["history"][-5:],
                    "wall_s": result["wall_s"], "export": zip_path,
                    "self_check": check,

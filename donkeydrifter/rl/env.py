@@ -41,20 +41,32 @@ import numpy as np
 
 from donkeydrifter.parts.dgym import DonkeyGymEnv
 
+from .contract import DEFAULT_CONTRACT, PolicyContract
+from .units import M_PER_W, cte_raw_to_m
+
 logger = logging.getLogger(__name__)
 
-__all__ = ["DonkeyDriftEnv"]
+__all__ = ["DonkeyDriftEnv", "build_state_vector", "STATE_OBS_DIM"]
 
-# state obs 的分量与缩放(声明式,单测可校验维度;fork state_obs 的 cte/2、
-# speed/10、gyro_z/90 口径沿用)
+# state obs(state16_v2 口径,M5 S0 修正)分量缩放;长度/速度统一为 RC 米 M 尺度
+# (pos 尺度:1 M = 8 Unity 世界单位 W):
+# - cte: RC 米 M(center 模式为 cte_raw/8;line 模式为 cte_raw/8 − offset_m);
+#   若调用方传入未经 env 锚定的原始 info(无 cte_unit='m' 标记,如网页录制器
+#   DriveBcRecorder 的 dgym.info),build_state_vector 内部自动乘 M_PER_W 换算,
+#   保证「env 训练 obs」与「网页录制 state」严格同源同单位。
+# - speed / forward_vel / vel: M/s;vel 为**车身局部系**(vel[0] 右向、vel[1] 竖直、
+#   vel[2] 车头前向);forward_vel 分量取 vel[2](不用客户端混系且滞后一帧的 forward_vel)。
+# - gyro: 世界系角速度 rad/s(rb.angularVelocity;S0 前注释误写 deg/s 且 /90 把信号压到 ~0.01,
+#   S0 改为 /2.0 rad/s,使典型转向信号回到 ±0.5 量级)。
+# - accel: 车身局部系加速度差分 M/s²;pos_xz: 平面坐标 M。
 _STATE_SCALES = {
     "cte": 2.0,
     "speed": 10.0,
     "forward_vel": 10.0,
     "vel": 5.0,
-    "gyro": 90.0,      # deg/s
-    "accel": 10.0,     # m/s²
-    "pos_xz": 50.0,    # m(X-Z 地面平面;Unity 系 y 轴向上为高度,不入平面分量)
+    "gyro": 2.0,       # rad/s
+    "accel": 10.0,     # M/s²
+    "pos_xz": 50.0,    # M
 }
 STATE_OBS_DIM = 16  # 3+3+3+3+2+2
 
@@ -63,11 +75,12 @@ _DEFAULT_SIM_FPS = 20.0  # sdsim 家族遥测节拍(见 dgym.py 分辨率解耦�
 
 def build_state_vector(info: Dict[str, Any],
                        prev_action: Tuple[float, float]) -> Tuple[np.ndarray, list]:
-    """16 维 state 向量(声明式缩放,下标见 vec 列表);坏字段记 defects 补零。
+    """16 维 state 向量(state16_v2 口径,声明式缩放,下标见 vec 列表);坏字段记 defects 补零。
 
-    模块级纯函数(M3 D0 补丁,2026-11-03):训练 obs(``_build_state_vec``)、
-    终端采样器(``state_vector()``)与**网页驾驶录制器**(bc_drive_recorder)
-    三方共用的唯一实现——数据集口径与策略观测口径由此强制一致。
+    模块级纯函数:训练 obs(``_build_state_vec``)、终端采样器(``state_vector()``)
+    与**网页驾驶录制器**(bc_drive_recorder)三方共用的唯一实现——数据集口径与策略
+    观测口径由此强制一致。输入 info 的 cte 无论带 ``cte_unit='m'``(已 M)还是原始
+    遥测(W),输出的 cte 分量恒为 M/2.0。
     """
     info = dict(info or {})
     defects: list = []
@@ -87,11 +100,15 @@ def build_state_vector(info: Dict[str, Any],
             return None
         return x
 
+    cte_val = num("cte")
+    if cte_val is not None and info.get("cte_unit") != "m":
+        cte_val *= M_PER_W
     vel = [num("vel", i) for i in range(3)]
     gyro = [num("gyro", i) for i in range(3)]
     accel = [num("accel", i) for i in range(3)]
+    fwd_vel = vel[2]
     vec = [
-        num("cte"), num("speed"), num("forward_vel"),
+        cte_val, num("speed"), fwd_vel,
         *vel, *gyro, *accel,
         num("pos", 0), num("pos", 2),  # X-Z 地面平面(y=高度不入)
         prev_action[0], prev_action[1],
@@ -137,6 +154,8 @@ class DonkeyDriftEnv(gym.Env):
         spawn_curriculum=None,
         cte_anchor: Optional[Dict[str, Any]] = None,
         name: str = "rl-car-0",
+        contract: Optional[PolicyContract] = None,
+        max_cte_w: Optional[float] = None,
     ):
         if obs_mode not in ("state", "pixel"):
             raise ValueError(f"obs_mode 须为 state|pixel,得到 {obs_mode!r}")
@@ -152,20 +171,29 @@ class DonkeyDriftEnv(gym.Env):
         # (sdsim 协议约束;0.05/0.02 合法,1/60 不合法)
         self.sync_mode = bool(sync_mode)
         self.sync_time_step = float(sync_time_step)
-        # M4 D1.4:cte 锚定(口径红线:三处统一 = reward cte 项 / cte_limit 截断 /
-        # state obs cte 分量;实现为单点 in-place 替换 cam.info["cte"],下游全部
-        # 自动统一)。格式:{"mode":"line","offsets":[米], "cte_unit_gain":g}
-        # (rl-m4-driveline.json);None = "center"(M3 语义,cte 原样)。
-        # sim cte 为增益单位(实测 gain≈-8.114,见 rl-m4-driveline.json),line 锚
-        # 下所有 cte 量先换算米制:cte_m = cte_raw / gain,再减行车线 offset。
+        # M5 S0 cte 口径(三处统一 = reward cte 项 / cte_limit 截断 / state obs cte
+        # 分量;实现为单点 in-place 替换 cam.info["cte"],下游全部自动统一):
+        #   info["cte"] 恒为 **RC 米 M**(pos 尺度,M_PER_W = 1/8);
+        #   center 模式:cte = cte_raw / 8(相对 sim 中心线偏移);
+        #   line 模式:cte = cte_raw / 8 − offsets_m[active_node](相对行车线偏移)。
+        # 同时保留 info["cte_raw"] = sim 原始 W 单位 cte、info["cte_unit"] = "m"。
+        # 旧 v1 格式 {"cte_unit_gain": ...} 已废弃并显式拒绝。
         self._cte_offsets: Optional[np.ndarray] = None
-        self._cte_gain: float = 1.0
+        self._cte_to_m: float = M_PER_W
         self._anchor_defects = 0
-        if cte_anchor is not None and cte_anchor.get("mode") == "line":
-            self._cte_offsets = np.asarray(cte_anchor["offsets"], dtype=float)
-            self._cte_gain = float(cte_anchor.get("cte_unit_gain", 1.0))
-            if self._cte_gain == 0:
-                raise ValueError("cte_anchor.cte_unit_gain 为 0(除法无意义)")
+        if cte_anchor is not None:
+            if "cte_unit_gain" in cte_anchor:
+                raise ValueError(
+                    "cte_anchor 含已废弃的 v1 cte_unit_gain 字段;请用 "
+                    "driveline.load_cte_anchor() 加载 v2(format_version=2)锚文件")
+            if cte_anchor.get("mode") == "line":
+                self._cte_offsets = np.asarray(cte_anchor["offsets"], dtype=float)
+                if len(self._cte_offsets) < 2:
+                    raise ValueError("cte_anchor.offsets 长度须 >=2")
+                self._cte_to_m = float(cte_anchor.get("cte_to_m", M_PER_W))
+                if abs(self._cte_to_m - M_PER_W) > 1e-12:
+                    raise ValueError(
+                        f"cte_anchor.cte_to_m={self._cte_to_m} 异常,期望精确 {M_PER_W}")
         # M2 D3:出生课程(SpawnCurriculum)。SB3 裸调 reset() 时不带 options,
         # 有课程则每 episode 内部采样 spawn_cfg(带符号 lateral 在训练侧生成)
         self._curriculum = spawn_curriculum
@@ -177,8 +205,27 @@ class DonkeyDriftEnv(gym.Env):
                     f"的整数倍(0.05/0.02 合法,1/60 不合法)")
 
         sim_conf = dict(conf or {})
+        if max_cte_w is not None:
+            if float(max_cte_w) <= 0:
+                raise ValueError(f"max_cte_w 须为正(W 单位),收到 {max_cte_w}")
+            sim_conf["max_cte"] = float(max_cte_w)
         sim_conf.setdefault("img_w", 160)
         sim_conf.setdefault("img_h", 120)
+        # 策略契约校验(在建连 DonkeyGymEnv 之前 fail-fast,不白拉起/白连 sim):
+        # 显式传 contract 时强校验步进/图像尺寸/观测布局;未传时按 env 实际参数派生契约,
+        # 使 self.contract 永远如实描述本 env 的 dt 与输入尺寸。
+        derived_layout = obs_mode if obs_mode == "pixel" else DEFAULT_CONTRACT.obs_layout
+        effective_contract = contract or PolicyContract(
+            control_dt_s=self.sync_time_step * self.frame_skip if self.sync_mode
+            else self.frame_skip / _DEFAULT_SIM_FPS,
+            image_width=int(sim_conf["img_w"]), image_height=int(sim_conf["img_h"]),
+            obs_layout=derived_layout,
+        )
+        effective_contract.validate_sim_stepping(
+            self.sync_mode, self.sync_time_step, self.frame_skip)
+        effective_contract.validate_image_hw(int(sim_conf["img_w"]), int(sim_conf["img_h"]))
+        effective_contract.validate_obs_layout_for_mode(obs_mode)
+        self.contract = effective_contract
         # state 模式默认申请零图像遥测(img_enc=none):sim 支持时省掉
         # JPEG 编码+解码的全部开销(≥3 倍遥测吞吐,见 sdsim 无图模式);
         # 不支持时 sim 仍发图,客户端照常解码,只是无收益、无副作用。
@@ -363,35 +410,44 @@ class DonkeyDriftEnv(gym.Env):
     # ------------------------------------------------------------------
 
     def _apply_cte_anchor(self, info: Dict[str, Any]) -> None:
-        """in-place 锚定 info["cte"](cam.info 当前帧 dict;dgym 每轮整体替换,
-        无跨帧累积)。line 锚:cte_m = cte_raw/gain − offsets[active_node];
-        缺 active_node 时保持原值并计缺陷(训练链路 active_node 恒在,
-        出现即口径事故,计数供 Liveness/报告显式暴露)。center 模式 no-op。"""
-        if self._cte_offsets is None:
+        """in-place 统一 info["cte"] 为 RC 米 M(center 与 line 同尺度)。
+
+        - 幂等:已标 ``cte_unit='m'`` 的帧 dict 直接跳过(重复调用不重复换算);
+        - center:cte = cte_raw × M_PER_W;
+        - line:cte = cte_raw × M_PER_W − offsets[active_node];缺 active_node 或
+          数据异常时退回中心线 M 值(绝不退回未换算的 W 尺度导致单位帧间跳变),
+          并累加 ``_anchor_defects`` 显式暴露。
+        """
+        if info.get("cte_unit") == "m":
             return
         raw = info.get("cte")
-        # node 来源与 _build_info 提升同源:handler.active_node(sim 组装的 info
-        # dict 无此键——M2 D0 教训的时序版;直接从 info 取会全程 None → 锚定
-        # 失效回退 raw sim 单位,M4 首轮 held-out 全挂的直接原因,已修)
+        cte_m = cte_raw_to_m(raw)
+        info["cte_raw"] = raw  # 原始 sim W 单位值留档备查
+        info["cte_unit"] = "m"
+        if cte_m is None:
+            info["cte"] = None
+            self._anchor_defects += 1
+            return
+        if self._cte_offsets is None:
+            info["cte"] = cte_m
+            return
         node = info.get("active_node")
         if node is None:
             viewer = getattr(getattr(self._cam, "env", None), "unwrapped", None) \
                 if self._cam.env is not None else None
             handler = getattr(getattr(viewer, "viewer", None), "handler", None)
             node = getattr(handler, "active_node", None)
-        info["active_node"] = node  # 回写:让 _build_info 的提升与本处一致
-        info["cte_raw"] = raw
-        if raw is None or node is None:
+        info["active_node"] = node
+        if node is None:
             self._anchor_defects += 1
+            info["cte"] = cte_m
             return
         try:
-            cte_m = float(raw) / self._cte_gain
-            anchored = cte_m - float(self._cte_offsets[int(node) % len(self._cte_offsets)])
+            info["cte"] = cte_m - float(self._cte_offsets[int(node) % len(self._cte_offsets)])
+            info["cte_anchor_node"] = int(node)
         except (TypeError, ValueError, IndexError):
             self._anchor_defects += 1
-            return
-        info["cte"] = anchored
-        info["cte_anchor_node"] = int(node)
+            info["cte"] = cte_m
 
     # ------------------------------------------------------------------
     # 帧同步
@@ -464,7 +520,12 @@ class DonkeyDriftEnv(gym.Env):
           时直发 ``reset_car``+可选字段(seed/node_index/lateral_offset/
           heading_noise),与 gym_donkeycar fork 的 send_reset_car 同款消息;
           sim 支持性由 smoke 探针实测,不支持时 sim 按普通复位处理;
-        - ``seed``:本环境无内部 RNG;仅当走随机出生路径时透传给 sim 作
+        - ``spawn_cfg['lateral_offset']`` 单位是 **sim 世界单位 W**(透传给 reset_car),
+  与 M 尺度换算为 1 M = 8 W;面向用户的米制课程请用 SpawnCurriculum(内部 ×8);
+- 注意客户端另有 ``conf['max_cte']``(默认 8.0,单位 **W** = 1.0 RC 米 M)的出界
+  锁存终止规则:当课程 lateral(M)接近/超过 1.0 M 或期望更宽 cte_limit(M)时,
+  若未同步调大 conf['max_cte'](W),sim 侧终止会先于 cte_limit 触发。
+- ``seed``:本环境无内部 RNG;仅当走随机出生路径时透传给 sim 作
           复现种子(gymnasium seed 语义的超集用法,已在报告声明)。
         """
         super().reset(seed=seed)
@@ -542,12 +603,21 @@ class DonkeyDriftEnv(gym.Env):
             sent = self._send_sim_message({"msg_type": "reset_to_nearest"})
             mode = "reset_to_nearest" if sent else "send_failed"
 
+        # M5 S0 修复 async 首帧误终止:sdsim 客户端 on_telemetry 在 `if self.over: return`
+        # 处早退,self.over 一旦 True 即锁存(不再更新 hit、不再重算 over),只有
+        # _clear_episode_state 解锁;本 async reset 走裸消息而非 viewer.reset(),
+        # 必须自行清锁存——否则上局撞车后下一局首步即 terminated。
+        self._clear_async_game_over_latch()
+
         # 等命令被 sim 消费(≥1 新遥测帧),再等位姿跳变(就近复位是瞬移;
         # 车本来就在赛道中央时无跳变,按上限收口并如实标记,此时耗时口径
         # 退回「命令回执」时间,不把无跳变罚成满超时)
         self._wait_new_frame(token, min(2.0, self.connect_timeout_s))
         t_cmd = time.perf_counter() - t0
         detected = self._wait_pose_jump(pre_pos, timeout_s=1.5)
+        # 瞬移/落位过渡期可能再次用旧位置触发锁存:落位确认后再清一次,下一帧
+        # 遥测会以 over=False 正常更新 hit 并重新评估真实终止条件。
+        self._clear_async_game_over_latch()
         elapsed = time.perf_counter() - t0
 
         self._apply_cte_anchor(getattr(self._cam, "info", {}) or {})
@@ -562,6 +632,46 @@ class DonkeyDriftEnv(gym.Env):
         if defects:
             info["rl/obs_defects"] = defects
         return obs, info
+
+    def _clear_async_game_over_latch(self) -> None:
+        """清 async 复位链路的 viewer 终止锁存(不碰 image_array / time_received)。
+
+        与官方 _clear_episode_state 的区别:不重置图像缓冲与时间戳,避免给异步
+        后台线程/录制器注入空白帧或重置时钟。只复位标量锁存与 episode 计数。
+        """
+        raw = None
+        if hasattr(self._cam, "_raw_env"):
+            try:
+                raw = self._cam._raw_env()
+            except Exception:
+                raw = None
+        if raw is None:
+            env = getattr(self._cam, "env", None)
+            if env is None:
+                return
+            try:
+                raw = env.unwrapped if isinstance(env, gym.Wrapper) else getattr(
+                    env, "unwrapped", env)
+            except Exception:
+                return
+        viewer = getattr(raw, "viewer", None)
+        handler = getattr(viewer, "handler", None) or viewer
+        if handler is None:
+            return
+        for attr, val in (("over", False), ("hit", "none"),
+                          ("missed_checkpoint", False), ("dq", False),
+                          ("flipped", False), ("stuck_time", 0.0),
+                          ("steps_since_reset", 0), ("_np_last_pos", None)):
+            if hasattr(handler, attr):
+                try:
+                    setattr(handler, attr, val)
+                except Exception:
+                    pass
+        if hasattr(handler, "_np_window"):
+            try:
+                handler._np_window = []
+            except Exception:
+                pass
 
     def _wait_pose_jump(self, pre_xy: Tuple[float, float], timeout_s: float) -> bool:
         deadline = time.perf_counter() + timeout_s
@@ -620,9 +730,15 @@ class DonkeyDriftEnv(gym.Env):
 
         obs, defects = self._build_obs()
         info = self._build_info()
+        # M5 S0 口径修正:dt_s 是**仿真物理步长**(供积分/动力学计算),不是墙钟耗时;
+        # 墙钟单步耗时仍在 rl/step_elapsed_s(原 dt_s 误放墙钟耗时 ~0.008s,比 0.05s 物理
+        # 步长小 6 倍,任何用 dt_s 做积分的地方都会积错)。
+        dt_sim = (self.sync_time_step * self.frame_skip if self.sync_mode
+                  else self.frame_skip / _DEFAULT_SIM_FPS)
         info["raw_reward"] = raw_reward
         info["rl/stale"] = stale
-        info["dt_s"] = step_elapsed
+        info["dt_s"] = dt_sim
+        info["sim_dt_s"] = dt_sim
         info["rl/step_elapsed_s"] = step_elapsed
         if self._cte_offsets is not None:
             info["rl/anchor_defects"] = self._anchor_defects

@@ -70,21 +70,28 @@ def test_node_method_activates_on_real_info_shape():
 
 
 def test_node_method_falls_back_without_fields():
-    """无 node 字段(M1 死代码期形态)→ 位移法回退,不报错。"""
-    prev = {"pos": (1.0, 0.5, 1.0), "speed": 3.0, "cte": 0.1, "vel": (0.0, 0.0, 3.0)}
-    cur = {"pos": (1.0, 0.5, 2.0), "speed": 3.0, "cte": 0.1, "vel": (0.0, 0.0, 3.0)}
+    """无 node 字段 → 位移法回退(vel 为局部系,配 yaw=0 朝 +Z 直行得真实前向投影)。"""
+    prev = {"pos": (1.0, 0.5, 1.0), "speed": 3.0, "cte": 0.1,
+            "vel": (0.0, 0.0, 3.0), "car": (0.0, 0.0, 0.0)}
+    cur = {"pos": (1.0, 0.5, 2.0), "speed": 3.0, "cte": 0.1,
+           "vel": (0.0, 0.0, 3.0), "car": (0.0, 0.0, 0.0)}
     _, comps = reward(prev, cur, cfg=RewardConfig())
     assert comps["progress_method"] == "displacement"
+    assert comps["progress"] == pytest.approx(1.0)
 
 
 def test_node_method_falls_back_on_degenerate_total():
-    """total_nodes=1(sim 未发字段时的 viewer 初始值)→ 守卫退回位移法。"""
+    """total_nodes=1 → 守卫退回位移法;缺 yaw 时不伪造世界方向投影(method=none)。"""
     prev = {"pos": (1.0, 0.5, 1.0), "speed": 3.0, "cte": 0.1,
-            "vel": (0.0, 0.0, 3.0), "active_node": 0, "total_nodes": 1}
+            "vel": (0.0, 0.0, 3.0), "car": (0.0, 0.0, 0.0), "active_node": 0, "total_nodes": 1}
     cur = {"pos": (1.0, 0.5, 2.0), "speed": 3.0, "cte": 0.1,
-           "vel": (0.0, 0.0, 3.0), "active_node": 0, "total_nodes": 1}
+           "vel": (0.0, 0.0, 3.0), "car": (0.0, 0.0, 0.0), "active_node": 0, "total_nodes": 1}
     _, comps = reward(prev, cur, cfg=RewardConfig())
     assert comps["progress_method"] == "displacement"
+
+    cur_no_yaw = {k: v for k, v in cur.items() if k != "car"}
+    _, comps2 = reward(prev, cur_no_yaw, cfg=RewardConfig())
+    assert comps2["progress_method"] == "none" and comps2["progress"] == 0.0
 
 
 class _DummyEnv(gym.Env):

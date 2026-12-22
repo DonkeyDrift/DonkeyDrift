@@ -72,7 +72,8 @@ def main():
                     help="自动切段帧数(20s@20fps;0=禁用,仅 r 键切局)")
     ap.add_argument("--max-frames", type=int, default=0, help="0=不限;>0 到帧即停")
     ap.add_argument("--spawn-node", type=int, default=None)
-    ap.add_argument("--spawn-lateral", type=float, default=None)
+    ap.add_argument("--spawn-lateral", type=float, default=None,
+                    help="出生横向偏移(RC 米 M,带符号;内部 ×8 转 sim lateral_offset 的 W 单位)")
     ap.add_argument("--spawn-heading", type=float, default=None)
     ap.add_argument("--spawn-seed", type=int, default=1000,
                     help="spawn 种子基数;每局 seed = 基数 + ep 序号")
@@ -91,18 +92,18 @@ def main():
                                        f"bc_data_{time.strftime('%Y%m%d_%H%M%S')}")
     os.makedirs(out_dir, exist_ok=True)
 
+    from donkeydrifter.rl.driveline import load_cte_anchor
+    from donkeydrifter.rl.units import lateral_m_to_sim_offset
+
     anchor_cfg = None
     if args.eval_mode and args.cte_anchor:
-        with open(args.cte_anchor, encoding="utf-8") as f:
-            doc = json.load(f)
-        anchor_cfg = {"mode": "line", "offsets": doc["offsets"],
-                      "cte_unit_gain": doc["cte_unit_gain"]}
+        anchor_cfg = load_cte_anchor(args.cte_anchor)
 
     spawn_base = {}
     if args.spawn_node is not None:
         spawn_base["node_index"] = int(args.spawn_node)
     if args.spawn_lateral is not None:
-        spawn_base["lateral_offset"] = float(args.spawn_lateral)
+        spawn_base["lateral_offset"] = lateral_m_to_sim_offset(args.spawn_lateral)
     if args.spawn_heading is not None:
         spawn_base["heading_noise"] = float(args.spawn_heading)
     has_spawn = bool(spawn_base)
@@ -126,7 +127,7 @@ def main():
     if args.eval_mode:
         eval_fh = open(os.path.join(out_dir, "eval_frames.jsonl"), "w", encoding="utf-8")
         print(f"[bc][eval] 人驾基线模式:{args.eval_episodes} 局,锚="
-              f"{args.cte_anchor or 'center'},局终=|锚定cte|>2 或 2000 帧")
+              f"{args.cte_anchor or 'center'},局终=sim终止 或 |锚定cte|>2m 或 2000 帧")
     print(f"[bc] 输出目录:{out_dir}")
     print(f"[bc] spawn:{'node/lateral/heading + seed' if has_spawn else '未指定→就近复位'}"
           f" | 键控:w/s 油门 a/d 转向 space 刹车 x 归零 r 新局 q 退出")
@@ -181,66 +182,88 @@ def main():
         t0 = t_start
         frames_ep = 0
         with (teleop if teleop else _NullCtx()) as kt:
-            while True:
-                now = time.perf_counter()
-                dt, last_t = now - last_t, now
-                elapsed = now - t0
-                if args.script:
-                    if elapsed > args.duration:
-                        break
-                    a = scripted_action(args.script, elapsed)
-                    steer, throttle, brake = a
-                else:
-                    kt.poll(dt)
-                    if kt.quit:
-                        break
-                    steer, throttle, brake = kt.action()
-                    if "r" in getattr(kt, "last_keys", ""):
-                        # 新局:r 键复位(带 spawn),本帧不入数据
-                        write_episode_npz(out_dir, buf)
-                        if len(buf):
-                            ep_files.append(f"bc_{buf.ep_id:05d}.npz")
-                            ep_records.append({"ep": buf.ep_id, "frames": len(buf)})
-                        ep_index += 1
-                        buf = EpisodeBuffer(ep_index)
-                        prev_a = (0.0, 0.0)
-                        frames_ep = 0
-                        info = do_reset(ep_index)
-                        spawn_points.append({"ep": ep_index,
-                                             "pos": [round(float(x), 3) for x in info["pos"][:2]],
-                                             "cfg": dict(spawn_base) if has_spawn else None,
-                                             "seed": (int(args.spawn_seed) + ep_index) if has_spawn else None})
-                        obs_image, _, _ = snap_obs()
-                        print(f"[bc] ep{ep_index} 新局复位(mode={info.get('rl/reset_mode')})")
-                        kt.last_keys = ""
-                        continue
+            if args.eval_mode:
+                # M5 S0 修复(原 M4 D3 从未端到端跑通:未过 _apply_cte_anchor 导致 cte 为 W 尺度、
+                # 无 sim terminated 终止与碰撞罚、jsonl 与打分端 load_dataset 读取错配)。
+                # 本循环与 rl_eval.py 的 wrapped.step 口径同构:
+                #   读动作 → run_threaded 喂动作并等新帧 → env._apply_cte_anchor(M) →
+                #   env._build_info(提升 active_node/total_nodes) → 同一 reward() 计分。
+                from donkeydrifter.rl.rewards import RewardConfig, reward as _decomp_reward
 
-                tele = dict(getattr(env._cam, "info", {}) or {})
-                if args.eval_mode:
-                    # D3:录全遥测(锚定 cte 在 tele["cte"],raw 在 cte_raw)
-                    row = {"ep": ep_index, "t": round(time.perf_counter() - t_start, 4),
-                           "frame_id": tele.get("frame_id"),
-                           "pos": list(tele.get("pos", ())), "speed": tele.get("speed"),
-                           "forward_vel": tele.get("forward_vel"),
-                           "cte": tele.get("cte"), "cte_raw": tele.get("cte_raw"),
-                           "active_node": tele.get("active_node"),
-                           "vel": list(tele.get("vel", ())),
-                           "gyro": list(tele.get("gyro", ())),
-                           "accel": list(tele.get("accel", ())),
-                           "rpy": list(tele.get("car", ())),
-                           "action": [steer, throttle, brake]}
-                    eval_fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                reward_cfg = RewardConfig(w_done=1.0)
+                max_steps = 2000
+                cte_limit = 2.0  # M(RC 米),与 env 输出 cte 单位一致
+                ep_index = 0
+                steps_ep = 0
+                info = do_reset(ep_index)
+                env._apply_cte_anchor(env._cam.info)
+                info_prev = env._build_info()
+                t0_eval = time.perf_counter()
+                while True:
+                    now = time.perf_counter()
+                    dt, last_t = now - last_t, now
+                    if args.script:
+                        if (now - t0_eval) > args.duration:
+                            break
+                        steer, throttle, brake = scripted_action(args.script, now - t0_eval)
+                    else:
+                        kt.poll(dt)
+                        if kt.quit:
+                            break
+                        steer, throttle, brake = kt.action()
+
+                    tok = env._frame_token()
+                    env._cam.run_threaded(steer, throttle, brake)
+                    if not env._wait_new_frame(tok, env.frame_wait_timeout_s):
+                        dropped += 1
+                    env._apply_cte_anchor(env._cam.info)
+                    info_cur = env._build_info()
+
+                    viewer = env._sim_viewer()
+                    sim_term = bool(viewer.is_game_over()) if viewer is not None else False
                     steps_ep += 1
-                    end = None
+                    cte_val = info_cur.get("cte")
                     try:
-                        if tele.get("cte") is not None and abs(float(tele["cte"])) > 2.0:
-                            end = "cte_limit"
+                        cte_trunc = (cte_val is not None and abs(float(cte_val)) > cte_limit)
                     except (TypeError, ValueError):
-                        pass
-                    if end is None and steps_ep >= 2000:
+                        cte_trunc = False
+                    step_trunc = steps_ep >= max_steps
+                    truncated = bool(cte_trunc or step_trunc)
+                    end = None
+                    if sim_term:
+                        end = "terminated"
+                    elif cte_trunc:
+                        end = "cte_limit"
+                    elif step_trunc:
                         end = "step_budget"
-                    prev_a = (steer, throttle)
-                    obs_image, _, _ = snap_obs()
+
+                    info_cur["terminated"] = bool(sim_term)
+                    info_cur["truncated"] = bool(truncated)
+                    r_total, r_comps = _decomp_reward(
+                        info_prev, info_cur, (steer, throttle), reward_cfg)
+                    row = {"ep": int(ep_index), "step_in_ep": int(steps_ep),
+                           "t": round(now - t_start, 4),
+                           "frame_id": info_cur.get("frame_id"),
+                           "pos": list(info_cur.get("pos", ())),
+                           "speed": info_cur.get("speed"),
+                           "cte": info_cur.get("cte"),
+                           "cte_raw": info_cur.get("cte_raw"),
+                           "cte_unit": "m",
+                           "active_node": info_cur.get("active_node"),
+                           "total_nodes": info_cur.get("total_nodes"),
+                           "vel": list(info_cur.get("vel", ())),
+                           "gyro": list(info_cur.get("gyro", ())),
+                           "accel": list(info_cur.get("accel", ())),
+                           "car": list(info_cur.get("car", ())),
+                           "action": [float(steer), float(throttle)],
+                           "brake": float(brake),
+                           "reward": float(r_total),
+                           "reward_components": {k: v for k, v in r_comps.items()
+                                                 if isinstance(v, (int, float))},
+                           "terminated": bool(sim_term), "truncated": bool(truncated),
+                           "end_reason": end}
+                    eval_fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    info_prev = dict(info_cur)
                     if end is not None:
                         ep_records.append({"ep": ep_index, "frames": steps_ep,
                                            "end_reason": end})
@@ -251,73 +274,105 @@ def main():
                         if ep_index >= args.eval_episodes:
                             break
                         info = do_reset(ep_index)
-                        obs_image, _, _ = snap_obs()
+                        env._apply_cte_anchor(env._cam.info)
+                        info_prev = env._build_info()
                         print(f"[bc][eval] ep{ep_index} 复位完成")
+                    elif steps_ep % 100 == 0:
+                        print(f"[bc][eval] ep{ep_index} {steps_ep} 帧 cte'={float(cte_val or 0.0):.3f}m")
+            else:
+                while True:
+                    now = time.perf_counter()
+                    dt, last_t = now - last_t, now
+                    elapsed = now - t0
+                    if args.script:
+                        if elapsed > args.duration:
+                            break
+                        a = scripted_action(args.script, elapsed)
+                        steer, throttle, brake = a
                     else:
-                        tok = env._frame_token()
-                        env._cam.run_threaded(steer, throttle, brake)
-                        if not env._wait_new_frame(tok, 2.0):
-                            dropped += 1
-                        if int(steps_ep * 2) != int((steps_ep - 1) * 2):
-                            print(f"[bc][eval] ep{ep_index} {steps_ep} 帧 "
-                                  f"cte'={tele.get('cte')}")
-                    continue
+                        kt.poll(dt)
+                        if kt.quit:
+                            break
+                        steer, throttle, brake = kt.action()
+                        if "r" in getattr(kt, "last_keys", ""):
+                            # 新局:r 键复位(带 spawn),本帧不入数据
+                            write_episode_npz(out_dir, buf)
+                            if len(buf):
+                                ep_files.append(f"bc_{buf.ep_id:05d}.npz")
+                                ep_records.append({"ep": buf.ep_id, "frames": len(buf)})
+                            ep_index += 1
+                            buf = EpisodeBuffer(ep_index)
+                            prev_a = (0.0, 0.0)
+                            frames_ep = 0
+                            info = do_reset(ep_index)
+                            spawn_points.append({"ep": ep_index,
+                                                 "pos": [round(float(x), 3) for x in info["pos"][:2]],
+                                                 "cfg": dict(spawn_base) if has_spawn else None,
+                                                 "seed": (int(args.spawn_seed) + ep_index) if has_spawn else None})
+                            obs_image, _, _ = snap_obs()
+                            print(f"[bc] ep{ep_index} 新局复位(mode={info.get('rl/reset_mode')})")
+                            kt.last_keys = ""
+                            continue
 
-                # 记录 obs_k → a_k(观测→动作配对;label 为本循环读到的动作)
-                fid = tele.get("frame_id")
-                svec = env.state_vector(prev_action=prev_a)
-                buf.add(obs_image if obs_image is not None else np.zeros((120, 160, 3), np.uint8),
-                        svec, (steer, throttle, brake), tele, fid,
-                        time.perf_counter() - t_start)
-                all_steer.append(steer)
-                all_thr.append(throttle)
-                all_brake.append(brake)
-                if len(buf) % 40 == 0:  # 全局 img std 抽样(每 40 帧)
-                    img_std_samples.append(float(np.asarray(obs_image, dtype=float).std()))
-                frames_ep += 1
-                total_frames = len(all_steer)
+                    tele = dict(getattr(env._cam, "info", {}) or {})
+                    # 记录 obs_k → a_k(观测→动作配对;label 为本循环读到的动作)
+                    fid = tele.get("frame_id")
+                    svec = env.state_vector(prev_action=prev_a)
+                    buf.add(obs_image if obs_image is not None else np.zeros((120, 160, 3), np.uint8),
+                            svec, (steer, throttle, brake), tele, fid,
+                            time.perf_counter() - t_start)
+                    all_steer.append(steer)
+                    all_thr.append(throttle)
+                    all_brake.append(brake)
+                    if len(buf) % 40 == 0:
+                        img_std_samples.append(float(np.asarray(obs_image, dtype=float).std()))
+                    frames_ep += 1
+                    total_frames = len(all_steer)
 
-                # 喂动作 → 等下一帧
-                tok = env._frame_token()
-                env._cam.run_threaded(steer, throttle, brake)
-                if not env._wait_new_frame(tok, 2.0):
-                    dropped += 1
-                if not env.sim_connected:
-                    disconnects += 1
-                prev_a = (steer, throttle)
-                obs_image, _, _ = snap_obs()  # 下一循环的 obs_k(含 prev=本次动作)
+                    tok = env._frame_token()
+                    env._cam.run_threaded(steer, throttle, brake)
+                    if not env._wait_new_frame(tok, 2.0):
+                        dropped += 1
+                    if not env.sim_connected:
+                        disconnects += 1
+                    prev_a = (steer, throttle)
+                    obs_image, _, _ = snap_obs()
 
-                if args.eval_mode:
-                    pass
-                elif args.auto_episode_frames and frames_ep >= args.auto_episode_frames:
-                    write_episode_npz(out_dir, buf)
-                    if len(buf):
-                        ep_files.append(f"bc_{buf.ep_id:05d}.npz")
-                        ep_records.append({"ep": buf.ep_id, "frames": len(buf)})
-                    ep_index += 1
-                    buf = EpisodeBuffer(ep_index)
-                    frames_ep = 0
-                if args.max_frames and total_frames >= args.max_frames:
-                    break
-                if args.script and int(elapsed * 2) != int((elapsed - dt) * 2):
-                    print(f"[bc] {elapsed:5.1f}s/{args.duration}s 帧={total_frames} "
-                          f"ep={ep_index} drop={dropped}")
+                    if args.auto_episode_frames and frames_ep >= args.auto_episode_frames:
+                        write_episode_npz(out_dir, buf)
+                        if len(buf):
+                            ep_files.append(f"bc_{buf.ep_id:05d}.npz")
+                            ep_records.append({"ep": buf.ep_id, "frames": len(buf)})
+                        ep_index += 1
+                        buf = EpisodeBuffer(ep_index)
+                        frames_ep = 0
+                    if args.max_frames and total_frames >= args.max_frames:
+                        break
+                    if args.script and int(elapsed * 2) != int((elapsed - dt) * 2):
+                        print(f"[bc] {elapsed:5.1f}s/{args.duration}s 帧={total_frames} "
+                              f"ep={ep_index} drop={dropped}")
     finally:
         write_episode_npz(out_dir, buf)
         if len(buf):
             ep_files.append(f"bc_{buf.ep_id:05d}.npz")
             ep_records.append({"ep": buf.ep_id, "frames": len(buf)})
+        if eval_fh is not None:
+            try:
+                eval_fh.flush()
+                eval_fh.close()
+            except Exception:
+                pass
         env.close()
         if proc is not None:
             stop_sim(proc=proc)
 
     n = len(all_steer)
     if args.eval_mode:
-        if eval_fh is not None:
-            eval_fh.flush(); eval_fh.close()
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump({"mode": "eval", "args": vars(args), "episodes": ep_records,
-                       "anchor": args.cte_anchor,
+                       "anchor": args.cte_anchor, "cte_unit": "m",
+                       "contract": env.contract.to_dict(),
+                       "spawn_points": spawn_points,
                        "eval_seed_base": args.eval_seed_base,
                        "wall_s": round(time.perf_counter() - t_start, 1)},
                       f, ensure_ascii=False, indent=2)

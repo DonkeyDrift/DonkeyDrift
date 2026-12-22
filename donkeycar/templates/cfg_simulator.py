@@ -31,6 +31,9 @@ MAX_LOOPS = None        # the vehicle loop can abort after this many iterations,
 
 #CAMERA
 CAMERA_TYPE = "MOCK"   # (PICAM|WEBCAM|CVCAM|CSIC|V4L|D435|MOCK|IMAGE_LIST)
+# 注（M5 S0 口径说明）：本模板未设 TRAINING_IMAGE_SIZE，车端模型尺寸回退 IMAGE_W×IMAGE_H=320×240；
+# 而 RL 研究链（DonkeyDriftEnv / PolicyContract 默认）模型输入为 160×120、策略 dt=0.05s(20Hz)。
+# RL 策略部署时以模型内嵌 PolicyContract / 模型实际输入 shape 为准，勿与本模板 320×240 混用。
 IMAGE_W = 320           # 全链路原生 320x240（采集/tub/训练/推理/预览同分辨率）
 IMAGE_H = 240
 IMAGE_DEPTH = 3         # default RGB=3, make 1 for mono

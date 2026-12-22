@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""M4 D1.2:人驾行车线提取(bc_data_web1_clean → node→offset 表)+ D1.3 硬门。
+"""人驾行车线提取(v2:M5 S0 单位修正版,node→offset 表,M=RC 米)+ 硬门。
 
-流程:每帧 pos → 最近 node(时序连续窗 ±32,局边界全搜;见
-donkeydrifter/rl/driveline.py)→ 每 node 收集该帧 sim cte 的中位数 →
-循环平滑(窗 5,忽略缺失)→ 缺 node 环形线性插值 → offsets 表。
+流程:每帧 pos(M 尺度)→ 最近 node(时序连续窗 ±32,局边界全搜;见
+donkeydrifter/rl/driveline.py)→ 每 node 收集该帧 **cte_m = cte_raw × M_PER_W**
+(精确 ×1/8,M 单位)的中位数 → 循环平滑(窗 5,忽略缺失)→ 缺 node 环形线性插值
+→ offsets 表(M 单位,符号与 sim 原始 cte 一致)。
 
-硬门(D1.3,不过不许进 D2):人驾数据重锚后 |cte'|>2 占比 <10% 且
-mean|cte'|<1.0(米制)。不达标退出码 1。
+**单位真相(S0 修正,推翻 v1 的 gain≈−8.114 拟合口径)**:
+sim 原始 cte 用未缩放的 tm.position 计算(CarPath.GetCrossTrackErr),单位是
+**世界单位 W**;遥测 pos 是 tm.position/8(尺度 M)。1 M = 8 W 是**精确常数**。
+v1 拿 M 尺度 pos 拟合 W 尺度 cte 得 gain≈−8.1136 再回除,导致:
+  ① center 与 line 两模式 env 的 cte 尺度相差 ~8 倍(center 为 W,line 为 M 且反号);
+  ② 课程 lateral_offset 按 W 传参而 docstring 写米(M),实际出生偏移比标称小 8 倍。
+S0 统一 env 输出 cte 为 M(center 与 line 均为 M),lateral 课程以 M 输入后 ×8 转 W。
 
-**单位真相(2026-11-03 实测,推翻订单事实 4 的隐含假设,已按纪律上报)**:
-sim 自报 cte **不是米**——对账拟合 `cte_sim = gain × signed_d(米)`,
-gain = **−8.119**(R²=0.993,残差 p50 0.05m;决定性实验:spawn lateral=0 时
-sim cte≈0 → 锚同源,纯单位增益)。因此本脚本:①拟合 gain 并落档;
-②**offsets 表与重锚后 cte' 全部以米为单位**;③M4 env 全链(reward/截断/obs)
-统一 cte_m = cte_sim / gain,cte_limit 参数自此为米。
+自检与硬门(不过退出码 1):
+1. 尺度自检:|cte_m| 与「pos 到最近中心线节点距离(M)」的比值中位数须 ∈ [0.80, 1.10]
+   (实测 ~0.98;若输入 cte 已是 M 或尺度不对,比值会掉到 ~0.125 或涨到 ~8);
+2. D1.3 锚定后分布门:|cte'|>2(M) 占比 <10% 且 mean|cte'|<1.0(M)。
 
-产出:docs/arch/rl-m4-driveline.json
-    {total_nodes, cte_unit_gain, offsets(米): [...], coverage, gate(米制), ...}
+产出:docs/arch/rl-m4-driveline.json(format_version=2, cte_to_m=0.125, cte_units='m')
 """
 
 from __future__ import annotations
@@ -38,14 +41,15 @@ sys.path[:] = [p for p in sys.path
 
 from donkeydrifter.rl.bc_data import load_dataset  # noqa: E402
 from donkeydrifter.rl.driveline import (  # noqa: E402
-    circular_smooth, driveline_gate, interpolate_missing, nearest_node_seq,
-    reanchor_cte,
+    DRIVELINE_FORMAT_VERSION, circular_smooth, driveline_gate, interpolate_missing,
+    nearest_node_seq, reanchor_cte,
 )
+from donkeydrifter.rl.units import M_PER_W, W_PER_M  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CENTERLINE_DEFAULT = os.path.join(REPO_ROOT, "docs", "arch", "rl-m4-centerline.json")
 OUT_DEFAULT = os.path.join(REPO_ROOT, "docs", "arch", "rl-m4-driveline.json")
-COL_CTE = META_CTE = 8  # META_COLUMNS.index("cte")
+COL_CTE = 8  # META_COLUMNS.index("cte")
 
 
 def main():
@@ -73,24 +77,26 @@ def main():
 
     nodes = nearest_node_seq(pos, centerline, window=args.window, ep_ids=ep_ids)
 
-    # 单位对账:cte_sim = gain × signed_d(米),过原点最小二乘(见模块 docstring)
-    tang = np.zeros_like(np.asarray(centerline, dtype=float))
-    cl = np.asarray(centerline, dtype=float)
-    for i in range(n_nodes):
-        t = cl[(i + 1) % n_nodes] - cl[(i - 1) % n_nodes]
-        tang[i] = t / (np.linalg.norm(t) + 1e-9)
-    nd_here = nodes
-    d_vec = pos - cl[nd_here]
-    signed = d_vec[:, 0] * (-tang[nd_here][:, 2]) + d_vec[:, 2] * tang[nd_here][:, 0]
-    gain = float(np.sum(cte * signed) / max(np.sum(signed * signed), 1e-9))
-    # 拟合质量(R²)与增益合理性门(量级应 ~-8;偏离 = 数据/几何异常)
-    pred = gain * signed
-    r2 = 1 - ((cte - pred) ** 2).sum() / ((cte - cte.mean()) ** 2).sum()
-    print(f"[driveline] 单位对账: cte_sim = {gain:.3f} × signed_d(m), R²={r2:.4f}")
-    if not (0.3 < abs(gain) < 30 and r2 > 0.95):
-        raise SystemExit(f"[driveline] 增益/拟合异常(gain={gain:.3f}, R²={r2:.4f})——"
-                         "几何或数据有问题,禁止继续")
-    cte_m = cte / gain  # 米制(sim 原始 → 米)
+    # S0 精确尺度换算:sim 原始 cte(W) × M_PER_W = cte_m(M),符号不变
+    cte_m = cte * M_PER_W
+    # 几何尺度自检:cte_m 为到中心线的垂直偏移(M),dmin_m 为 pos 到最近离散
+    # 中心线节点的欧氏距离(M;pos 与 centerline 同为 M 尺度),理论 |cte_m| ≤ dmin_m
+    # 且接近 1。若误把已 M 的 cte 再除 8,比值会掉到 ~0.12;若漏除 8 则 ~7.8。
+    cl_arr = np.asarray(centerline, dtype=float)
+    dmin = np.empty(len(pos), dtype=float)
+    for s in range(0, len(pos), 1024):
+        chunk = pos[s:s + 1024][:, [0, 2]]
+        d2 = ((chunk[:, None, :] - cl_arr[None, :, [0, 2]]) ** 2).sum(-1)
+        dmin[s:s + len(chunk)] = np.sqrt(d2.min(axis=1))
+    valid_ratio = (np.abs(cte_m) > 0.05) & (dmin > 1e-3)
+    scale_ratio = float(np.median(np.abs(cte_m[valid_ratio]) / dmin[valid_ratio])) \
+        if valid_ratio.any() else float("nan")
+    print(f"[driveline] 尺度自检: median(|cte_m| / dmin_pos_m) = {scale_ratio:.4f} "
+          f"(期望 [0.80, 1.10];旧 W/M 混尺度时为 {scale_ratio * 8:.3f})")
+    if not (0.80 <= scale_ratio <= 1.10):
+        raise SystemExit(
+            f"[driveline] cte 与 pos 尺度自检未过(ratio={scale_ratio:.4f})——"
+            "输入 cte 尺度异常,拒绝生成锚文件")
 
     # 每 node 收集 **米制** cte → 中位数
     per_node: dict[int, list] = {}
@@ -118,11 +124,17 @@ def main():
           f"mean|cte'|={gate['mean_abs_cte']:.3f} → 门 {'PASS' if gate['pass'] else 'FAIL'}")
 
     out = {
+        "format_version": DRIVELINE_FORMAT_VERSION,
         "total_nodes": n_nodes,
-        "cte_unit_gain": round(gain, 4),
-        "cte_units": "sim 原始 cte 为增益单位;本文件 offsets 与重锚 cte' 均为米;"
-                     "env 侧统一 cte_m = cte_sim / gain",
-        "fit_r2": round(r2, 4),
+        "cte_to_m": M_PER_W,
+        "w_per_m": W_PER_M,
+        "cte_units": "m",
+        "cte_rule": "cte_m(=env 输出 cte)= cte_raw_sim * (1/8);line 模式再减 offsets[node];"
+                    "offsets 单位 m(RC 米),符号与 sim 原始 cte 一致(正 = right=Cross(up,tangent))",
+        "scale_self_check": {
+            "median_abs_cte_m_over_dmin_pos_m": round(scale_ratio, 4),
+            "expected_band": [0.80, 1.10],
+        },
         "offsets": [round(float(x), 4) for x in offsets],
         "coverage": {"nodes_covered": covered,
                      "frames": int(len(pos)),

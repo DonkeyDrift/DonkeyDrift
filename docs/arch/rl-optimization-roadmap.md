@@ -1,5 +1,19 @@
 # DonkeyDrift RL 优化路线图(M4 收口 → M5 双主线)
 
+> **⚠ 2026-12-23 M5 S0 口径修订（优先阅读）**：S0 已在分支 `feat/rl-m5-distill` 完成，详见
+> **[rl-m5-s0-contract-report.md](rl-m5-s0-contract-report.md)**。本文件下列历史条目被 S0 证据修订：
+> - **A.3 `gain −8.114` 自查已闭环**：根因是 `pos` 被 sim 除了 8（M 尺度）而 `cte` 未除（W 尺度），v1 拟合出
+>   `gain≈-8.1136` 再回除造成 `center`(W) 与 `line`(M) 尺度差 8 倍且反号；课程 `lateral`（标称米）按 W 透传又缩水 8 倍，
+>   M4 `±1.8` 实际只偏移 `±0.225 M` 且全部落在 0.5 M 死区内。现已统一为 `cte` 输出恒为 **M(RC 米)**（精确 `×1/8`），
+>   课程 `lateral`（M）内部 `×8` 转 W，v1 锚文件显式拒用。M4 D2 畸变走廊上的结果不宜直接外推。
+> - **C.10 真车控制频率定档**：策略决策周期已定 **`control_dt_s = 0.05s`（20Hz，`frame_skip=1`）** 并写入 `PolicyContract`
+>   （zip 内嵌 + sidecar 强校验）；`DRIVE_LOOP_HZ` 属执行环频率，后续用 Action-Chunk 时间插值解耦。
+> - **β / μ=25° / 人驾基线工具**：`vel` 已证实为**车身局部系速度(M/s)**、旧 `β=wrap(yaw+180−atan2(vel_x,vel_z))` 公式错误，
+>   `μ=25°` 标定作废；`dt_s` 已改为物理步长（原为墙钟 ~9ms）；async `reset` 不解 `viewer.over` 锁存导致首帧误终止已修；
+>   人驾基线录制/打分格式错配与漏 sim `terminated` 已修通。sim 侧 `max_cte` 默认 8 W = 1.0 M（W 尺度）与 env `cte_limit`（M）
+>   需在 S1 成对预注册。
+> - 策略契约 `obs_layout="state16_v2"`（修正 `cte`/`forward_vel`/`gyro(rad/s)` 尺度）与旧 16 维权重不可混用评测。
+
 - 日期:2026-11-09 · 制定:方案/验收方(ZCode)· 依据:M1–M4 全部实测证据
 - 状态基线:main @ 1272f1a0(M3 已合入)+ feat/rl-m4(D1/D1.5/D3 工具、D2 三种子已训;
   **held-out 门判定与人驾基线未跑**)

@@ -1,0 +1,66 @@
+{
+  "sim_app": "/Users/hwp/Dev/DKC/sdsandbox/build/donkey_sim.app",
+  "port": 9553,
+  "recorded_at": "2026-12-23 00:12:57",
+  "checks": {
+    "A_lateral_cte_pos_scale": {
+      "pass": true,
+      "slope_cte_w_per_lat_w": [
+        1.0,
+        0.99991,
+        0.96987,
+        0.997,
+        0.98868,
+        0.99777,
+        0.96747,
+        0.99548,
+        0.97922,
+        0.96404,
+        0.98806,
+        0.97662
+      ],
+      "slope_pos_m_per_lat_w_median": 0.12364,
+      "expected_pos_m_per_lat_w": 0.125,
+      "corr_lat_vs_cte_min": 0.999829,
+      "max_abs_env_cte_m_minus_raw_over_8": 0.0
+    },
+    "B_state_vector_raw_vs_env_identical": {
+      "pass": true,
+      "max_abs_diff": 0.0
+    },
+    "C_physical_dt_vs_wall_clock": {
+      "pass": true,
+      "dt_s_unique": [
+        0.05
+      ],
+      "wall_step_elapsed_s_median": 0.00907,
+      "speed_over_dpos_per_sim_dt_median": 1.0253
+    },
+    "D_vel_body_frame_and_beta_crosscheck": {
+      "pass": true,
+      "world_vel_vs_dpos_cos_median": 1.0,
+      "vel_local_angle_abs_median_deg": 0.2535,
+      "beta_vel_vs_beta_dpos_abs_diff_p50_deg": 0.144,
+      "beta_vel_vs_beta_dpos_abs_diff_p90_deg": 1.083
+    },
+    "E_curriculum_lateral_m_and_heading": {
+      "pass": true,
+      "pair_slope_actual_cte_m_vs_requested_m": 0.9981,
+      "pair_abs_err_m_median": 0.0016,
+      "pair_abs_err_m_mean": 0.0044,
+      "heading_noise_8deg_offsets_min_max": [
+        -7.58,
+        7.97
+      ],
+      "heading_pos_count": 21,
+      "heading_neg_count": 17
+    },
+    "F_line_anchor_v2_and_contract": {
+      "pass": true,
+      "steps_executed": 20,
+      "last_cte_m": -0.2423,
+      "anchor_format_version": 2
+    }
+  },
+  "all_pass": true
+}

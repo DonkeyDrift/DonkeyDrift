@@ -37,7 +37,9 @@ sys.path[:] = [p for p in sys.path
                if os.path.abspath(p or os.getcwd()) != _SCRIPTS_DIR]
 
 from donkeydrifter.rl import DonkeyDriftEnv  # noqa: E402
+from donkeydrifter.rl.contract import PolicyContract  # noqa: E402
 from donkeydrifter.rl.curriculum import CurriculumConfig, SpawnCurriculum  # noqa: E402
+from donkeydrifter.rl.driveline import load_cte_anchor  # noqa: E402
 from donkeydrifter.rl.rewards import DecomposedRewardWrapper, RewardConfig  # noqa: E402
 
 DEFAULT_SIM_APP = "/Users/hwp/Dev/DKC/sdsandbox/build/donkey_sim.app"
@@ -49,12 +51,17 @@ def evaluate(model_path: str, sim_app: str, port: int, episodes: int,
              cte_limit: float, label: str, anchor_path=None) -> dict:
     from stable_baselines3 import PPO
 
-    anchor_cfg = None
-    if anchor_path:
-        with open(anchor_path, encoding="utf-8") as f:
-            doc = json.load(f)
-        anchor_cfg = {"mode": "line", "offsets": doc["offsets"],
-                      "cte_unit_gain": doc["cte_unit_gain"]}
+    anchor_cfg = load_cte_anchor(anchor_path) if anchor_path else None
+    # 契约强约束:被评 zip 内嵌契约时,dt 与观测布局必须与评测环境一致(防 0.05 训的模型
+    # 拿到 0.02 环评测);legacy 无契约 zip 按显式 --time-step 构造临时契约并记录来源。
+    embedded_contract = PolicyContract.read_from_model(model_path)
+    contract_source = "model_zip" if embedded_contract is not None else "cli_default_legacy"
+    if embedded_contract is not None:
+        embedded_contract.validate_sim_stepping(True, time_step, 1)
+        embedded_contract.validate_obs_layout_for_mode("state")
+        contract = embedded_contract
+    else:
+        contract = PolicyContract(control_dt_s=time_step, obs_layout="state16_v2")
     model = PPO.load(model_path, device="cpu")
     proc = launch_sim(sim_app, port=port, headless=True,
                       log_path=os.path.join(REPO_ROOT, "outputs",
@@ -64,6 +71,7 @@ def evaluate(model_path: str, sim_app: str, port: int, episodes: int,
                          cte_limit=cte_limit, max_episode_steps=max_steps,
                          spawn_curriculum=SpawnCurriculum(CurriculumConfig(
                              seed=spawn_seed_base)), cte_anchor=anchor_cfg,
+                         contract=contract,
                          connect_timeout_s=90.0, name=f"eval-{label}")
     episodes_out = []
     try:
@@ -124,8 +132,9 @@ def evaluate(model_path: str, sim_app: str, port: int, episodes: int,
     return {"label": label, "model": os.path.abspath(model_path),
             "anchor": {"mode": "line" if anchor_cfg else "center",
                        "source": anchor_path,
-                       "cte_unit_gain": (anchor_cfg or {}).get("cte_unit_gain"),
-                       "cte_limit": cte_limit},
+                       "cte_unit": "m", "m_per_w": 0.125,
+                       "cte_limit": cte_limit, "cte_limit_unit": "m"},
+            "contract": contract.to_dict(), "contract_source": contract_source,
             "port": port, "episodes_detail": episodes_out, "summary": summary}
 
 

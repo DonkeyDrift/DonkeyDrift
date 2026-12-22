@@ -31,6 +31,7 @@ import statistics
 import sys
 import time
 import traceback
+from typing import Optional
 
 _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _SCRIPTS_DIR)
@@ -48,7 +49,9 @@ import numpy as np  # noqa: E402
 import gymnasium as gym  # noqa: E402
 
 from donkeydrifter.rl import DonkeyDriftEnv  # noqa: E402
+from donkeydrifter.rl.contract import DEFAULT_CONTRACT, PolicyContract  # noqa: E402
 from donkeydrifter.rl.curriculum import CurriculumConfig, SpawnCurriculum  # noqa: E402
+from donkeydrifter.rl.driveline import load_cte_anchor  # noqa: E402
 from donkeydrifter.rl.rewards import DecomposedRewardWrapper, RewardConfig  # noqa: E402
 
 DEFAULT_SIM_APP = "/Users/hwp/Dev/DKC/sdsandbox/build/donkey_sim.app"
@@ -232,7 +235,9 @@ class EvalGate:
 
     def __init__(self, sim_app: str, port: int, time_step: float,
                  episodes: int, run_dir: str, max_episode_steps: int,
-                 curriculum_seed_offset: int = 5000):
+                 curriculum_seed_offset: int = 5000,
+                 contract: Optional[PolicyContract] = None,
+                 cte_anchor: Optional[dict] = None):
         self.sim_app = sim_app
         self.port = port
         self.time_step = time_step
@@ -240,6 +245,8 @@ class EvalGate:
         self.run_dir = run_dir
         self.max_episode_steps = max_episode_steps
         self.seed_offset = curriculum_seed_offset
+        self.contract = contract
+        self.cte_anchor = cte_anchor
         self.best = float("-inf")
         self.history: list = []
 
@@ -251,6 +258,7 @@ class EvalGate:
                              cte_limit=2.0, max_episode_steps=self.max_episode_steps,
                              spawn_curriculum=SpawnCurriculum(CurriculumConfig(
                                  seed=self.seed_offset + num_timesteps)),
+                             cte_anchor=self.cte_anchor, contract=self.contract,
                              connect_timeout_s=90.0, name="rl-evalgate")
         rews = []
         try:
@@ -286,7 +294,8 @@ class EvalGate:
               f"{'独立快照 ' + snap_name if improved else '未过门'}", flush=True)
 
 
-def calibration_gate(sim_app: str, port: int, run_dir: str, time_step: float) -> dict:
+def calibration_gate(sim_app: str, port: int, run_dir: str, time_step: float,
+                     contract: Optional[PolicyContract] = None) -> dict:
     """弱版校准闸:straight demo 过 env+reward,累计 >0 且分量符号正确。
 
     ⚠ reset 必须带 spawn 字段(2026-11-02 实测):sync 下**裸 reset_car**
@@ -298,6 +307,7 @@ def calibration_gate(sim_app: str, port: int, run_dir: str, time_step: float) ->
                       log_path=os.path.join(OUT_ROOT, f"sim_gate_{port}.log"))
     env = DonkeyDriftEnv(sim_port=port, sim_path="remote", obs_mode="state",
                          img_enc="none", sync_mode=True, sync_time_step=time_step,
+                         contract=contract,
                          connect_timeout_s=90.0, name="rl-gate")
     try:
         wrapped = DecomposedRewardWrapper(env, cfg=_reward_cfg())
@@ -348,19 +358,20 @@ def main():
                     help="PPO 学习率;默认 1e-4(3e-4 过热发散铁律)")
     ap.add_argument("--run-name", default="rl_m2_smoke", help="tb/输出目录隔离名")
     ap.add_argument("--seed", type=int, default=7)
-    ap.add_argument("--time-step", type=float, default=0.05, help="sync 步长(0.05/0.02)")
+    ap.add_argument("--time-step", type=float, default=DEFAULT_CONTRACT.control_dt_s,
+                    help="sync 步长/策略控制周期 dt(默认 0.05=20Hz;须为物理 tick 0.01 的整数倍)")
     ap.add_argument("--resume", default=None, help="续训模型路径(不带 .zip,SB3 自动补)")
     ap.add_argument("--max-episode-steps", type=int, default=2000)
     ap.add_argument("--eval-every", type=int, default=50_000)
     ap.add_argument("--gate-episodes", type=int, default=3)
     ap.add_argument("--curriculum-lateral", type=float, default=1.0,
-                    help="出生横向 ± 幅度(米,占位超参非标定)")
+                    help="出生横向 ± 幅度(RC 米 M;内部 ×8 转 sim lateral_offset 的 W 单位)")
     ap.add_argument("--curriculum-heading", type=float, default=8.0,
-                    help="出生朝向噪声上限(度,占位超参非标定)")
+                    help="出生朝向噪声幅度(度;sim 按 seed 均匀抽 ±heading)")
     ap.add_argument("--skip-gate", action="store_true", help="跳过收尾校准闸")
     ap.add_argument("--cte-anchor", default=None,
-                    help="M4:行车线锚 json(rl-m4-driveline.json);缺省=center(M3 口径)。"
-                         "口径红线:训练与评测的 anchor 必须一致且显式记录")
+                    help="行车线锚 v2 json(rl-m4-driveline.json,format_version=2);缺省=center。"
+                         "口径红线:训练与评测的 anchor 必须一致;两模式 cte 均为 M(RC 米)")
     ap.add_argument("--kl-monitor", action="store_true",
                     help="M3 D3:KL(policy‖BC) 只监控不进损失(默认 off;参照 = --resume)")
     ap.add_argument("--kl-every", type=int, default=1000)
@@ -370,9 +381,27 @@ def main():
     from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
     from stable_baselines3.common.vec_env import DummyVecEnv
 
+    # 契约与锚预检:必须在拉起 sim / 建 run 目录之前完成,参数非法直接退出不留孤儿进程
+    try:
+        contract = PolicyContract(
+            control_dt_s=args.time_step,
+            image_width=DEFAULT_CONTRACT.image_width,
+            image_height=DEFAULT_CONTRACT.image_height,
+            obs_layout="state16_v2")
+        contract.validate_sim_stepping(True, args.time_step, 1)
+        anchor_cfg = load_cte_anchor(args.cte_anchor) if args.cte_anchor else None
+        if args.resume:
+            resume_contract = PolicyContract.read_from_model(args.resume)
+            if resume_contract is not None:
+                resume_contract.assert_matches(contract, context="--resume 模型契约")
+    except (ValueError, FileNotFoundError) as e:
+        print(f"[train] 契约/锚预检失败(未启动 sim): {e}", file=sys.stderr, flush=True)
+        sys.exit(2)
+
     run_dir = os.path.join(OUT_ROOT, "rl_runs", args.run_name)
     os.makedirs(run_dir, exist_ok=True)
-    print(f"[train] run_dir={run_dir} lr={args.lr} 新增步数={args.steps}", flush=True)
+    print(f"[train] run_dir={run_dir} lr={args.lr} 新增步数={args.steps} "
+          f"dt={contract.control_dt_s}s({contract.control_hz:.0f}Hz)", flush=True)
 
     curriculum = SpawnCurriculum(CurriculumConfig(
         lateral=args.curriculum_lateral, heading=args.curriculum_heading,
@@ -380,26 +409,20 @@ def main():
     sim_proc = launch_sim(args.sim_app, port=args.port, headless=True,
                           log_path=os.path.join(OUT_ROOT, f"sim_train_{args.port}.log"))
 
-    anchor_cfg = None
-    if args.cte_anchor:
-        with open(args.cte_anchor, encoding="utf-8") as f:
-            doc = json.load(f)
-        anchor_cfg = {"mode": "line", "offsets": doc["offsets"],
-                      "cte_unit_gain": doc["cte_unit_gain"]}
-
     def _make_env():
         env = DonkeyDriftEnv(
             sim_port=args.port, sim_path="remote", obs_mode="state", img_enc="none",
             sync_mode=True, sync_time_step=args.time_step,
             cte_limit=2.0, max_episode_steps=args.max_episode_steps,
-            spawn_curriculum=curriculum, cte_anchor=anchor_cfg,
+            spawn_curriculum=curriculum, cte_anchor=anchor_cfg, contract=contract,
             connect_timeout_s=90.0, frame_wait_timeout_s=2.0, name=f"rl-{args.run_name}")
         return ComponentLogger(DecomposedRewardWrapper(env, cfg=_reward_cfg()),
                                log_path=os.path.join(run_dir, "components.jsonl"))
 
     vec = DummyVecEnv([_make_env])
     eval_gate = EvalGate(args.sim_app, args.port + 4, args.time_step,
-                         args.gate_episodes, run_dir, args.max_episode_steps)
+                         args.gate_episodes, run_dir, args.max_episode_steps,
+                         contract=contract, cte_anchor=anchor_cfg)
     liveness = LivenessMonitor(env_ref=lambda: vec.envs[0].unwrapped,
                                check_interval_s=5.0)
 
@@ -472,20 +495,22 @@ def main():
 
         final = os.path.join(run_dir, "final_model")
         model.save(final)
+        contract.attach_to_sb3_zip(final)
         fps = model.num_timesteps / max(wall, 1e-6)
         meta = {"run_name": args.run_name, "new_steps": args.steps,
                 "total_timesteps": model.num_timesteps, "lr": args.lr,
                 "seed": args.seed, "time_step": args.time_step,
+                "contract": contract.to_dict(),
                 "wall_s": round(wall, 1), "steps_per_s_incl_updates": round(fps, 1),
                 "sb3": __import__("stable_baselines3").__version__,
                 "torch": __import__("torch").__version__,
                 "reward_cfg": str(_reward_cfg()),
                 "anchor": {"mode": "line" if anchor_cfg else "center",
                            "source": args.cte_anchor,
-                           "cte_unit_gain": (anchor_cfg or {}).get("cte_unit_gain"),
+                           "cte_unit": "m", "m_per_w": 0.125,
                            "cte_limit_m": 2.0},
-                "curriculum": {"lateral": args.curriculum_lateral,
-                               "heading": args.curriculum_heading, "seed": args.seed},
+                "curriculum": {"lateral_m": args.curriculum_lateral,
+                               "heading_deg": args.curriculum_heading, "seed": args.seed},
                 "finished_at": time.strftime("%F %T")}
         with open(os.path.join(run_dir, "train_meta.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False, indent=2)
@@ -493,7 +518,8 @@ def main():
               f"= {fps:.1f} 步/s(含更新)→ {final}", flush=True)
 
         if not args.skip_gate:
-            calibration_gate(args.sim_app, args.port + 5, run_dir, args.time_step)
+            calibration_gate(args.sim_app, args.port + 5, run_dir, args.time_step,
+                             contract=contract)
     finally:
         # 收尾:优雅 close(带超时)→ sim 按子进程/端口清(纪律红线,零 pkill)
         try:
@@ -503,6 +529,14 @@ def main():
         if kl_mon is not None:
             kl_mon.close()
         stop_sim(proc=sim_proc, port=args.port)
+        # 兜底为 run_dir 下全部导出/快照/ckpt/crash zip 补齐契约(幂等替换)
+        for root_dir, _dirs, files in os.walk(run_dir):
+            for fname in files:
+                if fname.endswith(".zip"):
+                    try:
+                        contract.attach_to_sb3_zip(os.path.join(root_dir, fname))
+                    except Exception as ce:
+                        print(f"[train] 写契约失败 {fname}(忽略): {ce}", flush=True)
     sys.exit(exit_code)
 
 

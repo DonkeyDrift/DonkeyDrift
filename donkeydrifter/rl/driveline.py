@@ -21,10 +21,15 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .units import M_PER_W
+
 __all__ = [
     "nearest_node_seq", "circular_smooth", "interpolate_missing",
-    "reanchor_cte", "load_driveline", "driveline_gate",
+    "reanchor_cte", "load_driveline", "driveline_gate", "load_cte_anchor",
+    "DRIVELINE_FORMAT_VERSION",
 ]
+
+DRIVELINE_FORMAT_VERSION = 2
 
 
 def nearest_node_seq(pos: Sequence[Sequence[float]], centerline: Sequence[Sequence[float]],
@@ -104,6 +109,39 @@ def load_driveline(path: str) -> np.ndarray:
     with open(path, encoding="utf-8") as f:
         d = json.load(f)
     return np.asarray(d["offsets"], dtype=float)
+
+
+def load_cte_anchor(source) -> Optional[dict]:
+    """加载 v2 行车线锚为 DonkeyDriftEnv cte_anchor 字典(M 尺度)。
+
+    接受 JSON 文件路径或已解析 dict。显式拒绝 v1 文件(含 cte_unit_gain):
+    v1 用 pos(M 尺度)拟合 W 尺度 cte 得到 gain≈-8.1136 再回除,造成单位/符号
+    双重扭曲;新格式以精确常数 M_PER_W(=1/8)将 sim 原始 cte(W)换算为 M,
+    offsets 亦为 M 单位、符号与 sim cte 一致。
+    返回 None 表示 center 锚(source 为 None / "center" / {"mode":"center"})。
+    """
+    if source is None or source == "" or source == "center":
+        return None
+    if isinstance(source, dict):
+        doc = dict(source)
+    else:
+        with open(source, encoding="utf-8") as f:
+            doc = json.load(f)
+    if doc.get("mode") == "center":
+        return None
+    if "cte_unit_gain" in doc and doc.get("format_version") != DRIVELINE_FORMAT_VERSION:
+        raise ValueError(
+            "检测到 v1 旧口径行车线文件(含 cte_unit_gain):该格式误用 pos 拟合 gain, "
+            "尺度/符号与 S0 统一口径不兼容。请重新运行 scripts/rl_driveline_extract.py "
+            "生成 format_version=2(cte_units='m')文件。")
+    offsets = [float(x) for x in doc["offsets"]]
+    if len(offsets) < 2 or any(not math.isfinite(x) for x in offsets):
+        raise ValueError("行车线 offsets 须为至少 2 个有限数值(M 单位)")
+    scale = float(doc.get("cte_to_m", M_PER_W))
+    if abs(scale - M_PER_W) > 1e-12:
+        raise ValueError(f"行车线 cte_to_m={scale} 异常,期望精确 {M_PER_W}(W→M)")
+    return {"mode": "line", "offsets": offsets, "cte_to_m": M_PER_W,
+            "format_version": DRIVELINE_FORMAT_VERSION}
 
 
 def driveline_gate(cte_reanchored: Sequence[float]) -> Dict[str, object]:

@@ -98,13 +98,14 @@ def test_progress_node_wraparound():
 
 
 def test_progress_no_active_node_falls_back_to_displacement():
-    prev = _info(pos=(0.0, 0.0, 0.0))
-    cur = _info(pos=(1.0, 0.0, 0.0), vel=(3.0, 0.0, 0.0))
+    # 车头朝 +X(yaw=90°,局部前向 vel_z=3 沿 +X;vel_x 是右向即 -Z 横向分量=0)
+    prev = _info(pos=(0.0, 0.0, 0.0), car=(0.0, 0.0, 90.0))
+    cur = _info(pos=(1.0, 0.0, 0.0), vel=(0.0, 0.0, 3.0), car=(0.0, 0.0, 90.0))
     _, c = reward(prev, cur, cfg=RewardConfig())
     assert c["progress_method"] == "displacement"
-    assert c["progress"] == pytest.approx(1.0)  # 纯 x 向前进 1m
-    # 侧移不产生前向投影
-    cur_side = _info(pos=(0.0, 1.0, 0.0), vel=(3.0, 0.0, 0.0))
+    assert c["progress"] == pytest.approx(1.0)  # 沿世界 +X 前向位移 1 M
+    # 世界位移沿 +Z(横向 1 M)而速度沿 +X → 前向投影为 0(检验世界系投影而非模长)
+    cur_side = _info(pos=(0.0, 0.0, 1.0), vel=(0.0, 0.0, 3.0), car=(0.0, 0.0, 90.0))
     _, c2 = reward(prev, cur_side, cfg=RewardConfig())
     assert c2["progress"] == pytest.approx(0.0, abs=1e-9)
 
@@ -234,23 +235,30 @@ def test_wrap_deg():
     assert wrap_deg(360) == pytest.approx(0.0)
 
 
-def test_beta_yaw_method():
-    # 口径(2026-11-02 实测标定):course=atan2(vx,vz),heading=wrap(yaw+180)。
-    # 车头与速度同向 → β=0:sim yaw=180(直线标定值)且速度沿 +Z。
-    info = _info(speed=3.0, vel=(0.0, 0.0, 3.0), car=(0.0, 0.0, 180.0))
-    assert compute_beta_deg(None, info, method="yaw") == pytest.approx(0.0, abs=1e-9)
-    # 纯侧滑 90°:速度沿 +Z(course=0),车头朝 +X 侧(heading=90 → yaw=-90)
-    info2 = _info(speed=3.0, vel=(0.0, 0.0, 3.0), car=(0.0, 0.0, -90.0))
-    assert compute_beta_deg(None, info2, method="yaw") == pytest.approx(90.0)
+def test_beta_body_local_slip_and_yaw_independence():
+    # vel 为车身局部系:直行 vel=(0,0,3) → β=0,与 yaw 无关(旧公式 wrap(yaw+180) 会错给航向角)
+    for yaw in (0.0, 90.0, 180.0, -135.0):
+        info = _info(speed=3.0, vel=(0.0, 0.0, 3.0), car=(0.0, 0.0, yaw))
+        assert compute_beta_deg(None, info, method="yaw") == pytest.approx(0.0, abs=1e-9)
+        assert compute_beta_deg(None, info, method="auto") == pytest.approx(0.0, abs=1e-9)
+    # 纯横向侧滑 90°:速度全在车身右向 vel_x=3、vel_z=0 → β=heading-course=-90°;
+    # 反向横滑 vel_x=-3 → +90°
+    assert compute_beta_deg(None, _info(speed=3.0, vel=(3.0, 0.0, 0.0))) == pytest.approx(-90.0)
+    assert compute_beta_deg(None, _info(speed=3.0, vel=(-3.0, 0.0, 0.0))) == pytest.approx(90.0)
+    # 45° 侧滑:vel_x=1, vel_z=1 → β = -45°
+    assert compute_beta_deg(None, _info(speed=2.0, vel=(1.0, 0.0, 1.0))) == pytest.approx(-45.0)
 
 
-def test_beta_gyro_chain():
-    # 积分链(校正口径):链状态 90°,gyro_z=+10°/s,dt=0.05 → 90.5;
-    # 速度沿 +X(course=90°)→ β=0.5
+def test_beta_gyro_method_still_recovers_slip():
+    # method='gyro' 走显式链积分;β = heading − course 中同一旋转角抵消,仍得精确 -atan2(vx,vz)
     prev = {"rl/heading_deg": 90.0}
-    cur = _info(speed=3.0, vel=(3.0, 0.0, 0.0), gyro=(0.0, 0.0, 10.0), dt_s=0.05)
-    beta = compute_beta_deg(prev, cur, method="gyro")
-    assert beta == pytest.approx(0.5)
+    # gyro_y 竖直角速度 rad/s 0.5,物理步长 sim_dt_s=0.05(优先于 dt_s 墙钟)
+    cur = _info(speed=3.0, vel=(0.0, 0.0, 3.0), gyro=(0.0, 0.5, 10.0),
+                sim_dt_s=0.05, dt_s=0.008)
+    assert compute_beta_deg(prev, cur, method="gyro") == pytest.approx(0.0, abs=1e-9)
+    cur_lat = _info(speed=3.0, vel=(1.0, 0.0, 3.0), gyro=(0.0, 0.5, 10.0), sim_dt_s=0.05)
+    assert compute_beta_deg(prev, cur_lat, method="gyro") == pytest.approx(
+        -math.degrees(math.atan2(1.0, 3.0)), abs=1e-9)
 
 
 def test_beta_undefined_at_rest():
