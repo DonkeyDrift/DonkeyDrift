@@ -40,6 +40,9 @@ sys.path[:] = [p for p in sys.path
 
 from donkeydrifter.rl.bc_data import load_dataset  # noqa: E402
 from donkeydrifter.rl.driveline import load_cte_anchor, nearest_node_seq  # noqa: E402
+from donkeydrifter.rl.geom_cte import (  # noqa: E402
+    GEOM_CTE_MODE, SIM_CTE_MODE, TrackGeometry, load_any_cte_anchor, project_sequence,
+)
 from donkeydrifter.rl.env import build_state_vector, compute_env_cte_m  # noqa: E402
 from donkeydrifter.rl.obs_aug import (  # noqa: E402
     STATE16_LAYOUT, STATE20_LAYOUT, LookaheadModel, load_centerline_polyline_xz,
@@ -49,27 +52,38 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def build_dataset(src: str, out: str, obs_layout: str, driveline_path: Optional[str] = None,
-                  lookahead_path: str = os.path.join(REPO_ROOT, "docs", "arch", "rl-m4-centerline.json")) -> dict:
-    anchor = load_cte_anchor(driveline_path) if driveline_path else None
-    offsets = np.asarray(anchor["offsets"], dtype=float) if anchor is not None else None
+                  lookahead_path: str = os.path.join(REPO_ROOT, "docs", "arch", "rl-m4-centerline.json"),
+                  cte_mode: str = SIM_CTE_MODE) -> dict:
+    anchor = load_any_cte_anchor(driveline_path) if driveline_path else None
+    offsets = np.asarray(anchor["offsets"], dtype=float) \
+        if anchor is not None and anchor.get("mode") == "line" else None
 
-    with open(lookahead_path, encoding="utf-8") as f:
-        cl_doc = json.load(f)
-    cl_positions = cl_doc["positions"]
-    la_model = (LookaheadModel(load_centerline_polyline_xz(lookahead_path))
-                if obs_layout == STATE20_LAYOUT else None)
+    poly_points = load_centerline_polyline_xz(lookahead_path)
+    la_model = (LookaheadModel(poly_points) if obs_layout == STATE20_LAYOUT else None)
 
     ds = load_dataset(src)
     meta = ds["meta"]
     n = len(meta)
-    nodes = nearest_node_seq(meta[:, 3:6], cl_positions, window=32, ep_ids=meta[:, 0])
-    raw_cte = np.asarray(meta[:, 8], dtype=float)
     cte_vec = np.empty(n, dtype=float)
-    for i in range(n):
-        v, _ = compute_env_cte_m(float(raw_cte[i]), int(nodes[i]), offsets)
-        if v is None:
-            raise SystemExit(f"第 {i} 行 cte 缺失/非法,无法重建 state")
-        cte_vec[i] = v
+    nodes = np.zeros(n, dtype=int)
+    if cte_mode == GEOM_CTE_MODE:
+        # 与在线 env._apply_geom_cte 完全同源的序列投影与 geom_seg_idx
+        geom = TrackGeometry(poly_points)
+        seg_idx, cte_g, _ = project_sequence(geom, meta[:, [3, 5]], meta[:, 0])
+        nodes = seg_idx
+        for i in range(n):
+            cte_vec[i] = float(cte_g[i]) - (float(offsets[int(seg_idx[i]) % len(offsets)])
+                                            if offsets is not None else 0.0)
+    else:
+        with open(lookahead_path, encoding="utf-8") as f:
+            cl_positions = json.load(f)["positions"]
+        nodes = nearest_node_seq(meta[:, 3:6], cl_positions, window=32, ep_ids=meta[:, 0])
+        raw_cte = np.asarray(meta[:, 8], dtype=float)
+        for i in range(n):
+            v, _ = compute_env_cte_m(float(raw_cte[i]), int(nodes[i]), offsets)
+            if v is None:
+                raise SystemExit(f"第 {i} 行 cte 缺失/非法,无法重建 state")
+            cte_vec[i] = v
 
     states = np.zeros((n, 20 if obs_layout == STATE20_LAYOUT else 16), dtype=np.float32)
     prev_actions = np.zeros((n, 2), dtype=np.float64)
@@ -103,11 +117,9 @@ def build_dataset(src: str, out: str, obs_layout: str, driveline_path: Optional[
     sample_idx = rng.choice(n, size=min(200, n), replace=False)
     max_roundtrip_diff = 0.0
     for i in sample_idx:
-        raw_val, ok = compute_env_cte_m(float(raw_cte[i]), int(nodes[i]), offsets)
-        assert ok
         info_rt = {"pos": (float(meta[i, 3]), float(meta[i, 4]), float(meta[i, 5])),
-                   "speed": float(meta[i, 6]), "cte": float(raw_cte[i])}  # 未标 cte_unit → 模拟 raw 输入
-        info_rt["cte"] = raw_val
+                   "speed": float(meta[i, 6])}
+        info_rt["cte"] = float(cte_vec[i])  # 已是 env 锚定后 M 值
         info_rt["cte_unit"] = "m"
         # 补齐 build_state_vector 所需原始字段
         info_rt.update({
@@ -147,10 +159,11 @@ def build_dataset(src: str, out: str, obs_layout: str, driveline_path: Optional[
         extra={
             "obs_layout": obs_layout,
             "state_obs_dim": int(states.shape[1]),
+            "cte_mode": cte_mode,
             "cte_anchor_mode": ("line" if offsets is not None else "center"),
             "driveline": driveline_path,
-            "state_transform": "state=build_state_vector(info_cte_m, prev_action, obs_layout); cte_m=compute_env_cte_m(meta_cte_W, nearest_node_seq)",
-            "node_mapping_offline": "nearest_node_seq(pos, window=32, ep_ids)——与离线提取器一致;在线 env 用 sim active_node",
+            "state_transform": ("geom: TrackGeometry.project_sequence → cte_geom - offsets[geom_seg_idx](M)" if cte_mode == GEOM_CTE_MODE
+                                else "sim: compute_env_cte_m(meta_cte_W, nearest_node_seq)"),
             "prev_action_rule": "同 ep 前一行 (steer, throttle),局首 (0,0)(对齐 env.reset)",
             "max_roundtrip_abs_diff": max_roundtrip_diff,
             "defects_total": defects_total,
@@ -161,6 +174,7 @@ def build_dataset(src: str, out: str, obs_layout: str, driveline_path: Optional[
     dump_card(out, card)
     print(json.dumps({"out": out, "frames": n, "files": out_files,
                       "obs_layout": obs_layout, "obs_dim": int(states.shape[1]),
+                      "cte_mode": cte_mode,
                       "roundtrip_max_diff": max_roundtrip_diff,
                       "gates_pass_all_hard": card["gates_pass_all_hard"]}, ensure_ascii=False))
     return card
@@ -172,11 +186,20 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--obs-layout", choices=[STATE16_LAYOUT, STATE20_LAYOUT], required=True)
     ap.add_argument("--driveline", default=os.path.join(REPO_ROOT, "docs", "arch", "rl-m4-driveline.json"),
-                    help="v2 行车线 json;传空串/center 则用 center 锚")
+                    help="行车线 json(v2 sim 或 v3 geom);传空串/center 则用 center 锚")
+    ap.add_argument("--cte-mode", choices=[SIM_CTE_MODE, GEOM_CTE_MODE], default=None,
+                    help="cte 参考模式(缺省按 --driveline 文件的 cte_mode 自动推导,再退 sim)")
     ap.add_argument("--lookahead-polyline", default=os.path.join(REPO_ROOT, "docs", "arch", "rl-m4-centerline.json"))
     args = ap.parse_args()
     dp = None if args.driveline in ("", "center", "None") else args.driveline
-    build_dataset(args.src, args.out, args.obs_layout, dp, args.lookahead_polyline)
+    cm = args.cte_mode
+    if cm is None:
+        doc_mode = None
+        if dp:
+            with open(dp, encoding="utf-8") as f:
+                doc_mode = json.load(f).get("cte_mode")
+        cm = doc_mode or SIM_CTE_MODE
+    build_dataset(args.src, args.out, args.obs_layout, dp, args.lookahead_polyline, cte_mode=cm)
 
 
 if __name__ == "__main__":

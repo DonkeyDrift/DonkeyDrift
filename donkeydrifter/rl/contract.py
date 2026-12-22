@@ -180,6 +180,10 @@ class PolicyContract:
         s_dim_b = other.extra.get("state_obs_dim")
         if s_dim_a is not None and s_dim_b is not None and s_dim_a != s_dim_b:
             diffs.append(f"extra.state_obs_dim: {s_dim_a} != {s_dim_b}")
+        cm_a = self.extra.get("cte_mode", "sim")
+        cm_b = other.extra.get("cte_mode", "sim")
+        if cm_a != cm_b:
+            diffs.append(f"extra.cte_mode: {cm_a} != {cm_b}")
         if diffs:
             raise ValueError(
                 f"策略契约不一致{f'({context})' if context else ''}: " + "; ".join(diffs))

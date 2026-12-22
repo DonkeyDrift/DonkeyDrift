@@ -41,6 +41,7 @@ from donkeydrifter.rl import DonkeyDriftEnv  # noqa: E402
 from donkeydrifter.rl.contract import PolicyContract  # noqa: E402
 from donkeydrifter.rl.curriculum import CurriculumConfig, SpawnCurriculum  # noqa: E402
 from donkeydrifter.rl.driveline import load_cte_anchor  # noqa: E402
+from donkeydrifter.rl.geom_cte import GEOM_CTE_MODE, SIM_CTE_MODE, load_any_cte_anchor  # noqa: E402
 from donkeydrifter.rl.obs_aug import (  # noqa: E402
     STATE16_LAYOUT, STATE20_LAYOUT, load_centerline_polyline_xz,
 )
@@ -51,7 +52,8 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _resolve_reward_cfg(contract: Optional[PolicyContract],
-                        cte_deadband_m=None, cte_huber_delta_m=None) -> RewardConfig:
+                        cte_deadband_m=None, cte_huber_delta_m=None,
+                        w_progress=None) -> RewardConfig:
     base_kw = {}
     if contract is not None and isinstance(contract.extra.get("reward_cfg"), dict):
         for k, v in contract.extra["reward_cfg"].items():
@@ -62,6 +64,8 @@ def _resolve_reward_cfg(contract: Optional[PolicyContract],
         base_kw["cte_deadband_m"] = float(cte_deadband_m)
     if cte_huber_delta_m is not None:
         base_kw["cte_huber_delta_m"] = float(cte_huber_delta_m)
+    if w_progress is not None:
+        base_kw["w_progress"] = float(w_progress)
     return RewardConfig(**base_kw)
 
 
@@ -72,16 +76,24 @@ def evaluate(model_path: str, sim_app: str, port: int, episodes: int,
              lookahead_polyline=None, obs_layout=None,
              curriculum_lateral: float = 1.0, curriculum_heading: float = 8.0,
              sim_max_fps: int = 2000,
-             cte_deadband_m=None, cte_huber_delta_m=None) -> dict:
+             cte_deadband_m=None, cte_huber_delta_m=None,
+             cte_mode=None, w_progress=None) -> dict:
     from stable_baselines3 import PPO
 
-    anchor_cfg = load_cte_anchor(anchor_path) if anchor_path else None
+    anchor_cfg = load_any_cte_anchor(anchor_path) if anchor_path else None
     embedded_contract = PolicyContract.read_from_model(model_path)
     contract_source = "model_zip" if embedded_contract is not None else "cli_default_legacy"
+    eff_cte_mode = cte_mode or (
+        embedded_contract.extra.get("cte_mode") if embedded_contract is not None else None) \
+        or (anchor_cfg.get("cte_mode") if isinstance(anchor_cfg, dict) and anchor_cfg.get("cte_mode") else None) \
+        or SIM_CTE_MODE
     if embedded_contract is not None:
         if obs_layout is not None and obs_layout != embedded_contract.obs_layout:
             raise ValueError(
                 f"显式 obs_layout={obs_layout} 与模型契约 {embedded_contract.obs_layout} 不一致")
+        c_model = str(embedded_contract.extra.get("cte_mode", SIM_CTE_MODE))
+        if c_model != eff_cte_mode:
+            raise ValueError(f"评测 cte_mode={eff_cte_mode} 与模型契约 extra.cte_mode={c_model} 不一致")
         embedded_contract.validate_sim_stepping(True, time_step, 1)
         embedded_contract.validate_obs_layout_for_mode("state")
         contract = embedded_contract
@@ -89,16 +101,16 @@ def evaluate(model_path: str, sim_app: str, port: int, episodes: int,
         layout = obs_layout or STATE16_LAYOUT
         dim = 20 if layout == STATE20_LAYOUT else 16
         contract = PolicyContract(control_dt_s=time_step, obs_layout=layout,
-                                  extra={"state_obs_dim": dim})
+                                  extra={"state_obs_dim": dim, "cte_mode": eff_cte_mode})
     effective_layout = contract.obs_layout
     poly_path = lookahead_polyline or os.path.join(
         REPO_ROOT, "docs", "arch", "rl-m4-centerline.json")
     poly_xz = load_centerline_polyline_xz(poly_path) \
-        if (effective_layout == STATE20_LAYOUT or lookahead_polyline) else None
+        if (effective_layout == STATE20_LAYOUT or lookahead_polyline or eff_cte_mode == GEOM_CTE_MODE) else None
     if effective_layout == STATE20_LAYOUT and poly_xz is None:
         raise ValueError("state20_v1 评测缺少可用 lookahead_polyline 中心线")
 
-    reward_cfg = _resolve_reward_cfg(contract, cte_deadband_m, cte_huber_delta_m)
+    reward_cfg = _resolve_reward_cfg(contract, cte_deadband_m, cte_huber_delta_m, w_progress)
     model = PPO.load(model_path, device="cpu")
 
     # 模型输入维度与契约核对(fail-fast 在建 env/拉 sim 之前)
@@ -123,6 +135,7 @@ def evaluate(model_path: str, sim_app: str, port: int, episodes: int,
                              seed=spawn_seed_base)),
                          cte_anchor=anchor_cfg, contract=contract,
                          lookahead_polyline=poly_xz, max_cte_w=max_cte_w,
+                         cte_mode=eff_cte_mode,
                          action_delay_steps=action_delay_steps,
                          connect_timeout_s=90.0, name=f"eval-{label}")
     episodes_out = []
@@ -192,7 +205,7 @@ def evaluate(model_path: str, sim_app: str, port: int, episodes: int,
         "cte_unit": "m",
     }
     return {"label": label, "model": os.path.abspath(model_path),
-            "anchor": {"mode": "line" if anchor_cfg else "center",
+            "anchor": {"mode": (anchor_cfg.get("mode", "line") if isinstance(anchor_cfg, dict) else "line") if anchor_cfg else "center",
                        "source": anchor_path,
                        "cte_unit": "m", "m_per_w": 0.125,
                        "cte_limit": cte_limit, "cte_limit_unit": "m"},
@@ -205,6 +218,7 @@ def evaluate(model_path: str, sim_app: str, port: int, episodes: int,
                            "curriculum_heading_deg": curriculum_heading,
                            "spawn_seed_base": spawn_seed_base,
                            "obs_layout": effective_layout,
+                           "cte_mode": eff_cte_mode,
                            "sim_max_fps": sim_max_fps},
             "port": port, "episodes_detail": episodes_out, "summary": summary}
 
@@ -234,6 +248,10 @@ def main():
                     help="奖励 cte 死区(M;缺省取模型训练 reward_cfg)")
     ap.add_argument("--cte-huber-delta-m", type=float, default=None,
                     help="奖励 cte huber delta(M;缺省取模型训练 reward_cfg)")
+    ap.add_argument("--w-progress", type=float, default=None,
+                    help="奖励 progress 权重(缺省取模型训练 reward_cfg 或默认 1.0;BC 参考需显式传与 PPO 同值)")
+    ap.add_argument("--cte-mode", choices=["sim", "geom"], default=None,
+                    help="cte 参考模式(缺省自动取模型契约 extra.cte_mode 或锚文件的 cte_mode,再退 sim)")
     ap.add_argument("--out-dir", default=os.path.join(REPO_ROOT, "outputs", "rl_eval"))
     args = ap.parse_args()
 
@@ -247,7 +265,8 @@ def main():
                       curriculum_heading=args.curriculum_heading,
                       sim_max_fps=args.sim_max_fps,
                       cte_deadband_m=args.cte_deadband_m,
-                      cte_huber_delta_m=args.cte_huber_delta_m)
+                      cte_huber_delta_m=args.cte_huber_delta_m,
+                      cte_mode=args.cte_mode, w_progress=args.w_progress)
     result["meta"] = {"anchor_cli": args.cte_anchor or "center(未显式指定)",
                       "sim_app": resolve_sim_exe(args.sim_app),
                       "wall_s": round(time.time() - t0, 1),

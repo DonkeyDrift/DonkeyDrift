@@ -44,6 +44,7 @@ from collections import deque
 from donkeydrifter.parts.dgym import DonkeyGymEnv
 
 from .contract import DEFAULT_CONTRACT, PolicyContract
+from .geom_cte import GEOM_CTE_MODE, SIM_CTE_MODE, TrackGeometry
 from .obs_aug import (
     PIXEL_LAYOUT, STATE16_LAYOUT, STATE20_LAYOUT, STATE_LAYOUTS,
     LookaheadModel, yaw_sincos_from_info,
@@ -213,9 +214,26 @@ class DonkeyDriftEnv(gym.Env):
         obs_layout: Optional[str] = None,
         lookahead_polyline: Optional[Any] = None,
         action_delay_steps: int = 0,
+        cte_mode: Optional[str] = None,
     ):
         if obs_mode not in ("state", "pixel"):
             raise ValueError(f"obs_mode 须为 state|pixel,得到 {obs_mode!r}")
+        # cte 参考模式:sim(默认,沿用 sim 上报 cte 经精确 1/8 换算)或 geom(TrackGeometry 纯几何,
+        # 无 iActiveSpan 限流假尖峰)。cte_anchor 字典带 cte_mode 时自动推导。
+        self.cte_mode = str(cte_mode or (
+            cte_anchor.get("cte_mode") if isinstance(cte_anchor, dict) and cte_anchor.get("cte_mode")
+            else SIM_CTE_MODE))
+        if self.cte_mode not in (SIM_CTE_MODE, GEOM_CTE_MODE):
+            raise ValueError(f"未知 cte_mode={self.cte_mode!r}(可选 sim/geom)")
+        self._track_geom: Optional[TrackGeometry] = None
+        self._geom_prev_seg: Optional[int] = None
+        self._geom_prev_arc_s: Optional[float] = None
+        if self.cte_mode == GEOM_CTE_MODE:
+            poly_src = (lookahead_polyline.pts if hasattr(lookahead_polyline, "pts")
+                        else lookahead_polyline)
+            if poly_src is None:
+                raise ValueError("cte_mode='geom' 需要 lookahead_polyline 中心线几何(M 尺度)")
+            self._track_geom = TrackGeometry(poly_src)
         # obs_layout 解析优先级:显式参数 > 契约 obs_layout > 默认(state16_v2 / pixel_v1)
         layout = obs_layout or (contract.obs_layout if contract is not None
                                 else (STATE16_LAYOUT if obs_mode == "state" else PIXEL_LAYOUT))
@@ -267,6 +285,11 @@ class DonkeyDriftEnv(gym.Env):
                 if abs(self._cte_to_m - M_PER_W) > 1e-12:
                     raise ValueError(
                         f"cte_anchor.cte_to_m={self._cte_to_m} 异常,期望精确 {M_PER_W}")
+                if (self.cte_mode == GEOM_CTE_MODE and cte_anchor.get("n_segments") is not None
+                        and int(cte_anchor["n_segments"]) != self._track_geom.n):
+                    raise ValueError(
+                        f"geom 锚 n_segments={cte_anchor['n_segments']} 与中心线折线段数 "
+                        f"{self._track_geom.n} 不一致")
         # M2 D3:出生课程(SpawnCurriculum)。SB3 裸调 reset() 时不带 options,
         # 有课程则每 episode 内部采样 spawn_cfg(带符号 lateral 在训练侧生成)
         self._curriculum = spawn_curriculum
@@ -292,15 +315,21 @@ class DonkeyDriftEnv(gym.Env):
             if contract.obs_layout != layout:
                 raise ValueError(
                     f"env obs_layout={layout!r} 与契约 obs_layout={contract.obs_layout!r} 不一致")
+            if str(contract.extra.get("cte_mode", SIM_CTE_MODE)) != self.cte_mode:
+                raise ValueError(
+                    f"env cte_mode={self.cte_mode!r} 与契约 extra.cte_mode="
+                    f"{contract.extra.get('cte_mode', SIM_CTE_MODE)!r} 不一致")
             effective_contract = contract
         else:
             derived_layout = layout if obs_mode == "state" else PIXEL_LAYOUT
+            extra_d = ({"state_obs_dim": self.state_obs_dim} if obs_mode == "state" else {})
+            extra_d["cte_mode"] = self.cte_mode
             effective_contract = PolicyContract(
                 control_dt_s=self.sync_time_step * self.frame_skip if self.sync_mode
                 else self.frame_skip / _DEFAULT_SIM_FPS,
                 image_width=int(sim_conf["img_w"]), image_height=int(sim_conf["img_h"]),
                 obs_layout=derived_layout,
-                extra=({"state_obs_dim": self.state_obs_dim} if obs_mode == "state" else {}),
+                extra=extra_d,
             )
         effective_contract.validate_sim_stepping(
             self.sync_mode, self.sync_time_step, self.frame_skip)
@@ -506,6 +535,9 @@ class DonkeyDriftEnv(gym.Env):
         """
         if info.get("cte_unit") == "m":
             return
+        if self.cte_mode == GEOM_CTE_MODE:
+            self._apply_geom_cte(info)
+            return
         raw = info.get("cte")
         info["cte_raw"] = raw  # 原始 sim W 单位值留档备查
         info["cte_unit"] = "m"
@@ -619,6 +651,8 @@ class DonkeyDriftEnv(gym.Env):
         if self._closed:
             raise RuntimeError("env 已关闭,不能 reset")
         self._clear_action_delay()
+        self._geom_prev_seg = None
+        self._geom_prev_arc_s = None
 
         options = dict(options or {})
         spawn_cfg = options.get("spawn_cfg")
@@ -860,6 +894,47 @@ class DonkeyDriftEnv(gym.Env):
         if reason:
             info["rl/trunc_reason"] = reason
         return obs, raw_reward, terminated, truncated, info
+
+    def _apply_geom_cte(self, info: Dict[str, Any]) -> None:
+        """geom 模式:用 TrackGeometry 纯几何 cte_geom 与同源 geom_seg_idx 计算 info['cte'](M)。
+
+        幂等由外层 cte_unit='m' 守卫保证;弧长增量只在首次处理该帧时推进 _geom_prev_arc_s,
+        重复调用不会重复计进度。sim 原始 cte 仍保留在 info['cte_raw'](W)与 info['cte_sim_m'](M)。
+        """
+        raw = info.get("cte")
+        info["cte_raw"] = raw
+        info["cte_sim_m"] = cte_raw_to_m(raw)
+        info["cte_unit"] = "m"
+        pos = info.get("pos")
+        ok_pos = False
+        try:
+            px, pz = float(pos[0]), float(pos[2])
+            ok_pos = math.isfinite(px) and math.isfinite(pz)
+        except (TypeError, ValueError, IndexError):
+            ok_pos = False
+        if not ok_pos:
+            info["cte"] = None
+            info["rl/progress_delta_s_m"] = 0.0
+            self._anchor_defects += 1
+            return
+        assert self._track_geom is not None
+        seg_idx, cte_g, arc_s, d_poly = self._track_geom.project(
+            (px, pz), hint_seg=self._geom_prev_seg)
+        delta_s = (0.0 if self._geom_prev_arc_s is None
+                   else self._track_geom.arc_delta(self._geom_prev_arc_s, arc_s))
+        self._geom_prev_seg = int(seg_idx)
+        self._geom_prev_arc_s = float(arc_s)
+        info["cte_geom_m"] = float(cte_g)
+        info["geom_seg_idx"] = int(seg_idx)
+        info["geom_dist_poly_m"] = float(d_poly)
+        info["geom_arc_s_m"] = float(arc_s)
+        info["rl/progress_delta_s_m"] = float(delta_s)
+        if self._cte_offsets is not None:
+            n_off = len(self._cte_offsets)
+            info["cte"] = float(cte_g) - float(self._cte_offsets[int(seg_idx) % n_off])
+            info["cte_anchor_seg"] = int(seg_idx)
+        else:
+            info["cte"] = float(cte_g)
 
     def _build_info(self) -> Dict[str, Any]:
         """sim 遥测原样透传 + rl/ 前缀扩展键(键名不与 sim 字段冲突)。

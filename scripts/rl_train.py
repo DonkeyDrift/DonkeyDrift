@@ -47,6 +47,7 @@ from donkeydrifter.rl import DonkeyDriftEnv  # noqa: E402
 from donkeydrifter.rl.contract import DEFAULT_CONTRACT, PolicyContract  # noqa: E402
 from donkeydrifter.rl.curriculum import CurriculumConfig, SpawnCurriculum  # noqa: E402
 from donkeydrifter.rl.driveline import load_cte_anchor  # noqa: E402
+from donkeydrifter.rl.geom_cte import GEOM_CTE_MODE, SIM_CTE_MODE, load_any_cte_anchor  # noqa: E402
 from donkeydrifter.rl.obs_aug import (  # noqa: E402
     STATE16_LAYOUT, STATE20_LAYOUT, load_centerline_polyline_xz,
 )
@@ -67,13 +68,16 @@ EP_REW_FREEZE_ROUNDS = 3
 
 
 def _reward_cfg(cte_deadband_m: Optional[float] = None,
-                cte_huber_delta_m: Optional[float] = None) -> RewardConfig:
-    """Phase A:w_drift=0(循线向)+ w_done 显式开;deadband/huber 可显式覆盖(单位 M)。"""
+                cte_huber_delta_m: Optional[float] = None,
+                w_progress: Optional[float] = None) -> RewardConfig:
+    """Phase A:w_drift=0(循线向)+ w_done 显式开;deadband/huber/w_progress 可显式覆盖。"""
     kw = {}
     if cte_deadband_m is not None:
         kw["cte_deadband_m"] = float(cte_deadband_m)
     if cte_huber_delta_m is not None:
         kw["cte_huber_delta_m"] = float(cte_huber_delta_m)
+    if w_progress is not None:
+        kw["w_progress"] = float(w_progress)
     return RewardConfig(w_done=1.0, **kw)
 
 
@@ -306,7 +310,10 @@ class EvalGate:
                  lookahead_polyline=None, cte_limit: float = 2.0,
                  max_cte_w: Optional[float] = None,
                  reward_cfg: Optional[RewardConfig] = None,
-                 sim_max_fps: Optional[int] = 2000):
+                 sim_max_fps: Optional[int] = 2000,
+                 cte_mode: str = SIM_CTE_MODE,
+                 curriculum_lateral: Optional[float] = None,
+                 curriculum_heading: Optional[float] = None):
         self.sim_app = sim_app
         self.port = port
         self.time_step = time_step
@@ -321,6 +328,9 @@ class EvalGate:
         self.max_cte_w = max_cte_w
         self.reward_cfg = reward_cfg or _reward_cfg()
         self.sim_max_fps = sim_max_fps
+        self.cte_mode = cte_mode
+        self.curriculum_lateral = curriculum_lateral
+        self.curriculum_heading = curriculum_heading
         self.best = float("-inf")
         self.history: list = []
 
@@ -328,14 +338,19 @@ class EvalGate:
         proc = launch_sim(self.sim_app, port=self.port, headless=True,
                           log_path=os.path.join(OUT_ROOT, f"sim_evalgate_{self.port}.log"),
                           extra_args=_sim_extra_args(self.sim_max_fps))
+        curr_kw = {}
+        if self.curriculum_lateral is not None:
+            curr_kw["lateral"] = float(self.curriculum_lateral)
+        if self.curriculum_heading is not None:
+            curr_kw["heading"] = float(self.curriculum_heading)
         env = DonkeyDriftEnv(sim_port=self.port, sim_path="remote", obs_mode="state",
                              img_enc="none", sync_mode=True, sync_time_step=self.time_step,
                              cte_limit=self.cte_limit, max_episode_steps=self.max_episode_steps,
                              spawn_curriculum=SpawnCurriculum(CurriculumConfig(
-                                 seed=self.seed_offset + num_timesteps)),
+                                 seed=self.seed_offset + num_timesteps, **curr_kw)),
                              cte_anchor=self.cte_anchor, contract=self.contract,
                              lookahead_polyline=self.lookahead_polyline,
-                             max_cte_w=self.max_cte_w,
+                             cte_mode=self.cte_mode, max_cte_w=self.max_cte_w,
                              connect_timeout_s=90.0, name="rl-evalgate")
         rews = []
         try:
@@ -379,7 +394,8 @@ def calibration_gate(sim_app: str, port: int, run_dir: str, time_step: float,
                      lookahead_polyline=None, cte_anchor=None,
                      reward_cfg: Optional[RewardConfig] = None,
                      cte_limit: float = 2.0, max_cte_w: Optional[float] = None,
-                     sim_max_fps: Optional[int] = 2000) -> dict:
+                     sim_max_fps: Optional[int] = 2000,
+                     cte_mode: str = SIM_CTE_MODE) -> dict:
     """弱版校准闸:straight demo 过 env+reward,累计 >0 且分量符号正确。"""
     proc = launch_sim(sim_app, port=port, headless=True,
                       log_path=os.path.join(OUT_ROOT, f"sim_gate_{port}.log"),
@@ -388,6 +404,7 @@ def calibration_gate(sim_app: str, port: int, run_dir: str, time_step: float,
                          img_enc="none", sync_mode=True, sync_time_step=time_step,
                          contract=contract, lookahead_polyline=lookahead_polyline,
                          cte_anchor=cte_anchor, cte_limit=cte_limit, max_cte_w=max_cte_w,
+                         cte_mode=cte_mode,
                          connect_timeout_s=90.0, name="rl-gate")
     try:
         wrapped = DecomposedRewardWrapper(env, cfg=reward_cfg or _reward_cfg())
@@ -447,6 +464,8 @@ def main():
     ap.add_argument("--ppo-n-steps", type=int, default=None,
                     help="每个 env 每次 rollout 的 PPO n_steps(默认 max(64, 2048//envs),使单次更新 rollout≈2048)")
     ap.add_argument("--batch-size", type=int, default=64, help="PPO minibatch batch_size(默认 64)")
+    ap.add_argument("--target-kl", type=float, default=None,
+                    help="PPO target_kl 早停约束(默认 None=SB3 默认不启用;防晚期分布漂移退化)")
     ap.add_argument("--sim-max-fps", type=int, default=2000,
                     help="headless sim --max_fps 墙钟帧率上限(默认 2000 解除 120Hz 帽;0=不传用 sim 默认)")
     ap.add_argument("--resume", default=None)
@@ -462,11 +481,14 @@ def main():
                     help="客户端 sim 出界锁存阈值 max_cte(W 单位;缺省 None 用 sim 默认 8.0 W)")
     ap.add_argument("--cte-deadband-m", type=float, default=None, help="cte 奖励死区(M,默认 RewardConfig 0.5)")
     ap.add_argument("--cte-huber-delta-m", type=float, default=None, help="cte huber delta(M,默认 RewardConfig 0.5)")
+    ap.add_argument("--w-progress", type=float, default=None, help="progress 奖励权重(缺省 RewardConfig 1.0;geom 米制进度常用 4.0)")
+    ap.add_argument("--cte-mode", choices=[SIM_CTE_MODE, GEOM_CTE_MODE], default=None,
+                    help="cte 参考模式(缺省自动从锚文件 cte_mode 推导,无锚时 sim)")
     ap.add_argument("--obs-layout", choices=[STATE16_LAYOUT, STATE20_LAYOUT], default=STATE16_LAYOUT)
     ap.add_argument("--lookahead-polyline", default=DEFAULT_LOOKAHEAD_JSON,
-                    help="state20_v1 前视几何中心线 JSON(positions 为 M 尺度 [x,y,z])")
+                    help="state20_v1 前视几何与 geom cte 中心线 JSON(positions 为 M 尺度 [x,y,z])")
     ap.add_argument("--cte-anchor", default=None,
-                    help="v2 行车线锚 json(format_version=2);缺省=center。训练与评测必须一致")
+                    help="行车线锚 json(v2 sim 或 v3 geom);缺省=center。训练与评测必须一致")
     ap.add_argument("--kl-monitor", action="store_true")
     ap.add_argument("--kl-every", type=int, default=1000)
     ap.add_argument("--skip-gate", action="store_true")
@@ -496,30 +518,33 @@ def main():
             raise ValueError(f"sim 占用端口(N/N+1)存在跨实例重叠: {sorted(all_sock_ports)}")
         _ports_free_or_raise(all_sock_ports)
 
-        reward_cfg = _reward_cfg(args.cte_deadband_m, args.cte_huber_delta_m)
+        anchor_cfg = load_any_cte_anchor(args.cte_anchor) if args.cte_anchor else None
+        resolved_cte_mode = args.cte_mode or (
+            anchor_cfg.get("cte_mode") if isinstance(anchor_cfg, dict) and anchor_cfg.get("cte_mode") else SIM_CTE_MODE)
+        reward_cfg = _reward_cfg(args.cte_deadband_m, args.cte_huber_delta_m, args.w_progress)
         contract = PolicyContract(
             control_dt_s=args.time_step,
             image_width=DEFAULT_CONTRACT.image_width,
             image_height=DEFAULT_CONTRACT.image_height,
             obs_layout=args.obs_layout,
             extra={"state_obs_dim": _obs_dim_for_layout(args.obs_layout),
+                   "cte_mode": resolved_cte_mode,
                    "sim_max_fps": int(args.sim_max_fps),
                    "reward_cfg": asdict(reward_cfg)})
         contract.validate_sim_stepping(True, args.time_step, 1)
         if ppo_n_steps < 1 or batch_size < 1 or (ppo_n_steps * envs) % batch_size != 0:
             raise ValueError(f"PPO rollout 尺寸 ppo_n_steps({ppo_n_steps})×envs({envs})="
                              f"{ppo_n_steps * envs} 须能被 batch_size({batch_size})整除")
-        anchor_cfg = load_cte_anchor(args.cte_anchor) if args.cte_anchor else None
         lookahead_poly = load_centerline_polyline_xz(args.lookahead_polyline) \
             if args.lookahead_polyline else None
-        if args.obs_layout == STATE20_LAYOUT and lookahead_poly is None:
-            raise ValueError("state20_v1 需要 --lookahead-polyline 中心线文件")
+        if (args.obs_layout == STATE20_LAYOUT or resolved_cte_mode == GEOM_CTE_MODE) and lookahead_poly is None:
+            raise ValueError(f"obs_layout={args.obs_layout}/cte_mode={resolved_cte_mode} 需要 --lookahead-polyline 中心线文件")
         if args.resume:
             resume_contract = PolicyContract.read_from_model(args.resume)
             if resume_contract is not None:
                 resume_contract.assert_matches(contract, context="--resume 模型契约")
-            elif resume_contract is None and args.obs_layout != STATE16_LAYOUT:
-                raise ValueError(f"--resume 模型无内嵌契约,不能确认与 {args.obs_layout} 兼容")
+            elif resume_contract is None and (args.obs_layout != STATE16_LAYOUT or resolved_cte_mode != SIM_CTE_MODE):
+                raise ValueError("--resume 模型无内嵌契约,不能确认与当前 obs_layout/cte_mode 兼容")
     except (ValueError, FileNotFoundError, RuntimeError) as e:
         print(f"[train] 预检失败(未启动任何 sim、未建 run 目录): {e}", file=sys.stderr, flush=True)
         sys.exit(2)
@@ -528,8 +553,8 @@ def main():
     os.makedirs(run_dir, exist_ok=True)
     print(f"[train] run_dir={run_dir} envs={envs} worker_ports={worker_ports} "
           f"lr={args.lr} 新增总转移步数={args.steps} dt={contract.control_dt_s}s "
-          f"obs={args.obs_layout} sim_max_fps={args.sim_max_fps} ppo_n_steps={ppo_n_steps} bs={batch_size}",
-          flush=True)
+          f"obs={args.obs_layout} cte_mode={resolved_cte_mode} sim_max_fps={args.sim_max_fps} "
+          f"ppo_n_steps={ppo_n_steps} bs={batch_size}", flush=True)
 
     # 每 worker 独立 SpawnCurriculum(独立 RNG,无线程竞争;种子按 rank 确定性偏移)
     curricula = [SpawnCurriculum(CurriculumConfig(
@@ -552,7 +577,7 @@ def main():
                     cte_limit=args.cte_limit, max_episode_steps=args.max_episode_steps,
                     spawn_curriculum=curricula[rank], cte_anchor=anchor_cfg,
                     contract=contract, lookahead_polyline=lookahead_poly,
-                    max_cte_w=args.max_cte_w,
+                    max_cte_w=args.max_cte_w, cte_mode=resolved_cte_mode,
                     connect_timeout_s=90.0, frame_wait_timeout_s=2.0,
                     name=f"{args.run_name}-w{rank}")
                 log_name = "components.jsonl" if rank == 0 else f"components_worker{rank}.jsonl"
@@ -568,7 +593,10 @@ def main():
                              contract=contract, cte_anchor=anchor_cfg,
                              lookahead_polyline=lookahead_poly,
                              cte_limit=args.cte_limit, max_cte_w=args.max_cte_w,
-                             reward_cfg=reward_cfg, sim_max_fps=args.sim_max_fps)
+                             reward_cfg=reward_cfg, sim_max_fps=args.sim_max_fps,
+                             cte_mode=resolved_cte_mode,
+                             curriculum_lateral=args.curriculum_lateral,
+                             curriculum_heading=args.curriculum_heading)
         liveness = LivenessMonitor(
             env_ref=lambda: [e.unwrapped for e in vec.envs], num_envs=envs)
 
@@ -603,16 +631,18 @@ def main():
             model = PPO.load(args.resume, env=vec, seed=args.seed,
                              custom_objects={"learning_rate": args.lr,
                                              "n_steps": ppo_n_steps,
-                                             "batch_size": batch_size})
+                                             "batch_size": batch_size,
+                                             "target_kl": args.target_kl})
             model.n_steps = ppo_n_steps
             model.batch_size = batch_size
             model.learning_rate = args.lr
-            print(f"[train] resume {args.resume}(lr={args.lr}, n_steps={ppo_n_steps}, bs={batch_size})",
-                  flush=True)
+            model.target_kl = args.target_kl
+            print(f"[train] resume {args.resume}(lr={args.lr}, n_steps={ppo_n_steps}, bs={batch_size}, "
+                  f"target_kl={args.target_kl})", flush=True)
         else:
             model = PPO("MlpPolicy", vec, seed=args.seed, learning_rate=args.lr,
                         n_steps=ppo_n_steps, batch_size=batch_size, gamma=0.99,
-                        tensorboard_log=run_dir, verbose=0)
+                        target_kl=args.target_kl, tensorboard_log=run_dir, verbose=0)
         print(f"[train] learn 新增转移步数={args.steps}(reset_num_timesteps=True 显式口径)",
               flush=True)
 
@@ -646,16 +676,21 @@ def main():
                 "total_timesteps": model.num_timesteps, "lr": args.lr,
                 "seed": args.seed, "time_step": args.time_step,
                 "ppo_n_steps": ppo_n_steps, "batch_size": batch_size,
+                "target_kl": args.target_kl,
                 "sim_max_fps": args.sim_max_fps,
                 "obs_layout": args.obs_layout,
-                "lookahead_polyline": (args.lookahead_polyline if args.obs_layout == STATE20_LAYOUT else None),
+                "cte_mode": resolved_cte_mode,
+                "lookahead_polyline": (args.lookahead_polyline
+                                       if (args.obs_layout == STATE20_LAYOUT or resolved_cte_mode == GEOM_CTE_MODE)
+                                       else None),
                 "contract": contract.to_dict(),
                 "wall_s": round(wall, 1), "steps_per_s_incl_updates": round(fps, 1),
                 "sb3": __import__("stable_baselines3").__version__,
                 "torch": __import__("torch").__version__,
                 "reward_cfg": asdict(reward_cfg),
-                "anchor": {"mode": "line" if anchor_cfg else "center",
+                "anchor": {"mode": (anchor_cfg.get("mode", "line") if isinstance(anchor_cfg, dict) else "line") if anchor_cfg else "center",
                            "source": args.cte_anchor,
+                           "cte_mode": resolved_cte_mode,
                            "cte_unit": "m", "m_per_w": 0.125,
                            "cte_limit_m": args.cte_limit},
                 "max_cte_w": args.max_cte_w,
@@ -674,7 +709,7 @@ def main():
                              contract=contract, lookahead_polyline=lookahead_poly,
                              cte_anchor=anchor_cfg, reward_cfg=reward_cfg,
                              cte_limit=args.cte_limit, max_cte_w=args.max_cte_w,
-                             sim_max_fps=args.sim_max_fps)
+                             sim_max_fps=args.sim_max_fps, cte_mode=resolved_cte_mode)
     finally:
         try:
             if vec is not None:

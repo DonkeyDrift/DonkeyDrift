@@ -41,7 +41,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def _row_to_info(row: Dict[str, Any]) -> Dict[str, Any]:
     car = row.get("car") if row.get("car") is not None else row.get("rpy")
-    return {
+    info = {
         "pos": tuple(row.get("pos") or (None, None, None)),
         "speed": row.get("speed"),
         "cte": row.get("cte"),
@@ -54,6 +54,9 @@ def _row_to_info(row: Dict[str, Any]) -> Dict[str, Any]:
         "terminated": bool(row.get("terminated", False)),
         "truncated": bool(row.get("truncated", False)),
     }
+    if row.get("rl/progress_delta_s_m") is not None:
+        info["rl/progress_delta_s_m"] = float(row["rl/progress_delta_s_m"])
+    return info
 
 
 def load_frames(data_dir: str) -> List[Dict[str, Any]]:
@@ -120,6 +123,8 @@ def score(data_dir: str, driveline_path: str = None, centerline_path: str = None
         last = None
         n_rows = 0
         for r in pack["rows"]:
+            if n_rows == 0 and isinstance(r.get("reset_info"), dict):
+                info_prev = _row_to_info(r["reset_info"])
             info_c = _row_to_info(r)
             act = r.get("action") or [0.0, 0.0]
             r_rep, comps = reward(info_prev, info_c, act, cfg)

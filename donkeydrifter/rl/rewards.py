@@ -266,7 +266,14 @@ def reward(
         speed = None
     progress = 0.0
     progress_method = "none"
-    if speed is not None and speed >= cfg.progress_speed_floor_mps and info_prev is not None:
+    delta_s_m = _num(info_cur.get("rl/progress_delta_s_m"))
+    if delta_s_m is not None:
+        # 几何弧长进度(S1 v2 cte_mode='geom'):env 用 TrackGeometry 预计算本步真实弧长增量(M),
+        # 不依赖 sim 滞后 active_node;仍施加与 node 法相同的速度门槛防低速刷分。
+        if speed is not None and speed >= cfg.progress_speed_floor_mps and info_prev is not None:
+            progress = float(delta_s_m)
+            progress_method = "geom_arc"
+    elif speed is not None and speed >= cfg.progress_speed_floor_mps and info_prev is not None:
         node_prev = _num(info_prev.get("active_node"))
         node_cur = _num(info_cur.get("active_node"))
         total_nodes = _num(info_cur.get("total_nodes"))

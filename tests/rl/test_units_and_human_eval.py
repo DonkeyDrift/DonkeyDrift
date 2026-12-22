@@ -186,6 +186,38 @@ def test_human_eval_scorer_end_to_end_offline(tmp_path):
     assert ep0["components"]["done"] == pytest.approx(-1.0)
 
 
+def test_human_eval_scorer_geom_progress_replay_exact(tmp_path):
+    from donkeydrifter.rl.rewards import reward as _r
+    mod = _load_script("rl_eval_human")
+    d = tmp_path / "human_geom"
+    d.mkdir()
+    rc = RewardConfig(w_done=1.0, w_progress=4.0, cte_deadband_m=0.25, cte_huber_delta_m=0.25)
+    reset_info = {"pos": [0.0, 0.0, 0.0], "speed": 0.0, "cte": 0.0,
+                  "active_node": 0, "total_nodes": 250}
+    prev = dict(reset_info)
+    rows = []
+    for k in range(5):
+        r = {"ep": 0, "step_in_ep": k + 1, "pos": [0.0, 0.0, 0.2 * (k + 1)], "speed": 3.0,
+             "cte": 0.1, "cte_unit": "m", "vel": [0.0, 0.0, 3.0], "gyro": [0, 0, 0],
+             "accel": [0, 0, 0], "car": [0.0, 0.0, 0.0], "active_node": k, "total_nodes": 250,
+             "rl/progress_delta_s_m": 0.2, "reset_info": (reset_info if k == 0 else None),
+             "action": [0.0, 0.5], "terminated": False,
+             "truncated": (k == 4), "end_reason": ("step_budget" if k == 4 else None)}
+        r["reward"] = _r(prev, r, r["action"], rc)[0]
+        rows.append(r)
+        prev = dict(r)
+    with open(d / "eval_frames.jsonl", "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    with open(d / "meta.json", "w", encoding="utf-8") as f:
+        json.dump({"reward_cfg": {k: getattr(rc, k) for k in rc.__dataclass_fields__},
+                   "cte_limit_m": 1.0, "max_steps": 2000, "anchor": "geom.json"}, f)
+    res = mod.score(str(d), label="geom_human")
+    assert res["reward_replay_max_abs_diff"] < 1e-9
+    expected_progress = 5 * 4.0 * 0.2
+    assert res["episodes_detail"][0]["components"]["progress"] == pytest.approx(expected_progress)
+
+
 def test_human_eval_scorer_rejects_legacy_unmarked_cte(tmp_path):
     mod = _load_script("rl_eval_human")
     d = tmp_path / "legacy"

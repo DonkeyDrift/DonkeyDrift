@@ -365,6 +365,8 @@ def main():
     ap.add_argument("--obs-layout", default=None,
                     help="state 观测布局标签(默认 state16_v2;20 维前视观测传 state20_v1;"
                          "须与数据集 state 维度一致)")
+    ap.add_argument("--cte-mode", choices=["sim", "geom"], default="sim",
+                    help="state 中 cte 参考来源标签(写入契约 extra.cte_mode;geom 供 S1 v2 几何 cte 使用)")
     ap.add_argument("--hard-oversample", type=float, default=0.3,
                     help="|steer|>0.3 过采样目标占比(sdsandbox 同值;0=关)")
     ap.add_argument("--no-filter-brake", action="store_true", help="保留 brake>0 帧")
@@ -411,7 +413,8 @@ def main():
                      f"{expected_dim} 不一致——拒绝错配标签导出")
         contract = PolicyContract(
             control_dt_s=args.time_step, image_width=w, image_height=h,
-            obs_layout=obs_layout, extra={"state_obs_dim": expected_dim})
+            obs_layout=obs_layout, extra={"state_obs_dim": expected_dim,
+                                         "cte_mode": args.cte_mode})
 
     result = train_bc(args)
     model = result["model"]

@@ -93,6 +93,7 @@ def main():
                     help="sim 客户端出界阈值 max_cte(W,默认 None=8.0;须与 rl_eval --max-cte-w 一致)")
     ap.add_argument("--cte-deadband-m", type=float, default=None, help="reward cte 死区(M)")
     ap.add_argument("--cte-huber-delta-m", type=float, default=None, help="reward cte huber delta(M)")
+    ap.add_argument("--w-progress", type=float, default=None, help="reward progress 权重(geom 弧长进度用 4.0)")
     ap.add_argument("--eval-curriculum-lateral", type=float, default=1.0,
                     help="eval 出生课程 lateral(RC 米 M,带符号 ±;与 rl_eval --curriculum-lateral 一致)")
     ap.add_argument("--eval-curriculum-heading", type=float, default=8.0,
@@ -104,16 +105,24 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
 
     from dataclasses import asdict
-    from donkeydrifter.rl.driveline import load_cte_anchor
+    from donkeydrifter.rl.geom_cte import GEOM_CTE_MODE, load_any_cte_anchor
     from donkeydrifter.rl.rewards import RewardConfig
     from donkeydrifter.rl.units import lateral_m_to_sim_offset
 
     anchor_cfg = None
     if args.eval_mode and args.cte_anchor:
-        anchor_cfg = load_cte_anchor(args.cte_anchor)
+        anchor_cfg = load_any_cte_anchor(args.cte_anchor)
+    env_cte_mode = (anchor_cfg.get("cte_mode") if isinstance(anchor_cfg, dict) and anchor_cfg.get("cte_mode")
+                    else "sim")
+    geom_poly = None
+    if env_cte_mode == GEOM_CTE_MODE:
+        from donkeydrifter.rl.obs_aug import load_centerline_polyline_xz
+        geom_poly = load_centerline_polyline_xz(
+            os.path.join(REPO_ROOT, "docs", "arch", "rl-m4-centerline.json"))
     eval_reward_cfg = RewardConfig(w_done=1.0, **{
         k: v for k, v in (("cte_deadband_m", args.cte_deadband_m),
-                          ("cte_huber_delta_m", args.cte_huber_delta_m)) if v is not None})
+                          ("cte_huber_delta_m", args.cte_huber_delta_m),
+                          ("w_progress", args.w_progress)) if v is not None})
 
     spawn_base = {}
     if args.spawn_node is not None:
@@ -139,6 +148,7 @@ def main():
                          sync_mode=False, connect_timeout_s=90.0,
                          frame_wait_timeout_s=2.0, cte_anchor=anchor_cfg,
                          cte_limit=args.eval_cte_limit, max_cte_w=args.max_cte_w,
+                         cte_mode=env_cte_mode, lookahead_polyline=geom_poly,
                          name=args.car_name)
     meta_path = os.path.join(out_dir, "meta.json")
     eval_fh = None
@@ -267,6 +277,13 @@ def main():
                            "cte": info_cur.get("cte"),
                            "cte_raw": info_cur.get("cte_raw"),
                            "cte_unit": "m",
+                           "rl/progress_delta_s_m": info_cur.get("rl/progress_delta_s_m"),
+                           "reset_info": ({"pos": list(info_prev.get("pos") or ()),
+                                           "active_node": info_prev.get("active_node"),
+                                           "total_nodes": info_prev.get("total_nodes"),
+                                           "cte": info_prev.get("cte"),
+                                           "speed": info_prev.get("speed")}
+                                          if steps_ep == 1 and isinstance(info_prev, dict) else None),
                            "active_node": info_cur.get("active_node"),
                            "total_nodes": info_cur.get("total_nodes"),
                            "vel": list(info_cur.get("vel", ())),
