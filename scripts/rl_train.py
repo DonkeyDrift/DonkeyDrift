@@ -631,8 +631,10 @@ def main():
                 print(f"[train] crash 档保存失败: {se}", flush=True)
             print(f"[train] learn 异常退出(已存 {crash}): {type(e).__name__}: {e}", flush=True)
             traceback.print_exc()
-            exit_code = 2
-            return
+            # 不能用 bare return:try 内 return 会在执行完 finally 后直接结束函数,
+            # 跳过 finally 之后的 sys.exit(exit_code) 导致异常也报 exit 0(实战已踩)。
+            # SystemExit 属 BaseException,不被 except Exception 捕获,finally 照常执行且退出码=2。
+            raise SystemExit(2) from e
         wall = time.time() - t0
 
         final = os.path.join(run_dir, "final_model")

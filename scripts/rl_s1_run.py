@@ -188,37 +188,78 @@ def _train_run_done(arm: str, seed: int) -> bool:
         return False
 
 
+def _train_with_retry(arm: str, seed: int, root: str, log_dir: str,
+                      run_cmd_fn, is_done_fn, move_fn=None, sleep_fn=None,
+                      max_attempts: int = 3, max_log_keep: int = 3) -> None:
+    """单 run 最多 max_attempts 次同参重试(应对外部 Dock/人工误关 sim 等非模型故障)。
+
+    - 失败尝试目录移档为 *_failed_a<attempt>_<ts>(移档不删除,保留 crash 档与证据);
+    - 每次尝试之间 sleep 退避(sleep_fn 可注入便于单测);
+    - 审计逐条写 root/train_attempts.jsonl;超过 max_attempts 仍失败则 loud 抛错。
+    只重跑「未产出合格完整产物」的 run,绝不覆盖已完成合格的同 seed 模型;
+    重跑参数完全由 build_train_cmd 决定(seed/预算/课程/奖励与预注册逐字一致)。
+    """
+    import time as _time
+    move_fn = move_fn or shutil.move
+    sleep_fn = sleep_fn or _time.sleep
+    audit_path = os.path.join(root, "train_attempts.jsonl")
+    os.makedirs(os.path.dirname(os.path.abspath(audit_path)), exist_ok=True)
+    run_dir = os.path.join(REPO_ROOT, "outputs", "rl_runs", f"s1_{arm}_s{seed}")
+    last_err: Optional[Exception] = None
+
+    for attempt in range(1, max_attempts + 1):
+        t0 = _time.time()
+        rec: Dict[str, Any] = {"arm": arm, "seed": seed, "attempt": attempt,
+                               "started_at": _now(), "run_dir": run_dir}
+        if os.path.exists(run_dir):
+            backup = run_dir + f"_failed_a{attempt - 1}_{time.strftime('%Y%m%d_%H%M%S')}" \
+                if attempt > 1 else run_dir + f"_prev_failed_{time.strftime('%Y%m%d_%H%M%S')}"
+            shutil.move(run_dir, backup)
+            rec["moved_prev_dir_to"] = backup
+        log = os.path.join(log_dir, f"train_{arm}_s{seed}_a{attempt}.log")
+        rec["log"] = log
+        port_base = 11000  # 串行执行:每次固定使用 11000 基准端口块(内部步长 3/+50/+60 互不重叠)
+        try:
+            run_cmd_fn(build_train_cmd(arm, seed, port_base), log)
+            if not is_done_fn(arm, seed):
+                raise RuntimeError(f"训练子进程退出但产物未达 300k 契约验收: {run_dir}")
+            rec["status"] = "success"
+            rec["wall_s"] = round(_time.time() - t0, 1)
+            with open(audit_path, "a", encoding="utf-8") as af:
+                af.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            return
+        except Exception as e:
+            last_err = e
+            rec["status"] = "failed"
+            rec["error"] = f"{type(e).__name__}: {e}"
+            rec["wall_s"] = round(_time.time() - t0, 1)
+            with open(audit_path, "a", encoding="utf-8") as af:
+                af.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            print(f"[{_now()}] train {arm} s{seed} attempt {attempt} 失败: {e}", flush=True)
+            if attempt < max_attempts:
+                sleep_fn(15.0)
+    raise RuntimeError(f"train {arm} s{seed} 连续 {max_attempts} 次失败: {last_err}")
+
+
 def stage_train(root: str, dry_run: bool = False) -> None:
+    """串行相邻执行(符合预注册「全局最多 2 个并发」即 ≤2):减小 Dock 上同时存在的 sim 图标数
+    与机器峰值负载;sync 物理轨迹与墙钟速度无关,串行不影响同 seed 确定性训练语义。"""
     log_dir = os.path.join(root, "logs")
     os.makedirs(log_dir, exist_ok=True)
-    tasks = [(arm, s) for s in SEEDS for arm in ("B0", "B1")]  # 同 seed 两臂配对调度
-    port_pool: queue.Queue = queue.Queue()
-    for p in (11000, 11100):
-        port_pool.put(p)
-
-    def _worker(arm: str, seed: int):
+    tasks = [(arm, s) for s in SEEDS for arm in ("B0", "B1")]  # 同 seed 两臂相邻调度
+    for arm, seed in tasks:
         if not dry_run and _train_run_done(arm, seed):
             print(f"[{_now()}] SKIP train s1_{arm}_s{seed}(已完成 300k 且契约匹配)", flush=True)
-            return
-        port_base = port_pool.get()
-        try:
-            run_dir = os.path.join(REPO_ROOT, "outputs", "rl_runs", f"s1_{arm}_s{seed}")
-            if not dry_run and os.path.exists(run_dir):
-                backup = run_dir + f"_incomplete_{time.strftime('%Y%m%d_%H%M%S')}"
-                shutil.move(run_dir, backup)
-                print(f"[{_now()}] 未完成旧目录移档保留: {backup}", flush=True)
-            log = os.path.join(log_dir, f"train_{arm}_s{seed}.log")
-            run_logged(build_train_cmd(arm, seed, port_base), log, dry_run=dry_run)
-            if not dry_run and not _train_run_done(arm, seed):
-                raise RuntimeError(f"训练产物验收失败: {run_dir}")
-            print(f"[{_now()}] DONE train s1_{arm}_s{seed}", flush=True)
-        finally:
-            port_pool.put(port_base)
-
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        futs = [ex.submit(_worker, arm, s) for arm, s in tasks]
-        for f in futs:
-            f.result()
+            continue
+        if dry_run:
+            run_logged(build_train_cmd(arm, seed, 11000),
+                       os.path.join(log_dir, f"train_{arm}_s{seed}.log"), dry_run=True)
+            continue
+        _train_with_retry(
+            arm, seed, root, log_dir,
+            run_cmd_fn=lambda cmd, log: run_logged(cmd, log),
+            is_done_fn=_train_run_done)
+        print(f"[{_now()}] DONE train s1_{arm}_s{seed}", flush=True)
 
 
 # ---------------------------------------------------------------------------
