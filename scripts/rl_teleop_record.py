@@ -85,19 +85,35 @@ def main():
     ap.add_argument("--eval-episodes", type=int, default=12)
     ap.add_argument("--eval-seed-base", type=int, default=50000)
     ap.add_argument("--cte-anchor", default="docs/arch/rl-m4-driveline.json",
-                    help="eval 模式的锚(与 RL 一致;设为空串=center)")
+                    help="eval 模式的锚(v2 json;与 RL 一致;设为空串=center)")
+    ap.add_argument("--eval-cte-limit", type=float, default=2.0,
+                    help="eval 模式走廊截断阈值(M,RC 米;须与 rl_eval --cte-limit 一致)")
+    ap.add_argument("--eval-max-steps", type=int, default=2000, help="eval 模式单局最大帧数")
+    ap.add_argument("--max-cte-w", type=float, default=None,
+                    help="sim 客户端出界阈值 max_cte(W,默认 None=8.0;须与 rl_eval --max-cte-w 一致)")
+    ap.add_argument("--cte-deadband-m", type=float, default=None, help="reward cte 死区(M)")
+    ap.add_argument("--cte-huber-delta-m", type=float, default=None, help="reward cte huber delta(M)")
+    ap.add_argument("--eval-curriculum-lateral", type=float, default=1.0,
+                    help="eval 出生课程 lateral(RC 米 M,带符号 ±;与 rl_eval --curriculum-lateral 一致)")
+    ap.add_argument("--eval-curriculum-heading", type=float, default=8.0,
+                    help="eval 出生课程 heading 幅度(度;与 rl_eval --curriculum-heading 一致)")
     args = ap.parse_args()
 
     out_dir = args.out or os.path.join(REPO_ROOT, "outputs",
                                        f"bc_data_{time.strftime('%Y%m%d_%H%M%S')}")
     os.makedirs(out_dir, exist_ok=True)
 
+    from dataclasses import asdict
     from donkeydrifter.rl.driveline import load_cte_anchor
+    from donkeydrifter.rl.rewards import RewardConfig
     from donkeydrifter.rl.units import lateral_m_to_sim_offset
 
     anchor_cfg = None
     if args.eval_mode and args.cte_anchor:
         anchor_cfg = load_cte_anchor(args.cte_anchor)
+    eval_reward_cfg = RewardConfig(w_done=1.0, **{
+        k: v for k, v in (("cte_deadband_m", args.cte_deadband_m),
+                          ("cte_huber_delta_m", args.cte_huber_delta_m)) if v is not None})
 
     spawn_base = {}
     if args.spawn_node is not None:
@@ -115,19 +131,21 @@ def main():
                                                 f"sim_bc_{int(time.time())}.log"))
     # async + pixel:人驾自然节拍;图像经 sim JPEG → cam.frame(160×120 uint8)
     from donkeydrifter.rl.curriculum import CurriculumConfig, SpawnCurriculum
-    eval_curr = (SpawnCurriculum(CurriculumConfig(seed=args.eval_seed_base))
-                 if args.eval_mode else None)
+    eval_curr = (SpawnCurriculum(CurriculumConfig(
+        lateral=args.eval_curriculum_lateral, heading=args.eval_curriculum_heading,
+        seed=args.eval_seed_base)) if args.eval_mode else None)
     env = DonkeyDriftEnv(sim_host=args.host, sim_port=args.port, sim_path="remote",
                          obs_mode="pixel", img_enc=args.img_enc,
                          sync_mode=False, connect_timeout_s=90.0,
                          frame_wait_timeout_s=2.0, cte_anchor=anchor_cfg,
+                         cte_limit=args.eval_cte_limit, max_cte_w=args.max_cte_w,
                          name=args.car_name)
     meta_path = os.path.join(out_dir, "meta.json")
     eval_fh = None
     if args.eval_mode:
         eval_fh = open(os.path.join(out_dir, "eval_frames.jsonl"), "w", encoding="utf-8")
         print(f"[bc][eval] 人驾基线模式:{args.eval_episodes} 局,锚="
-              f"{args.cte_anchor or 'center'},局终=sim终止 或 |锚定cte|>2m 或 2000 帧")
+              f"{args.cte_anchor or 'center'},局终=sim终止 或 |锚定cte|>{args.eval_cte_limit}m 或 {args.eval_max_steps} 帧")
     print(f"[bc] 输出目录:{out_dir}")
     print(f"[bc] spawn:{'node/lateral/heading + seed' if has_spawn else '未指定→就近复位'}"
           f" | 键控:w/s 油门 a/d 转向 space 刹车 x 归零 r 新局 q 退出")
@@ -188,11 +206,11 @@ def main():
                 # 本循环与 rl_eval.py 的 wrapped.step 口径同构:
                 #   读动作 → run_threaded 喂动作并等新帧 → env._apply_cte_anchor(M) →
                 #   env._build_info(提升 active_node/total_nodes) → 同一 reward() 计分。
-                from donkeydrifter.rl.rewards import RewardConfig, reward as _decomp_reward
+                from donkeydrifter.rl.rewards import reward as _decomp_reward
 
-                reward_cfg = RewardConfig(w_done=1.0)
-                max_steps = 2000
-                cte_limit = 2.0  # M(RC 米),与 env 输出 cte 单位一致
+                reward_cfg = eval_reward_cfg
+                max_steps = int(args.eval_max_steps)
+                cte_limit = float(args.eval_cte_limit)  # M(RC 米),与 env 输出 cte 单位一致
                 ep_index = 0
                 steps_ep = 0
                 info = do_reset(ep_index)
@@ -314,7 +332,9 @@ def main():
                             kt.last_keys = ""
                             continue
 
-                    tele = dict(getattr(env._cam, "info", {}) or {})
+                    from donkeydrifter.rl.bc_data import enrich_tele_node_fields
+                    tele = enrich_tele_node_fields(
+                        dict(getattr(env._cam, "info", {}) or {}), env._cam)
                     # 记录 obs_k → a_k(观测→动作配对;label 为本循环读到的动作)
                     fid = tele.get("frame_id")
                     svec = env.state_vector(prev_action=prev_a)
@@ -371,6 +391,13 @@ def main():
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump({"mode": "eval", "args": vars(args), "episodes": ep_records,
                        "anchor": args.cte_anchor, "cte_unit": "m",
+                       "cte_limit_m": float(args.eval_cte_limit),
+                       "max_steps": int(args.eval_max_steps),
+                       "max_cte_w": args.max_cte_w,
+                       "reward_cfg": asdict(eval_reward_cfg),
+                       "curriculum": {"lateral_m": args.eval_curriculum_lateral,
+                                      "heading_deg": args.eval_curriculum_heading,
+                                      "seed_base": args.eval_seed_base},
                        "contract": env.contract.to_dict(),
                        "spawn_points": spawn_points,
                        "eval_seed_base": args.eval_seed_base,

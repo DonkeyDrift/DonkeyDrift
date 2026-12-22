@@ -38,6 +38,7 @@ from .bc_data import (
     EpisodeBuffer,
     compute_data_card,
     dump_card,
+    enrich_tele_node_fields,
     load_dataset,
     make_montage,
     write_episode_npz,
@@ -98,8 +99,9 @@ class DriveBcRecorder:
         svec, defects = build_state_vector(info, self._prev_a)
         if defects:
             self._defect_ticks += 1
+        tele = enrich_tele_node_fields(info, self._cam)
         self._buf.add(img, svec, (float(angle), float(throttle), 0.0),
-                      info, fid, time.perf_counter() - self._t0)
+                      tele, fid, time.perf_counter() - self._t0)
         self._steer.append(float(angle))
         self._thr.append(float(throttle))
         self._brake.append(0.0)

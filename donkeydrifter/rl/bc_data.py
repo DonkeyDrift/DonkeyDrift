@@ -29,7 +29,7 @@ import numpy as np
 __all__ = [
     "META_COLUMNS", "HARD_STEER", "GATES",
     "EpisodeBuffer", "write_episode_npz", "load_dataset",
-    "compute_data_card", "make_montage",
+    "compute_data_card", "make_montage", "enrich_tele_node_fields",
 ]
 
 # meta 列定义(float32;索引稳定,追加只能加在末尾)
@@ -58,6 +58,27 @@ def _f(v: Any, default: float = float("nan")) -> float:
     except (TypeError, ValueError):
         return default
     return x
+
+
+def enrich_tele_node_fields(tele: Dict[str, Any], cam: Any) -> Dict[str, Any]:
+    """给原始 cam.info 补 viewer handler 的 active_node/total_nodes(M5 S1 修复)。
+
+    背景:sdsim fork 的 observe() info dict 不含 active_node,而 node 信息在 handler
+    属性上——不补则 meta[:,21] 全为 NaN(历史 bc_data_web1_clean 即如此,离线 node
+    只能退回 nearest_node_seq(pos) 几何近似)。不改 tele['cte'] 等其他字段。
+    """
+    out = dict(tele or {})
+    try:
+        raw_env = cam._raw_env() if hasattr(cam, "_raw_env") else getattr(cam, "env", None)
+        viewer = getattr(raw_env, "viewer", None) if raw_env is not None else None
+        handler = getattr(viewer, "handler", None) or viewer
+        if out.get("active_node") is None:
+            out["active_node"] = getattr(handler, "active_node", None)
+        if out.get("total_nodes") is None:
+            out["total_nodes"] = getattr(handler, "total_nodes", None)
+    except Exception:
+        pass
+    return out
 
 
 def telemetry_to_meta_row(ep_id: int, frame_id: Any, t: float, tele: Dict[str, Any]) -> np.ndarray:

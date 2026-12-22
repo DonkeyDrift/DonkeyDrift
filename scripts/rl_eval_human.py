@@ -80,7 +80,19 @@ def load_frames(data_dir: str) -> List[Dict[str, Any]]:
 def score(data_dir: str, driveline_path: str = None, centerline_path: str = None,
           label: str = "human", anchor: str = "line") -> dict:
     rows = load_frames(data_dir)
-    cfg = RewardConfig(w_done=1.0)
+    meta_doc = {}
+    meta_path = os.path.join(data_dir, "meta.json")
+    if os.path.exists(meta_path):
+        with open(meta_path, encoding="utf-8") as mf:
+            meta_doc = json.load(mf)
+    if isinstance(meta_doc.get("reward_cfg"), dict):
+        kw = {k: v for k, v in meta_doc["reward_cfg"].items()
+              if k in RewardConfig.__dataclass_fields__}
+        cfg = RewardConfig(**kw)
+    else:
+        cfg = RewardConfig(w_done=1.0)
+    cte_limit_val = float(meta_doc.get("cte_limit_m", 2.0))
+    max_steps_val = int(meta_doc.get("max_steps", 2000))
 
     raw_eps: List[Dict[str, Any]] = []
     cur_rows: List[Dict[str, Any]] = []
@@ -159,8 +171,9 @@ def score(data_dir: str, driveline_path: str = None, centerline_path: str = None
         "cte_unit": "m",
     }
     return {"label": label, "data": os.path.abspath(data_dir),
-            "anchor": {"mode": anchor, "source": driveline_path,
-                       "cte_unit": "m", "cte_limit": 2.0, "max_steps": 2000},
+            "anchor": {"mode": anchor, "source": meta_doc.get("anchor") or driveline_path,
+                       "cte_unit": "m", "cte_limit": cte_limit_val, "max_steps": max_steps_val},
+            "reward_cfg": {k: getattr(cfg, k) for k in cfg.__dataclass_fields__},
             "reward_replay_max_abs_diff": round(max_replay_diff, 9),
             "episodes_detail": episodes, "summary": summary}
 

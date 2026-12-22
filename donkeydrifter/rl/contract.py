@@ -176,6 +176,10 @@ class PolicyContract:
                 "obs_layout", "cte_unit", "vel_frame", "speed_unit", "gyro_unit")
         diffs = [f"{k}: {getattr(self, k)!r} != {getattr(other, k)!r}"
                  for k in keys if getattr(self, k) != getattr(other, k)]
+        s_dim_a = self.extra.get("state_obs_dim")
+        s_dim_b = other.extra.get("state_obs_dim")
+        if s_dim_a is not None and s_dim_b is not None and s_dim_a != s_dim_b:
+            diffs.append(f"extra.state_obs_dim: {s_dim_a} != {s_dim_b}")
         if diffs:
             raise ValueError(
                 f"策略契约不一致{f'({context})' if context else ''}: " + "; ".join(diffs))

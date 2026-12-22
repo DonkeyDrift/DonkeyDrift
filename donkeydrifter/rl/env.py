@@ -39,14 +39,21 @@ from typing import Any, Dict, Optional, Tuple
 import gymnasium as gym
 import numpy as np
 
+from collections import deque
+
 from donkeydrifter.parts.dgym import DonkeyGymEnv
 
 from .contract import DEFAULT_CONTRACT, PolicyContract
-from .units import M_PER_W, cte_raw_to_m
+from .obs_aug import (
+    PIXEL_LAYOUT, STATE16_LAYOUT, STATE20_LAYOUT, STATE_LAYOUTS,
+    LookaheadModel, yaw_sincos_from_info,
+)
+from .units import M_PER_W, cte_raw_to_m, heading_deg_from_info
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["DonkeyDriftEnv", "build_state_vector", "STATE_OBS_DIM"]
+__all__ = ["DonkeyDriftEnv", "build_state_vector", "STATE_OBS_DIM",
+           "STATE20_OBS_DIM", "compute_env_cte_m"]
 
 # state obs(state16_v2 口径,M5 S0 修正)分量缩放;长度/速度统一为 RC 米 M 尺度
 # (pos 尺度:1 M = 8 Unity 世界单位 W):
@@ -69,21 +76,53 @@ _STATE_SCALES = {
     "pos_xz": 50.0,    # M
 }
 STATE_OBS_DIM = 16  # 3+3+3+3+2+2
+STATE20_OBS_DIM = 20  # state16_v2 16 维 + sin(yaw), cos(yaw), 前视L1, 前视L2
 
 _DEFAULT_SIM_FPS = 20.0  # sdsim 家族遥测节拍(见 dgym.py 分辨率解耦注释)
 
 
-def build_state_vector(info: Dict[str, Any],
-                       prev_action: Tuple[float, float]) -> Tuple[np.ndarray, list]:
-    """16 维 state 向量(state16_v2 口径,声明式缩放,下标见 vec 列表);坏字段记 defects 补零。
+def compute_env_cte_m(raw_cte: Any, node: Any,
+                      cte_offsets: Optional[np.ndarray] = None,
+                      cte_to_m: float = M_PER_W) -> Tuple[Optional[float], bool]:
+    """纯函数:由原始 W 尺度 cte 计算 env 口径 M 尺度 cte(与 _apply_cte_anchor 共用)。
 
-    模块级纯函数:训练 obs(``_build_state_vec``)、终端采样器(``state_vector()``)
-    与**网页驾驶录制器**(bc_drive_recorder)三方共用的唯一实现——数据集口径与策略
-    观测口径由此强制一致。输入 info 的 cte 无论带 ``cte_unit='m'``(已 M)还是原始
-    遥测(W),输出的 cte 分量恒为 M/2.0。
+    返回 (cte_m, anchor_applied);raw 无效时 (None, False)。
+    """
+    raw = None
+    try:
+        raw = float(raw_cte)
+        if math.isnan(raw) or math.isinf(raw):
+            raw = None
+    except (TypeError, ValueError):
+        raw = None
+    if raw is None:
+        return None, False
+    cte_m = raw * cte_to_m
+    if cte_offsets is None or node is None:
+        return cte_m, False
+    try:
+        off = float(cte_offsets[int(node) % len(cte_offsets)])
+    except (TypeError, ValueError, IndexError):
+        return cte_m, False
+    return cte_m - off, True
+
+
+def build_state_vector(info: Dict[str, Any],
+                       prev_action: Tuple[float, float],
+                       obs_layout: str = STATE16_LAYOUT,
+                       lookahead_model: Optional[LookaheadModel] = None
+                       ) -> Tuple[np.ndarray, list]:
+    """state 向量(state16_v2 为 16 维;state20_v1 为 20 维);坏字段记 defects 补零。
+
+    模块级纯函数:训练 obs(``_build_state_vec``)、终端采样器(``state_vector()``)、
+    BC 数据集重建与网页驾驶录制器(bc_drive_recorder)共用的唯一实现。
+    state20_v1 追加 [sin(yaw), cos(yaw), 前视L1方位特征, 前视L2方位特征](见 obs_aug.py)。
+    输入 info 的 cte 无论带 ``cte_unit='m'``(已 M)还是原始遥测(W),输出的 cte 分量恒为 M/2.0。
     """
     info = dict(info or {})
     defects: list = []
+    if obs_layout not in STATE_LAYOUTS:
+        raise ValueError(f"未知 state obs_layout={obs_layout!r}(支持 {STATE_LAYOUTS})")
 
     def num(key, idx=None):
         v = info.get(key)
@@ -113,13 +152,28 @@ def build_state_vector(info: Dict[str, Any],
         num("pos", 0), num("pos", 2),  # X-Z 地面平面(y=高度不入)
         prev_action[0], prev_action[1],
     ]
-    out = np.zeros(STATE_OBS_DIM, dtype=np.float32)
+    if obs_layout == STATE20_LAYOUT:
+        s_yaw, c_yaw = yaw_sincos_from_info(info)
+        pos = info.get("pos") or (None, None, None)
+        pos_xz = None
+        if len(pos) >= 3:
+            pos_xz = (num("pos", 0), num("pos", 2))
+        yaw_val = heading_deg_from_info(info)
+        la_vals, la_ok = (lookahead_model.features(pos_xz, yaw_val)
+                          if (lookahead_model is not None and pos_xz is not None)
+                          else ([0.0, 0.0], False))
+        if not la_ok:
+            defects.append("lookahead")
+            la_vals = [None, None]
+        vec.extend([s_yaw, c_yaw, la_vals[0], la_vals[1]])
+
+    out = np.zeros(len(vec), dtype=np.float32)
     for i, x in enumerate(vec):
         if x is None:
             defects.append(f"idx{i}")
         else:
             out[i] = x
-    # 缩放(下标对齐 vec;动作两项不缩放)
+    # 前 16 维缩放(下标对齐 state16_v2;动作两项与新增 sin/cos/已缩放前视特征不重复缩放)
     out[0] /= _STATE_SCALES["cte"]
     out[1] /= _STATE_SCALES["speed"]
     out[2] /= _STATE_SCALES["forward_vel"]
@@ -156,9 +210,28 @@ class DonkeyDriftEnv(gym.Env):
         name: str = "rl-car-0",
         contract: Optional[PolicyContract] = None,
         max_cte_w: Optional[float] = None,
+        obs_layout: Optional[str] = None,
+        lookahead_polyline: Optional[Any] = None,
+        action_delay_steps: int = 0,
     ):
         if obs_mode not in ("state", "pixel"):
             raise ValueError(f"obs_mode 须为 state|pixel,得到 {obs_mode!r}")
+        # obs_layout 解析优先级:显式参数 > 契约 obs_layout > 默认(state16_v2 / pixel_v1)
+        layout = obs_layout or (contract.obs_layout if contract is not None
+                                else (STATE16_LAYOUT if obs_mode == "state" else PIXEL_LAYOUT))
+        if obs_mode == "state" and layout not in STATE_LAYOUTS:
+            raise ValueError(f"state 模式 obs_layout 须为 {STATE_LAYOUTS} 之一,收到 {layout!r}")
+        self.obs_layout = layout
+        self.state_obs_dim = STATE20_OBS_DIM if layout == STATE20_LAYOUT else STATE_OBS_DIM
+        self._lookahead_model: Optional[LookaheadModel] = (
+            lookahead_polyline if isinstance(lookahead_polyline, LookaheadModel)
+            else (LookaheadModel(lookahead_polyline) if lookahead_polyline is not None else None))
+        self._last_lookahead_valid = self._lookahead_model is not None
+        if layout == STATE20_LAYOUT and self._lookahead_model is None:
+            logger.warning("state20_v1 未提供 lookahead_polyline:前视两维将以 0 填充并记 obs_defects")
+        self.action_delay_steps = max(0, int(action_delay_steps))
+        self._action_delay_queue: deque = deque(maxlen=self.action_delay_steps + 1)
+        self._action_delay_queue.extend([(0.0, 0.0)] * self.action_delay_steps)
         self.obs_mode = obs_mode
         self.frame_skip = max(1, int(frame_skip))
         self.cte_limit = float(cte_limit)
@@ -213,18 +286,31 @@ class DonkeyDriftEnv(gym.Env):
         sim_conf.setdefault("img_h", 120)
         # 策略契约校验(在建连 DonkeyGymEnv 之前 fail-fast,不白拉起/白连 sim):
         # 显式传 contract 时强校验步进/图像尺寸/观测布局;未传时按 env 实际参数派生契约,
-        # 使 self.contract 永远如实描述本 env 的 dt 与输入尺寸。
-        derived_layout = obs_mode if obs_mode == "pixel" else DEFAULT_CONTRACT.obs_layout
-        effective_contract = contract or PolicyContract(
-            control_dt_s=self.sync_time_step * self.frame_skip if self.sync_mode
-            else self.frame_skip / _DEFAULT_SIM_FPS,
-            image_width=int(sim_conf["img_w"]), image_height=int(sim_conf["img_h"]),
-            obs_layout=derived_layout,
-        )
+        # 使 self.contract 永远如实描述本 env 的 dt、obs_layout 与 state 维度。
+        if contract is not None:
+            contract.validate_obs_layout_for_mode(obs_mode)
+            if contract.obs_layout != layout:
+                raise ValueError(
+                    f"env obs_layout={layout!r} 与契约 obs_layout={contract.obs_layout!r} 不一致")
+            effective_contract = contract
+        else:
+            derived_layout = layout if obs_mode == "state" else PIXEL_LAYOUT
+            effective_contract = PolicyContract(
+                control_dt_s=self.sync_time_step * self.frame_skip if self.sync_mode
+                else self.frame_skip / _DEFAULT_SIM_FPS,
+                image_width=int(sim_conf["img_w"]), image_height=int(sim_conf["img_h"]),
+                obs_layout=derived_layout,
+                extra=({"state_obs_dim": self.state_obs_dim} if obs_mode == "state" else {}),
+            )
         effective_contract.validate_sim_stepping(
             self.sync_mode, self.sync_time_step, self.frame_skip)
         effective_contract.validate_image_hw(int(sim_conf["img_w"]), int(sim_conf["img_h"]))
         effective_contract.validate_obs_layout_for_mode(obs_mode)
+        if obs_mode == "state":
+            exp_dim = effective_contract.extra.get("state_obs_dim", self.state_obs_dim)
+            if int(exp_dim) != self.state_obs_dim:
+                raise ValueError(
+                    f"契约 state_obs_dim={exp_dim} 与 env state_obs_dim={self.state_obs_dim} 不一致")
         self.contract = effective_contract
         # state 模式默认申请零图像遥测(img_enc=none):sim 支持时省掉
         # JPEG 编码+解码的全部开销(≥3 倍遥测吞吐,见 sdsim 无图模式);
@@ -284,7 +370,7 @@ class DonkeyDriftEnv(gym.Env):
         if obs_mode == "state":
             self.observation_space = gym.spaces.Box(
                 low=np.float32(-np.inf), high=np.float32(np.inf),
-                shape=(STATE_OBS_DIM,), dtype=np.float32)
+                shape=(self.state_obs_dim,), dtype=np.float32)
         else:
             self.observation_space = gym.spaces.Box(
                 0, 255, shape=(img_h, img_w, 3), dtype=np.uint8)
@@ -421,15 +507,13 @@ class DonkeyDriftEnv(gym.Env):
         if info.get("cte_unit") == "m":
             return
         raw = info.get("cte")
-        cte_m = cte_raw_to_m(raw)
         info["cte_raw"] = raw  # 原始 sim W 单位值留档备查
         info["cte_unit"] = "m"
-        if cte_m is None:
-            info["cte"] = None
-            self._anchor_defects += 1
-            return
         if self._cte_offsets is None:
-            info["cte"] = cte_m
+            val, _ = compute_env_cte_m(raw, None, None, self._cte_to_m)
+            info["cte"] = val
+            if val is None:
+                self._anchor_defects += 1
             return
         node = info.get("active_node")
         if node is None:
@@ -438,16 +522,14 @@ class DonkeyDriftEnv(gym.Env):
             handler = getattr(getattr(viewer, "viewer", None), "handler", None)
             node = getattr(handler, "active_node", None)
         info["active_node"] = node
-        if node is None:
+        val, used_off = compute_env_cte_m(raw, node, self._cte_offsets, self._cte_to_m)
+        info["cte"] = val
+        if val is None:
             self._anchor_defects += 1
-            info["cte"] = cte_m
-            return
-        try:
-            info["cte"] = cte_m - float(self._cte_offsets[int(node) % len(self._cte_offsets)])
+        elif not used_off:
+            self._anchor_defects += 1
+        else:
             info["cte_anchor_node"] = int(node)
-        except (TypeError, ValueError, IndexError):
-            self._anchor_defects += 1
-            info["cte"] = cte_m
 
     # ------------------------------------------------------------------
     # 帧同步
@@ -503,9 +585,14 @@ class DonkeyDriftEnv(gym.Env):
         return self._build_state_vec(pa)[0]
 
     def _build_state_vec(self, prev_action: Tuple[float, float]) -> Tuple[np.ndarray, list]:
-        """16 维 state 向量(委托模块级纯函数 :func:`build_state_vector`)。"""
+        """按 self.obs_layout 产出 state 向量(委托模块级纯函数 :func:`build_state_vector`)。"""
         info = getattr(self._cam, "info", {}) or {}
-        return build_state_vector(info, prev_action)
+        vec, defects = build_state_vector(
+            info, prev_action, obs_layout=(self.obs_layout if self.obs_layout in STATE_LAYOUTS
+                                           else STATE16_LAYOUT),
+            lookahead_model=self._lookahead_model)
+        self._last_lookahead_valid = ("lookahead" not in defects)
+        return vec, defects
 
     # ------------------------------------------------------------------
     # gymnasium API
@@ -531,6 +618,7 @@ class DonkeyDriftEnv(gym.Env):
         super().reset(seed=seed)
         if self._closed:
             raise RuntimeError("env 已关闭,不能 reset")
+        self._clear_action_delay()
 
         options = dict(options or {})
         spawn_cfg = options.get("spawn_cfg")
@@ -633,6 +721,11 @@ class DonkeyDriftEnv(gym.Env):
             info["rl/obs_defects"] = defects
         return obs, info
 
+    def _clear_action_delay(self) -> None:
+        """复位动作延迟 FIFO 为全 0 初值(局首 delay 步下发中性动作)。"""
+        self._action_delay_queue.clear()
+        self._action_delay_queue.extend([(0.0, 0.0)] * self.action_delay_steps)
+
     def _clear_async_game_over_latch(self) -> None:
         """清 async 复位链路的 viewer 终止锁存(不碰 image_array / time_received)。
 
@@ -699,7 +792,14 @@ class DonkeyDriftEnv(gym.Env):
         if self._closed:
             raise RuntimeError("env 已关闭,不能 step")
         a = np.clip(np.asarray(action, dtype=np.float64).ravel()[:2], -1.0, 1.0)
-        steer, throttle = float(a[0]), float(a[1])
+        in_steer, in_throttle = float(a[0]), float(a[1])
+        if self.action_delay_steps > 0:
+            self._action_delay_queue.append((in_steer, in_throttle))
+            steer, throttle = self._action_delay_queue.popleft()
+        else:
+            steer, throttle = in_steer, in_throttle
+        # prev_action 语义为「产生本观测的那条已执行动作」:延迟开启时为实际下发
+        # 到 sim 的 steer/throttle(delay=0 时与输入动作一致)。
         self._prev_action = (steer, throttle)
 
         t0 = time.perf_counter()
@@ -782,6 +882,11 @@ class DonkeyDriftEnv(gym.Env):
         info["rl/step_index"] = self._step_count
         info["rl/obs_mode"] = self.obs_mode
         info["rl/frame_skip"] = self.frame_skip
+        info["rl/action_delay_steps"] = self.action_delay_steps
+        if self.action_delay_steps > 0:
+            info["rl/executed_action"] = tuple(self._prev_action)
+        if self.obs_layout == STATE20_LAYOUT:
+            info["rl/lookahead_valid"] = bool(self._last_lookahead_valid)
         return info
 
     def close(self):

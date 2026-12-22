@@ -260,6 +260,9 @@ def export_to_sb3_zip(bc_model: nn.Module, mode: str, obs_dim: int, path: str,
     contract = contract or PolicyContract(
         obs_layout="state16_v2" if mode == "state" else "pixel_v1")
     contract.validate_obs_layout_for_mode(mode)
+    if mode == "state" and int(bc_model.trunk[0].in_features) != int(obs_dim):
+        raise ValueError(
+            f"StateBC 输入维度 {bc_model.trunk[0].in_features} 与导出 obs_dim={obs_dim} 不一致")
 
     class _DummyEnv(gym.Env):
         metadata = {}
@@ -359,6 +362,9 @@ def main():
                     help="策略控制周期 dt(秒,默认 0.05=20Hz,须为 0.01 整数倍;写入导出契约)")
     ap.add_argument("--image-size", default="160x120",
                     help="模型输入尺寸 '宽x高'(默认 160x120;pixel 模式须与数据集图像尺寸一致)")
+    ap.add_argument("--obs-layout", default=None,
+                    help="state 观测布局标签(默认 state16_v2;20 维前视观测传 state20_v1;"
+                         "须与数据集 state 维度一致)")
     ap.add_argument("--hard-oversample", type=float, default=0.3,
                     help="|steer|>0.3 过采样目标占比(sdsandbox 同值;0=关)")
     ap.add_argument("--no-filter-brake", action="store_true", help="保留 brake>0 帧")
@@ -367,41 +373,54 @@ def main():
     ap.add_argument("--no-self-check", action="store_true")
     args = ap.parse_args()
 
+    obs_layout = args.obs_layout or ("state16_v2" if args.mode == "state" else "pixel_v1")
     try:
         w, h = parse_image_size_wh(args.image_size)
         contract = PolicyContract(
             control_dt_s=args.time_step, image_width=w, image_height=h,
-            obs_layout="state16_v2" if args.mode == "state" else "pixel_v1")
+            obs_layout=obs_layout)
+        contract.validate_obs_layout_for_mode(args.mode)
     except ValueError as e:
         ap.error(str(e))
 
-    if args.mode == "pixel":
-        import glob as _glob
-        first_npz = None
-        for d in args.data:
-            found = sorted(_glob.glob(os.path.join(d, "bc_*.npz")))
-            if found:
-                first_npz = found[0]
-                break
-        if first_npz is None:
-            ap.error(f"未找到 bc_*.npz 数据: {args.data}")
-        with np.load(first_npz) as z:
+    import glob as _glob
+    first_npz = None
+    for d in args.data:
+        found = sorted(_glob.glob(os.path.join(d, "bc_*.npz")))
+        if found:
+            first_npz = found[0]
+            break
+    if first_npz is None:
+        ap.error(f"未找到 bc_*.npz 数据: {args.data}")
+    with np.load(first_npz) as z:
+        if args.mode == "pixel":
             data_hw = tuple(int(x) for x in z["image"].shape[1:3])
-        if data_hw != contract.image_size_hw:
-            ap.error(f"数据集图像尺寸 HW={data_hw} 与 --image-size {args.image_size}"
-                     f"(HW={contract.image_size_hw})不一致——拒绝训练/导出尺寸错配模型")
+            if data_hw != contract.image_size_hw:
+                ap.error(f"数据集图像尺寸 HW={data_hw} 与 --image-size {args.image_size}"
+                         f"(HW={contract.image_size_hw})不一致——拒绝训练/导出尺寸错配模型")
+            state_obs_dim = None
+        else:
+            state_obs_dim = int(z["state"].shape[1])
+
+    if args.mode == "state":
+        if obs_layout not in ("state16_v2", "state20_v1"):
+            ap.error(f"state --obs-layout 不支持 {obs_layout!r}(可选 state16_v2 / state20_v1)")
+        expected_dim = 20 if obs_layout == "state20_v1" else 16
+        if state_obs_dim != expected_dim:
+            ap.error(f"数据集 state 维度 {state_obs_dim} 与 obs_layout={obs_layout} 期望维度 "
+                     f"{expected_dim} 不一致——拒绝错配标签导出")
+        contract = PolicyContract(
+            control_dt_s=args.time_step, image_width=w, image_height=h,
+            obs_layout=obs_layout, extra={"state_obs_dim": expected_dim})
 
     result = train_bc(args)
     model = result["model"]
-    obs_dim = 16
-    if args.mode == "pixel":
-        obs_dim = 3
+    obs_dim = state_obs_dim if args.mode == "state" else 3
     zip_path = export_to_sb3_zip(model, args.mode, obs_dim, args.out, contract=contract)
-    print(f"[bc] 导出 → {zip_path}(契约已内嵌)")
+    print(f"[bc] 导出 → {zip_path}(契约已内嵌, obs_layout={contract.obs_layout}, obs_dim={obs_dim})")
     check = None
     if not args.no_self_check:
-        check = self_check(model, args.mode, 16 if args.mode == "state" else 3, zip_path,
-                           contract=contract)
+        check = self_check(model, args.mode, obs_dim, zip_path, contract=contract)
         if not (check["pass"] and check["contract_match"]):
             print("[bc] 灌权一致性或契约校验未过——禁止用于热启动", file=sys.stderr)
             sys.exit(2)
