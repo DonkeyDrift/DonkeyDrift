@@ -1,11 +1,10 @@
 import React from 'react';
-import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal } from 'lucide-react';
 import { SectionCardTitle } from '../ui/SectionCardTitle';
 import { TubSelector } from './TubSelector';
 import { useStore, type TrainerLocalConfig } from '../../store/useStore';
 import { useTranslation } from '@/i18n';
 import type { TrainerTub } from '../../services/api';
-import { MODEL_TYPES } from './modelTypes';
 
 interface LocalConfigFormProps {
   config: TrainerLocalConfig;
@@ -14,6 +13,10 @@ interface LocalConfigFormProps {
   currentTubPath: string;
 }
 
+/**
+ * 车载 Linux 电脑训练配置卡：只保留 Tub 选择器与工作目录提示。
+ * 模型配置/超参数移入 TrainerPage 的独立 AdvancedOptions（LocalAdvancedFields）。
+ */
 export const LocalConfigForm: React.FC<LocalConfigFormProps> = ({
   config,
   onConfigChange,

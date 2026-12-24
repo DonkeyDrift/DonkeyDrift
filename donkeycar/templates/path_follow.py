@@ -88,7 +88,7 @@ def drive(cfg, use_joystick=False, camera_type='single'):
     V = dk.vehicle.Vehicle()
 
     if cfg.HAVE_SOMBRERO:
-        from donkeydrifter.utils import Sombrero
+        from donkeydrifter.parts.sombrero import Sombrero
         s = Sombrero()
    
     #Initialize logging before anything else to allow console logging

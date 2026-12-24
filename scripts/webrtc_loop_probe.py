@@ -19,6 +19,7 @@
 注意：会创建新 WebRTC 会话，单客户端模式下将接管当前浏览器会话。
 """
 import argparse
+import os
 import asyncio
 import json
 import statistics
@@ -368,6 +369,11 @@ async def main_async() -> int:
 
 
 def main() -> int:
+    # 低负载纪律：探针自降优先级，不抢用户前台工作
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
     return asyncio.run(main_async())
 
 

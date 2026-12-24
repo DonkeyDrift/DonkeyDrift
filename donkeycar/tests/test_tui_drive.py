@@ -299,6 +299,10 @@ def test_drive_command_reusing_live_instance_opens_browser(monkeypatch, tmp_path
     monkeypatch.setattr(
         tui, "open_url_best_effort",
         lambda url: opened_urls.append(url) or True)
+    monkeypatch.setattr(tui.webbrowser, "open", opened_urls.append)
+    # 本机 ~/.donkeycar/drive_api.token 存在时会拼 ?token=（#661）：
+    # 用例语义是"无令牌"场景，显式隔离令牌来源。
+    monkeypatch.setattr(tui, "_drive_api_token", lambda: "")
     monkeypatch.delenv("DRIVE_API_SERVER_URL", raising=False)
     monkeypatch.delenv("DRIVE_API_PUBLIC_HOST", raising=False)
     monkeypatch.delenv("DRIVE_WEB_CONSOLE_URL", raising=False)
@@ -408,6 +412,9 @@ def test_drive_command_uses_lan_ip_for_remote_terminal(monkeypatch, tmp_path):
     monkeypatch.setattr(tui.console, "print", lambda *args, **kwargs: None)
     monkeypatch.setattr(tui.Prompt, "ask", lambda *args, **kwargs: next(prompts))
     monkeypatch.setattr(tui.webbrowser, "open", opened_urls.append)
+    # 本机 ~/.donkeycar/drive_api.token 存在时会拼 ?token=（#661）：
+    # 用例语义是"无令牌"场景，显式隔离令牌来源。
+    monkeypatch.setattr(tui, "_drive_api_token", lambda: "")
     monkeypatch.delenv("DRIVE_API_SERVER_URL", raising=False)
     monkeypatch.delenv("DRIVE_API_PUBLIC_HOST", raising=False)
     monkeypatch.delenv("DRIVE_WEB_CONSOLE_URL", raising=False)
@@ -429,6 +436,71 @@ def test_drive_command_uses_lan_ip_for_remote_terminal(monkeypatch, tmp_path):
 def test_drive_command_sweep_kills_orphan_processes(monkeypatch, tmp_path):
     """执行前调用孤儿清扫（sweep_orphan_processes），杀掉 pid 文件外的
     手工/nohup 车端与无登记 uvicorn 后端。"""
+    popen_calls = []
+    prompts = iter(["y", ""])
+    sweep_calls = []
+
+    (tmp_path / "manage.py").write_text("", encoding="utf-8")
+    (tmp_path / "myconfig.py").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setattr(tui.console, "clear", lambda: None)
+    monkeypatch.setattr(tui.console, "print", lambda *args, **kwargs: None)
+    monkeypatch.setattr(tui.Prompt, "ask", lambda *args, **kwargs: next(prompts))
+    monkeypatch.setattr(
+        tui, "sweep_orphan_processes",
+        lambda: sweep_calls.append("called")
+        or {"car_pids": [171399], "backend_pids": [42]})
+
+    def fake_popen(cmd_list, **kwargs):
+        popen_calls.append((cmd_list, kwargs))
+        return FakeProcess()
+
+    monkeypatch.setattr(tui.subprocess, "Popen", fake_popen)
+
+    tui.DriveCommand().execute()
+
+    assert sweep_calls == ["called"]
+
+def test_drive_command_appends_token_before_hash(monkeypatch, tmp_path):
+    """有令牌时 Drive 页 URL 拼 ?token= 且放在 # 之前（过鉴权门、深链不丢）。
+
+    #661 的正向锁定：与两个"无令牌"用例互补，防止隔离过头把拼接行为删掉。
+    """
+    popen_calls = []
+    opened_urls = []
+    prompts = iter(["y", ""])
+
+    (tmp_path / "manage.py").write_text("", encoding="utf-8")
+    (tmp_path / "myconfig.py").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    inst = {"pid": 4242, "backend_port": 8000, "frontend_port": 8000}
+    monkeypatch.setattr(tui, "find_live_instance", lambda: dict(inst))
+    monkeypatch.setattr(tui, "_lan_host", lambda: "localhost")
+    monkeypatch.setattr(tui, "_drive_api_token", lambda: "test-token-123")
+    monkeypatch.setattr(tui.console, "clear", lambda: None)
+    monkeypatch.setattr(tui.console, "print", lambda *args, **kwargs: None)
+    monkeypatch.setattr(tui.Prompt, "ask", lambda *args, **kwargs: next(prompts))
+    monkeypatch.setattr(tui.webbrowser, "open", opened_urls.append)
+    monkeypatch.delenv("DRIVE_API_SERVER_URL", raising=False)
+    monkeypatch.delenv("DRIVE_API_PUBLIC_HOST", raising=False)
+    monkeypatch.delenv("DRIVE_WEB_CONSOLE_URL", raising=False)
+
+    def fake_popen(cmd_list, **kwargs):
+        popen_calls.append((cmd_list, kwargs))
+        return FakeProcess()
+
+    monkeypatch.setattr(tui.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(tui.DriveCommand, "monitor_processes", lambda self, w, c: None)
+
+    tui.DriveCommand().execute()
+
+    assert opened_urls == ["http://localhost:8000/?token=test-token-123#/drive"]
+
+
+def test_drive_command_takeover_kills_other_car_processes(monkeypatch, tmp_path):
+    """执行前调用接管清理（takeover_car_processes），杀掉其它在跑车进程。"""
     popen_calls = []
     prompts = iter(["y", ""])
     sweep_calls = []

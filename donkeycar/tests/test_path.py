@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from donkeycar.parts.path import CsvPath, CsvThrottlePath, CTE, OriginOffset
+from donkeycar.parts.path import CsvPath, CsvThrottlePath, RosPath, CTE, OriginOffset
 
 
 class TestCsvPath(unittest.TestCase):
@@ -288,3 +288,25 @@ class TestOriginOffset(unittest.TestCase):
         self.assertEqual(x, 1)
         self.assertEqual(y, 2)
         self.assertEqual(i, 8)
+
+
+class TestRosPath(unittest.TestCase):
+
+    def test_rospath_init_and_min_dist(self):
+        path = RosPath(min_dist=2.5)
+        self.assertEqual(2.5, path.min_dist)
+        self.assertTrue(path.is_empty())
+
+    def test_rospath_run_save_load_roundtrip(self):
+        path = RosPath(min_dist=0.5)
+        path.run(True, 1.0, 2.0)
+        path.run(True, 3.0, 4.0)
+        path.run(False, 9.0, 9.0)
+        self.assertEqual([(1.0, 2.0), (3.0, 4.0)], path.get_xy())
+        with tempfile.TemporaryDirectory() as td:
+            filename = os.path.join(td, "ros_path.pkl")
+            self.assertTrue(path.save(filename))
+            loaded = RosPath(min_dist=1.0)
+            self.assertTrue(loaded.load(filename))
+            self.assertEqual(path.get_xy(), loaded.get_xy())
+            self.assertFalse(loaded.recording)

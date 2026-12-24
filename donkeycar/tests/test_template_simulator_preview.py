@@ -66,11 +66,13 @@ def test_simulator_config_defines_render_and_jpeg_quality():
     assert "render_img_w" in cfg
     assert "render_img_h" in cfg
     assert "DRIVE_VIDEO_JPEG_QUALITY" in cfg
-    # 渲染分辨率与预览编码上限（DRIVE_WEBRTC_PREVIEW_MAX_*，640×480）对齐：
-    # 实测模拟器遥测节拍固定 20fps 与渲染分辨率无关，更高渲染不涨帧率/画质，
-    # 只多烧模拟器 CPU 与编解码时延
-    assert 'GYM_CONF["render_img_w"] = 640' in cfg
-    assert 'GYM_CONF["render_img_h"] = 480' in cfg
+    # 渲染分辨率（SIM_PREVIEW_W/H，默认 1280×960）与 NN 输入解耦且同比例，
+    # 预览编码上限（DRIVE_WEBRTC_PREVIEW_MAX_*）默认 1920×1440
+    assert 'GYM_CONF["render_img_w"] = SIM_PREVIEW_W' in cfg
+    assert 'GYM_CONF["render_img_h"] = SIM_PREVIEW_H' in cfg
+    # 出帧节拍单一来源：SIM_FPS 同时驱动 DRIVE_VIDEO_FPS/DRIVE_LOOP_HZ/GYM_CONF fps 键
+    assert "SIM_FPS = 120" in cfg
+    assert 'GYM_CONF["fps"] = SIM_FPS' in cfg
 
 
 def test_complete_config_defines_jpeg_quality():

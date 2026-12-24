@@ -23,10 +23,15 @@ DATA_PATH = os.path.join(CAR_PATH, 'data')
 MODELS_PATH = os.path.join(CAR_PATH, 'models')
 
 #VEHICLE
-DRIVE_LOOP_HZ = 60      # the vehicle loop will pause if faster than this speed.
-                        # 模拟器模式与 DRIVE_VIDEO_FPS(60) 对齐：轮询节拍低于出帧
-                        # 速率会把「出帧→轮询」等待（20Hz 平均 25ms）计入 FPV
-                        # 端到端时延，且轮询拿不到新帧的拍次是纯空转。
+# 模拟器出帧/预览节拍（Hz）单一来源：同时驱动 DRIVE_LOOP_HZ、DRIVE_VIDEO_FPS
+# 与下方 GYM_CONF["fps"]（协议键，旧模拟器忽略仍按自身节拍出帧）。
+# 模拟器只能出 60 帧时把它改回 60，避免轨道按 120Hz 补大量重复帧。
+SIM_FPS = 120
+DRIVE_LOOP_HZ = SIM_FPS  # the vehicle loop will pause if faster than this speed.
+                        # 模拟器模式与 DRIVE_VIDEO_FPS 对齐：轮询节拍低于出帧
+                        # 速率会把「出帧→轮询」等待计入 FPV 端到端时延，
+                        # 且轮询拿不到新帧的拍次是纯空转。
+DRIVE_VIDEO_FPS = SIM_FPS  # WebRTC 轨道声明帧率（与模拟器出帧节拍一致）
 MAX_LOOPS = None        # the vehicle loop can abort after this many iterations, when given a positive integer.
 
 #CAMERA

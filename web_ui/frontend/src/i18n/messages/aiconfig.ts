@@ -3,7 +3,7 @@
 export const aiconfig: { zh: Record<string, string>; en: Record<string, string> } = {
   zh: {
     'aiConfig.title': 'AI 配置',
-    'aiConfig.subtitle': '集中配置多供应商 AI 模型，供各 AI 功能统一调用',
+    'aiConfig.subtitle': '多供应商 AI 模型统一配置',
     'aiConfig.currentBadge': '当前使用中',
     'aiConfig.setActive': '设为当前',
     'aiConfig.expand': '展开配置',
@@ -48,7 +48,7 @@ export const aiconfig: { zh: Record<string, string>; en: Record<string, string> 
   },
   en: {
     'aiConfig.title': 'AI Configuration',
-    'aiConfig.subtitle': 'Configure AI model providers in one place, shared across AI features',
+    'aiConfig.subtitle': 'Configure AI model providers in one place',
     'aiConfig.currentBadge': 'In use',
     'aiConfig.setActive': 'Set active',
     'aiConfig.expand': 'Expand',

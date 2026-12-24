@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Card, CardContent, CardHeader } from './ui/Card';
+import { CardContent, CardHeader } from './ui/Card';
 import { SectionCardTitle } from './ui/SectionCardTitle';
 import { Button } from './ui/Button';
 import { useStore, type TubRecord as StoreTubRecord } from '../store/useStore';
@@ -21,16 +21,10 @@ import { useResolvedTheme } from '@/lib/theme';
 import {
   AlertCircle,
   Check,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Clapperboard,
   Download,
   Loader2,
-  Pause,
   Pin,
-  Play,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -96,19 +90,6 @@ const findImagePath = (record: TubRecord | undefined) => {
   return key && typeof record[key] === 'string' ? (record[key] as string) : null;
 };
 
-const formatStatValue = (value: unknown, notAvailable: string) => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value.toFixed(2);
-  }
-  if (typeof value === 'string') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed.toFixed(2);
-    }
-  }
-  return notAvailable;
-};
-
 const pinnedKey = (tubPath: string) => `tubLibrary.pinned.${tubPath}`;
 
 // 家族聚合视图（方案 B）：_session_id 跨 tub 会撞名（如 tub_6/tub_7 都有
@@ -152,27 +133,6 @@ const savePinned = (tubPath: string, ids: string[]) => {
   }
 };
 
-interface RecordStatsProps {
-  steering: string;
-  throttle: string;
-}
-
-const RecordStats = React.memo(({ steering, throttle }: RecordStatsProps) => {
-  const { t } = useTranslation();
-  return (
-    <div className="flex gap-4 text-left">
-      <div className="bg-zinc-800 rounded-md flex h-[60px] w-[88px] flex-col items-start justify-center px-3 pt-[10px] pb-[10px] text-left">
-        <div className="text-xs text-zinc-400 uppercase">{t('tub.steering')}</div>
-        <div className="text-lg font-mono text-cyan-400">{steering}</div>
-      </div>
-      <div className="bg-zinc-800 rounded-md flex h-[60px] w-[88px] flex-col items-start justify-center px-3 pt-[10px] pb-[10px] text-left">
-        <div className="text-xs text-zinc-400 uppercase">{t('tub.throttle')}</div>
-        <div className="text-lg font-mono text-cyan-400">{throttle}</div>
-      </div>
-    </div>
-  );
-});
-
 export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) => {
   const { t } = useTranslation();
   const theme = useResolvedTheme();
@@ -181,8 +141,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   const isTubManagerActive = active;
   const setTub = useStore((state) => state.setTub);
   const config = useStore((state) => state.config);
-  const isLoading = useStore((state) => state.isLoading);
-  const requestTubRefresh = useStore((state) => state.requestTubRefresh);
+  const configPath = useStore((state) => state.configPath);
   const setCurrentIndex = useStore((state) => state.setCurrentIndex);
   const setActiveSession = useStore((state) => state.setActiveSession);
   const driveLoopHz = Number(config?.DRIVE_LOOP_HZ) || 60;
@@ -200,7 +159,10 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [records, setRecords] = useState<TubRecord[]>([]);
   const [frame, setFrame] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
+  // 回放标志入全局 store（#721）：播放控制按钮移至 Tub 编辑器时间轴下方，
+  // 本组件只负责回放循环与画面绘制；与 Pilot Arena 的 isPlaying 无关
+  const isPlaying = useStore((state) => state.tubPlaybackPlaying);
+  const setIsPlaying = useStore((state) => state.setTubPlaybackPlaying);
   const [deleting, setDeleting] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<FamilyTubSession | null>(null);
@@ -405,7 +367,37 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   }> => {
     setError(null);
     try {
-      const data = await listFamilyTubSessions(path);
+      const paths: string[] = [];
+      if (configPath) {
+        paths.push(`${configPath.replace(/[\\/]+$/, '')}/data`);
+      } else {
+        const current = path.replace(/[\\/]+$/, '');
+        const parts = current.split('/').filter(Boolean);
+        const dataIndex = parts.lastIndexOf('data');
+        if (dataIndex === parts.length - 1) {
+          paths.push(`/${parts.join('/')}`);
+        } else if (dataIndex === parts.length - 2) {
+          paths.push(`/${parts.slice(0, dataIndex + 1).join('/')}`);
+        } else {
+          paths.push(current);
+          if (parts.length >= 3) {
+            const parent = parts.slice(0, -1).join('/');
+            paths.push(`${parent ? `/${parent}` : ''}/data`);
+          }
+        }
+      }
+      const failures: unknown[] = [];
+      const responses = await Promise.all(
+        [...new Set(paths)].map(async (discoveryPath) => {
+          try {
+            return await listFamilyTubSessions(discoveryPath);
+          } catch (err) {
+            failures.push(err);
+            return null;
+          }
+        }),
+      );
+      const successful = responses.filter((data) => data !== null);
       // 请求期间全局工作 tub 已被切走（配置加载器换项目 / 加载了新 tub）：
       // 本次结果整体作废——不回写列表、不触发自动选中。否则旧项目的会话
       // 会经选中效应把 tubPath 又切回去，出现「配置加载器在 A 项目、Tub
@@ -413,12 +405,29 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
       if (useStore.getState().tubPath !== path) {
         return { items: [], target: null };
       }
-      const items = data.sessions || [];
+      if (successful.length === 0) {
+        setSessions([]);
+        setChildTubs([]);
+        setError(getApiErrorMessage(failures[0], t('tubLibrary.loadFailed')));
+        return { items: [], target: null };
+      }
+      const merged = new Map<string, FamilyTubSession>();
+      for (const data of successful) {
+        for (const item of data.sessions || []) {
+          merged.set(sessionKey(item), item);
+        }
+      }
+      const items = successful.length > 1
+        ? [...merged.values()].sort(
+            (a, b) => ((b.start_time_ms ?? 0) - (a.start_time_ms ?? 0)) || (b.first_index - a.first_index),
+          )
+        : [...merged.values()];
       lastRefreshRef.current = Date.now();
       setSessions(items);
       // 录制为空（如全部被软删）时后端附带子 tub 列表，供「切换目录」引导；
       // 录制非空时清空，避免残留旧目录的引导数据
-      setChildTubs(items.length === 0 ? data.child_tubs || [] : []);
+      const childTubs = items.length === 0 ? successful.flatMap((data) => data.child_tubs || []) : [];
+      setChildTubs(childTubs);
       // 自动选择：异 tub 切换的 pending 目标 > 维持当前选中 > 最新一条。
       // 选中一律经 applySelection——最新一条可能属于其它家族成员 tub，
       // 按核心语义先切全局工作 tub 再选中。
@@ -464,7 +473,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
       }
       return { items: [], target: null };
     }
-  }, [applySelection, t]);
+  }, [applySelection, t, configPath]);
 
   // 子 tub 引导面板点击：加载该子 tub 并切换全局 tubPath，
   // 后续列表/帧重拉由 tubPath 变化的 effect 自动完成
@@ -684,12 +693,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
     [currentRecord, tubPath],
   );
 
-  const statValue = (key: string, altKey?: string) =>
-    formatStatValue(
-      currentRecord?.[key] ?? (altKey ? currentRecord?.[altKey] : undefined),
-      t('tub.notAvailable'),
-    );
-
   // Draw the current frame whenever it changes (manual navigation only;
   // playback loop draws directly to canvas to avoid per-frame React re-render)
   useEffect(() => {
@@ -852,7 +855,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
         return;
       }
       e.preventDefault();
-      setIsPlaying((v) => !v);
+      setIsPlaying(!useStore.getState().tubPlaybackPlaying);
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -868,12 +871,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
       setIsPlaying(false);
     }
   }, [isTubManagerActive]);
-
-  const jumpToFrame = useCallback((idx: number) => {
-    setIsPlaying(false);
-    frameRef.current = idx;
-    setFrame(idx);
-  }, []);
 
   const handleDownload = useCallback((session: FamilyTubSession) => {
     const key = sessionKey(session);
@@ -1029,8 +1026,8 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
           // 会话级刷新尽力而为：列表已更新，下方全局 tub 仍会刷新
         }
       }
-      // 全局 tub 同步（与整条删除后的逻辑一致）；setTub 会清空 activeSession，
-      // 因此必须在 setTub 之后重新写入 activeSession
+      // 全局 tub 同步（与整条删除后的逻辑一致）；setTub 仅在换 tub 时清空
+      // activeSession（#721），同 tub 刷新保留挂接，但这里仍重写以载入最新帧
       // 刷新期间工作 tub 已被切走（换项目/加载新 tub）：丢弃本次结果，
       // 不把旧 tub 写回全局
       if (useStore.getState().tubPath !== tubPath) {
@@ -1136,8 +1133,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
     const timer = window.setInterval(tick, AUTO_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [isTubManagerActive, tubPath, softRefresh]);
-
-  const hasRecords = records.length > 0;
 
   // 统一总帧数口径：列表头合计显示所有录制的有效帧之和（record_count 为迭代
   // 跳过软删除后的有效帧数），与 Tub 编辑器的有效帧数对齐
@@ -1328,8 +1323,8 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
   }, [tubPath, orderedSelectedSessions, selected, refreshSessions, setTub, t]);
 
   return (
-    <Card>
-      <CardHeader>
+    <>
+      <CardHeader className="p-4">
         <div className="flex items-start justify-between gap-2">
           <SectionCardTitle
             icon={<Clapperboard className="w-5 h-5" />}
@@ -1364,15 +1359,17 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
           </div>
         </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex min-h-0 flex-col p-4 pt-0">
         {!tubPath ? (
           <div className="h-40 flex items-center justify-center text-zinc-500 text-sm">
             {t('tubLibrary.noTubLoaded')}
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,320px)_1fr] gap-4">
+          <div className="grid min-h-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(220px,320px)_1fr]">
             {/* Left: recording list */}
-            <div className="flex flex-col min-h-0 max-h-[520px]">
+            {/* ≥lg 列表高度与视频区同高（视频 30vh，#709/#721），内部滚动；
+                <lg 保持 520px 上限 */}
+            <div className="flex flex-col min-h-0 max-h-[520px] lg:max-h-[clamp(200px,30vh,400px)]">
               <div className="flex items-center justify-between mb-2 gap-2">
                 <span
                   className="text-xs text-zinc-400"
@@ -1480,7 +1477,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                       type="button"
                       onClick={(e) => handleRowClick(session, e)}
                       disabled={isSwitching}
-                      className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
+                      className={`group w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
                         isSelected
                           ? 'bg-cyan-500/10 border-l-2 border-cyan-400'
                           : isMultiMember
@@ -1508,7 +1505,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                         className={`mr-2 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
                           isChecked
                             ? 'border-cyan-400 bg-cyan-500/20 text-cyan-400'
-                            : 'border-zinc-600 text-transparent hover:border-cyan-400/60'
+                            : 'border-zinc-600 text-transparent hover:border-cyan-400/60 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100'
                         }`}
                       >
                         <Check className="w-3 h-3" />
@@ -1552,11 +1549,13 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                           className={`p-1.5 rounded-md shrink-0 cursor-pointer transition-colors ${
                             isPinned
                               ? 'text-cyan-400 hover:bg-cyan-500/10'
-                              : 'text-zinc-500 hover:text-cyan-400 hover:bg-zinc-800/60'
+                              : 'text-zinc-500 hover:text-cyan-400 hover:bg-zinc-800/60 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100'
                           }`}
                         >
                           <Pin className={`w-4 h-4 ${isPinned ? 'fill-current' : ''}`} />
                         </span>
+                        {/* 下载/删除图标 ≥lg 悬停或聚焦行才显示（#714 减少常驻可点控件） */}
+                        <div className="flex items-center gap-1 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
                         <span
                           role="button"
                           tabIndex={0}
@@ -1605,6 +1604,7 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                         >
                           <Trash2 className="w-4 h-4" />
                         </span>
+                        </div>
                       </div>
                     </button>
                   );
@@ -1613,9 +1613,12 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
             </div>
 
             {/* Right: player */}
-            <div className="flex flex-col gap-3">
+            <div className="flex min-h-0 flex-col gap-3">
+              {/* ≥lg 视频区固定视口比例高度（#709 用户反馈画面太矮）：
+                  30vh（200px 保底 / 400px 封顶），按帧比例反推宽度；
+                  编辑器图表吃剩余高度。<lg 保持按宽度 16:9 撑高 */}
               <div
-                className="w-full max-w-[640px] mx-auto bg-zinc-950 rounded-lg overflow-hidden border border-zinc-800 flex items-center justify-center relative"
+                className="w-full max-w-[640px] lg:w-auto lg:max-w-full lg:h-[clamp(200px,30vh,400px)] mx-auto bg-zinc-950 rounded-lg overflow-hidden border border-zinc-800 flex items-center justify-center relative"
                 style={{ aspectRatio: frameAspect != null ? String(frameAspect) : '16 / 9' }}
               >
                 <div className="absolute right-2 top-2 z-10 rounded-md border border-white/10 bg-zinc-900/80 px-2 py-1 text-center shadow-lg">
@@ -1634,105 +1637,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
                     {selected ? t('tubLibrary.loading') : t('tubLibrary.selectHint')}
                   </span>
                 )}
-              </div>
-
-              <div className="flex items-center justify-between gap-4">
-                <RecordStats
-                  steering={statValue('user/angle', 'pilot/angle')}
-                  throttle={statValue('user/throttle', 'pilot/throttle')}
-                />
-                <div className="text-xs text-zinc-500">
-                  {selected
-                    ? t('tubLibrary.frameLabel', {
-                        index: hasRecords ? frame + 1 : 0,
-                        total: records.length,
-                      })
-                    : t('tubLibrary.selectHint')}
-                </div>
-              </div>
-
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, records.length - 1)}
-                value={frame}
-                disabled={!hasRecords}
-                onChange={(e) => jumpToFrame(parseInt(e.target.value))}
-                aria-label={t('tubLibrary.progressAria')}
-                className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-cyan-500 disabled:opacity-40"
-              />
-
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.firstRecordAria')}
-                  disabled={!hasRecords || isPlaying}
-                  onClick={() => jumpToFrame(0)}
-                >
-                  <ChevronsLeft className="w-4 h-4" />
-                  <span className="ml-1 text-xs">{t('tub.first')}</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.prevRecordAria')}
-                  disabled={!hasRecords || isPlaying}
-                  onClick={() => jumpToFrame(Math.max(0, frameRef.current - 1))}
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant={isPlaying ? 'danger' : 'primary'}
-                  className="flex-1"
-                  disabled={!hasRecords}
-                  aria-label={isPlaying ? t('tub.stopPlaybackAria') : t('tub.startPlaybackAria')}
-                  onClick={() => setIsPlaying((v) => !v)}
-                >
-                  {isPlaying
-                    ? <><Pause className="w-4 h-4" /> {t('tub.stop')}</>
-                    : <><Play className="w-4 h-4" /> {t('tub.play')}</>}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.nextRecordAria')}
-                  disabled={!hasRecords || isPlaying}
-                  onClick={() => jumpToFrame(Math.min(records.length - 1, frameRef.current + 1))}
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.lastRecordAria')}
-                  disabled={!hasRecords || isPlaying}
-                  onClick={() => jumpToFrame(Math.max(0, records.length - 1))}
-                >
-                  <span className="mr-1 text-xs">{t('tub.last')}</span>
-                  <ChevronsRight className="w-4 h-4" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={t('tub.refreshAria')}
-                  title={t('tub.refreshTitle')}
-                  disabled={isLoading}
-                  onClick={requestTubRefresh}
-                >
-                  <RotateCcw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  disabled={!selected || deleting}
-                  aria-label={t('tubLibrary.deleteAria')}
-                  onClick={() => selected && setPendingDelete(selected)}
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span className="ml-1 text-xs">{t('tubLibrary.delete')}</span>
-                </Button>
               </div>
             </div>
           </div>
@@ -1799,6 +1703,6 @@ export const TubLibrary: React.FC<{ active?: boolean }> = ({ active = false }) =
           </div>
         )}
       </CardContent>
-    </Card>
+    </>
   );
 };

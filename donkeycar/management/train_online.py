@@ -1055,7 +1055,7 @@ class OnlineTrainer:
         except Exception as e:
             console.print(f"[bold red]流程异常终止: {e}[/bold red]")
             self._log(f"Process failed: {e}", success=False)
-            raise RuntimeError(reason)
+            raise RuntimeError(str(e)) from e
         finally:
             self.cleanup(remote_tar_path)
             # Local tar file is kept as backup in ./data_cache

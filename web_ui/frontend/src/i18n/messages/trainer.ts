@@ -2,14 +2,16 @@
 // the full English translation of every entry.
 //
 // 命名约定（2026-09-04，以车上操作视角为准）：
-//   - myPc* key（tabMyPc / myPcTraining / myPcProbeReady 等）= 局域网主机（Lan Host）：通过 SSH 连接的远程开发电脑（内部枚举 mypc）。
-//   - tabLocal = 车载电脑（Car Computer）：运行 Web UI 的车端电脑（内部枚举 local）。
+//   - myPc* key（tabMyPc / myPcTraining / myPcProbeReady 等）= 本机（This PC）：浏览器所在的电脑（内部枚举 mypc）。
+//     tabMyPc 标签按本机系统显示「本机 (Mac)/(Windows)/(Linux)」（#677，#691 半角括号），tabMyPcNoOs 为无法识别系统时的回退。
+//   - tabLocal = 车载 Linux 电脑（Car Linux Computer）：运行 Web UI 的车端电脑（内部枚举 local）。
 // key 名沿用历史 mypc/local 约定，不与显示语同步更名。
 export const trainer: { zh: Record<string, string>; en: Record<string, string> } = {
   zh: {
     'trainer.title': '训练器',
-    'trainer.tabMyPc': '局域网主机',
-    'trainer.tabLocal': '车载电脑',
+    'trainer.tabMyPc': '本机 ({os})',
+    'trainer.tabMyPcNoOs': '本机',
+    'trainer.tabLocal': '车载 Linux 电脑',
     'trainer.tabCloud': '云端',
     'trainer.stopTraining': '停止训练',
     'trainer.startTraining': '开始训练',
@@ -42,6 +44,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.imageSize': '训练输入尺寸',
     'trainer.imageSize160': '160x120（默认，更快）',
     'trainer.imageSize320': '320x240（原生，更精细）',
+    'trainer.connectionAndModel': '连接与模型',
     'trainer.batchSize': '批大小',
     'trainer.trainTestSplit': '训练/测试划分',
     'trainer.maxEpochs': '最大轮数',
@@ -114,28 +117,33 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFill': '一键获取',
     'trainer.autoFillApplied': '已填入：{value}',
     'trainer.autoFillLoopback':
-      '检测到你在本机浏览器打开页面——请在目标电脑（Mac/Windows）的浏览器里打开本页面，再点一键获取。',
+      '请在目标电脑（Mac/Windows）的浏览器打开本页，再点一键获取。',
     'trainer.autoFillNoUser':
-      '无法自动获取用户名：在 Mac 上打开“终端”输入 whoami 查看，或查看 系统设置 → 用户与群组。',
+      '无法自动获取用户名——请在下方用户名框手填（Mac 终端运行 whoami 查看），再点「一键获取」验证并记住。',
     'trainer.autoFillFailed': '获取失败，请检查网络后重试，或手动填写。',
     'trainer.autoFillNeedPassword':
-      '请先填写密码再点一键获取——需要用密码登录验证才能拿到准确用户名。',
+      '请先填写密码再点一键获取。',
     'trainer.autoFillVerified': '已验证并填入：{value}',
     'trainer.autoFillNoSsh':
-      '连不上目标电脑的 SSH——请先在 Mac 上打开 系统设置 → 通用 → 共享 → 远程登录，然后重试。',
+      '连不上目标电脑的 SSH——请在 Mac 开启 系统设置 → 通用 → 共享 → 远程登录。',
     'trainer.enableSshGuide':
-      '也可以在 Mac 上打开“终端”（聚焦搜索搜“终端”），粘贴执行下面这条命令一键开启（会要求输入开机密码），完成后回来重新点一键获取：',
+      '或在 Mac 终端粘贴执行下面的命令一键开启（需输入开机密码），完成后重新点一键获取：',
     'trainer.copyCommand': '复制',
     'trainer.copied': '已复制',
     'trainer.autoFillAuthFailed':
       '用该密码未能通过任何候选用户名的验证——请确认密码正确后重试。',
+    'trainer.autoFillAuthFailedUser':
+      '该用户名和密码未能通过验证——请确认用户名和密码正确后重试。',
     'trainer.autoFillFromHistory': '已从连接记录填入这台电脑的信息（密码需手填）。',
+    'trainer.autoFillFromHistoryWithPassword':
+      '已从连接记录填入这台电脑的信息（含已保存的密码）。',
     'trainer.remoteDirBase': '远程目录基路径',
     'trainer.pythonPath': 'Python 路径',
     'trainer.keyPath': 'SSH 私钥路径（可选）',
     'trainer.myPcProbe': '环境检测',
     'trainer.myPcProbeRun': '检测环境',
     'trainer.myPcProbeRunning': '检测中…',
+    'trainer.myPcHealingEnv': '环境自动修复中…',
     'trainer.myPcProbeReady': '环境就绪，可以开始局域网主机训练。',
     'trainer.myPcProbeNotReady': '环境未就绪，请按下方提示修复后重试。',
     'trainer.myPcProbeFailed': '检测失败: {message}',
@@ -164,7 +172,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.npuConvertCalibDataset': '内置校准集',
     'trainer.npuConvertCalibMax': '校准图片上限',
     'trainer.npuConvertMixSynth': '混入合成图数量',
-    'trainer.npuConvertMixSynthHint': '只喂真实帧时若输出单侧，反号输出会被量化截成 0；建议 ≥30',
+    'trainer.npuConvertMixSynthHint': '纯真实帧可能单侧输出（反号被量化截 0），建议 ≥30',
     'trainer.npuConvertTimeout': '超时（秒）',
     'trainer.npuConvertStart': '开始转换',
     'trainer.npuConvertStarting': '提交中…',
@@ -172,7 +180,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.npuConvertDone': '转换完成',
     'trainer.npuConvertFailed': '转换失败',
     'trainer.npuConvertStop': '停止转换',
-    'trainer.npuConvertCloseHint': '转换在后端继续进行，关闭窗口不会停止任务；完成后刷新模型列表即可看到 .aidem。',
+    'trainer.npuConvertCloseHint': '后台继续转换，关闭窗口不中断；完成后刷新模型列表可见 .aidem。',
     'trainer.npuConvertResult': '产物已下载到: {path}',
     'trainer.npuConvertLogTitle': '转换日志',
     'trainer.npuConvertSdkMissing': 'AIMO SDK（aplux_aimo）未安装，转换无法进行',
@@ -184,8 +192,9 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
   },
   en: {
     'trainer.title': 'Trainer',
-    'trainer.tabMyPc': 'Lan Host',
-    'trainer.tabLocal': 'Car Computer',
+    'trainer.tabMyPc': 'This PC ({os})',
+    'trainer.tabMyPcNoOs': 'This PC',
+    'trainer.tabLocal': 'Car Linux Computer',
     'trainer.tabCloud': 'Cloud',
     'trainer.stopTraining': 'Stop Training',
     'trainer.startTraining': 'Start Training',
@@ -221,6 +230,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.imageSize': 'Training Input Size',
     'trainer.imageSize160': '160x120 (default, faster)',
     'trainer.imageSize320': '320x240 (native, finer)',
+    'trainer.connectionAndModel': 'Connection & Model',
     'trainer.batchSize': 'Batch Size',
     'trainer.trainTestSplit': 'Train/Test Split',
     'trainer.maxEpochs': 'Max Epochs',
@@ -293,26 +303,30 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.autoFill': 'Detect',
     'trainer.autoFillApplied': 'Filled in: {value}',
     'trainer.autoFillLoopback':
-      'Local browser detected. Open this page in a browser on the target computer (Mac/Windows), then click Detect.',
+      'Open this page in a browser on the target computer (Mac/Windows), then click Detect.',
     'trainer.autoFillNoUser':
-      'Could not detect the username. On the Mac, open Terminal and run `whoami`, or check System Settings → Users & Groups.',
+      'Could not detect the username — fill it in the username box below (run whoami in Terminal on the Mac), then click Detect to verify and remember it.',
     'trainer.autoFillFailed': 'Detection failed. Check the network and retry, or fill it in manually.',
-    'trainer.autoFillNeedPassword': 'Fill in the password first — accurate username detection verifies by logging in.',
+    'trainer.autoFillNeedPassword': 'Fill in the password first, then click Detect.',
     'trainer.autoFillVerified': 'Verified and filled in: {value}',
     'trainer.autoFillNoSsh':
-      'Cannot reach SSH on the target computer. On the Mac, enable System Settings → General → Sharing → Remote Login, then retry.',
+      'Cannot reach SSH on the target computer. On the Mac, enable System Settings → General → Sharing → Remote Login.',
     'trainer.enableSshGuide':
-      'Or on the Mac: open Terminal (search “Terminal” in Spotlight), paste and run this command (it will ask for your login password), then come back and click Detect again:',
+      'Or run this command in Terminal on the Mac (it asks for your login password), then click Detect again:',
     'trainer.copyCommand': 'Copy',
     'trainer.copied': 'Copied',
     'trainer.autoFillAuthFailed': 'No candidate username passed verification with this password — check the password and retry.',
+    'trainer.autoFillAuthFailedUser': 'This username and password failed verification — check both and retry.',
     'trainer.autoFillFromHistory': 'Connection details filled in from the saved record (password still needs to be entered).',
+    'trainer.autoFillFromHistoryWithPassword':
+      'Connection details and saved password filled in from the saved record.',
     'trainer.remoteDirBase': 'Remote Dir Base',
     'trainer.pythonPath': 'Python Path',
     'trainer.keyPath': 'SSH Key Path (optional)',
     'trainer.myPcProbe': 'Environment Check',
     'trainer.myPcProbeRun': 'Run Check',
     'trainer.myPcProbeRunning': 'Checking...',
+    'trainer.myPcHealingEnv': 'Repairing training environment...',
     'trainer.myPcProbeReady': 'Environment ready. You can start training on the Lan Host.',
     'trainer.myPcProbeNotReady': 'Environment not ready. Fix the issues below and retry.',
     'trainer.myPcProbeFailed': 'Check failed: {message}',
@@ -341,7 +355,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.npuConvertCalibDataset': 'Built-in calibration set',
     'trainer.npuConvertCalibMax': 'Max calibration images',
     'trainer.npuConvertMixSynth': 'Synthetic images mixed in',
-    'trainer.npuConvertMixSynthHint': 'Single-sided real frames get inverted outputs quantized to 0; recommended ≥30',
+    'trainer.npuConvertMixSynthHint': 'Real frames alone may produce one-sided output (inverted values quantize to 0); use ≥30',
     'trainer.npuConvertTimeout': 'Timeout (seconds)',
     'trainer.npuConvertStart': 'Start Conversion',
     'trainer.npuConvertStarting': 'Submitting...',
@@ -349,7 +363,7 @@ export const trainer: { zh: Record<string, string>; en: Record<string, string> }
     'trainer.npuConvertDone': 'Conversion completed',
     'trainer.npuConvertFailed': 'Conversion failed',
     'trainer.npuConvertStop': 'Stop Conversion',
-    'trainer.npuConvertCloseHint': 'The conversion keeps running on the backend — closing this dialog will not stop it. Refresh the model list to see the .aidem once done.',
+    'trainer.npuConvertCloseHint': 'Conversion continues in the background; refresh the model list when done.',
     'trainer.npuConvertResult': 'Artifact downloaded to: {path}',
     'trainer.npuConvertLogTitle': 'Conversion Log',
     'trainer.npuConvertSdkMissing': 'AIMO SDK (aplux_aimo) not installed — conversion cannot proceed',

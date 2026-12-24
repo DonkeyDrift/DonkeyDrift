@@ -14,7 +14,7 @@ import { useTranslation } from '@/i18n';
  *  英文、Donkey 菜单仍是中文”的错位。
  *
  *  `?embedded=1` 标记当前为 DD 内嵌模式：launcher 据此把与 DD 顶栏重复的
- *  7/11/12（Drifter Console / Kimi Code Web / DeepSeek Harness）渲染为置灰
+ *  6/7（DonkeyDrifter / Drifter Console）渲染为置灰
  *  占位行；单独打开 Donkey（:8090）时无此参数，仍保留完整可点击入口。
  *
  *  iframe 以 no-referrer 加载：launcher 回环鉴权（auth.py，2026-10-12）

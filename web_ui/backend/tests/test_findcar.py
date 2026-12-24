@@ -75,7 +75,7 @@ def test_config_round_trip_without_token(monkeypatch, tmp_path):
     response = client.post(
         "/api/findcar/config",
         json={
-            "url": "https://find-dkc.pages.dev/",
+            "url": "https://find-dkc-eok.pages.dev/",
             "enabled": True,
             "interval_seconds": 60,
         },
@@ -83,7 +83,7 @@ def test_config_round_trip_without_token(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     cfg = response.json()["config"]
-    assert cfg["url"] == "https://find-dkc.pages.dev/"
+    assert cfg["url"] == "https://find-dkc-eok.pages.dev/"
     assert cfg["enabled"] is True
     assert cfg["interval_seconds"] == 60
     assert "token" not in cfg
@@ -92,16 +92,30 @@ def test_config_round_trip_without_token(monkeypatch, tmp_path):
     assert "token" not in raw
 
 
+def test_legacy_pages_url_is_migrated_on_save(monkeypatch, tmp_path):
+    client, _, _ = make_client(monkeypatch, tmp_path)
+
+    response = client.post(
+        "/api/findcar/config",
+        json={"url": "https://find-dkc.pages.dev/", "enabled": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["config"]["url"] == "https://find-dkc-eok.pages.dev"
+    raw = json.loads((tmp_path / "findcar.json").read_text(encoding="utf-8"))
+    assert raw["url"] == "https://find-dkc-eok.pages.dev"
+
+
 def test_post_without_interval_keeps_existing(monkeypatch, tmp_path):
     client, _, _ = make_client(monkeypatch, tmp_path)
 
     client.post(
         "/api/findcar/config",
-        json={"url": "https://find-dkc.pages.dev/", "enabled": True, "interval_seconds": 90},
+        json={"url": "https://find-dkc-eok.pages.dev/", "enabled": True, "interval_seconds": 90},
     )
     response = client.post(
         "/api/findcar/config",
-        json={"url": "https://find-dkc.pages.dev/", "enabled": True},
+        json={"url": "https://find-dkc-eok.pages.dev/", "enabled": True},
     )
 
     assert response.status_code == 200
@@ -128,7 +142,7 @@ def test_legacy_token_field_is_ignored_on_load(monkeypatch, tmp_path):
     (tmp_path / "findcar.json").write_text(
         json.dumps(
             {
-                "url": "https://find-dkc.pages.dev/",
+                "url": "https://find-dkc-eok.pages.dev/",
                 "token": "legacy-secret",
                 "enabled": True,
                 "interval_seconds": 120,
@@ -138,7 +152,7 @@ def test_legacy_token_field_is_ignored_on_load(monkeypatch, tmp_path):
     )
 
     cfg = findcar_mod.load_config()
-    assert cfg.url == "https://find-dkc.pages.dev/"
+    assert cfg.url == "https://find-dkc-eok.pages.dev/"
     assert cfg.enabled is True
     assert cfg.interval_seconds == 120
     assert not hasattr(cfg, "token")

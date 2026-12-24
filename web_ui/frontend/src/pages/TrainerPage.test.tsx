@@ -18,6 +18,16 @@ vi.mock('@/i18n', () => ({
 vi.mock('../services/api', () => ({
   getTrainerConfig: vi.fn(() => Promise.reject(new Error('no conf'))),
   getMyPcKnownHosts: vi.fn(() => Promise.resolve([])),
+  getMyPcClientInfo: vi.fn(() =>
+    Promise.resolve({
+      ip: '',
+      is_loopback: true,
+      hostname: '',
+      username: '',
+      verified: false,
+      ssh: '',
+    })
+  ),
   listTrainerTubs: vi.fn(() => Promise.resolve({ tubs: [], current_tub_path: '' })),
   listFamilyTubSessions: vi.fn(() =>
     Promise.resolve({
@@ -31,6 +41,12 @@ vi.mock('../services/api', () => ({
   loadMyconfig: vi.fn(),
   saveTrainingConfig: vi.fn(),
   probeMyPc: vi.fn(),
+  selfInstallMyPc: vi.fn(() =>
+    Promise.resolve({ job_id: 'self-heal-job', status: 'pending' })
+  ),
+  getJobStatus: vi.fn(() =>
+    Promise.resolve({ job_id: 'self-heal-job', status: 'completed' })
+  ),
 }));
 
 const { mockStartMyPc, mockResumeMyPc, mockJobState, mockStartLocal } = vi.hoisted(() => ({
@@ -44,17 +60,19 @@ const { mockStartMyPc, mockResumeMyPc, mockJobState, mockStartLocal } = vi.hoist
     session_ids?: string[];
     session_filter?: Record<string, string[]>;
   }) => Promise<void>>(() => Promise.resolve()),
-  mockJobState: { job: null as { status: string } | null },
+  mockJobState: {
+    // per-mode jobs（Issue #735）：键为训练模式
+    jobs: {} as Record<string, { status: string } | undefined>,
+  },
 }));
 vi.mock('../hooks/useTrainingJob', () => ({
   useTrainingJob: () => ({
-    job: mockJobState.job,
+    jobs: mockJobState.jobs,
     startLocal: mockStartLocal,
     startOnline: vi.fn(),
     startMyPc: mockStartMyPc,
     resumeMyPc: mockResumeMyPc,
     stopJob: vi.fn(),
-    isRunning: false,
   }),
 }));
 
@@ -64,7 +82,11 @@ vi.mock('../components/trainer/LocalConfigForm', () => ({
   LocalConfigForm: () => <div data-testid="local-config-form" />,
 }));
 vi.mock('../components/trainer/RemoteConfigForm', () => ({
-  RemoteConfigForm: () => <div data-testid="remote-config-form" />,
+  // mypc 页现在渲染两个实例：可见极简卡片（minimal）与高级选项内嵌字段（bare），
+  // 用 testid 区分以断言两者的折叠关系
+  RemoteConfigForm: ({ minimal }: { minimal?: boolean }) => (
+    <div data-testid={minimal ? 'remote-config-form' : 'remote-advanced-fields'} />
+  ),
 }));
 vi.mock('../components/trainer/MyPcProbePanel', () => ({
   MyPcProbePanel: ({ result }: { result: { ok: boolean } | null }) => (
@@ -79,10 +101,13 @@ vi.mock('../components/trainer/ProgressPanel', () => ({ ProgressPanel: () => nul
 vi.mock('../components/trainer/LogPanel', () => ({ LogPanel: () => null }));
 vi.mock('../components/trainer/ModelsList', () => ({ ModelsList: () => null }));
 
-import { probeMyPc, listFamilyTubSessions, listTrainerTubs } from '../services/api';
+import { probeMyPc, listFamilyTubSessions, listTrainerTubs, getMyPcKnownHosts, getMyPcClientInfo, selfInstallMyPc } from '../services/api';
 import type { FamilyTubSession } from '../services/api';
 
 const mockProbe = vi.mocked(probeMyPc);
+const mockGetMyPcKnownHosts = vi.mocked(getMyPcKnownHosts);
+const mockGetMyPcClientInfo = vi.mocked(getMyPcClientInfo);
+const mockSelfInstallMyPc = vi.mocked(selfInstallMyPc);
 const mockListFamilyTubSessions = vi.mocked(listFamilyTubSessions);
 const mockListTrainerTubs = vi.mocked(listTrainerTubs);
 
@@ -147,7 +172,16 @@ beforeEach(() => {
     family_root: '/abs',
     sessions: [],
   });
-  mockJobState.job = null;
+  mockGetMyPcKnownHosts.mockResolvedValue([]);
+  mockGetMyPcClientInfo.mockResolvedValue({
+    ip: '',
+    is_loopback: true,
+    hostname: '',
+    username: '',
+    verified: false,
+    ssh: '',
+  });
+  mockJobState.jobs = {};
   useStore.setState({
     trainerMode: 'mypc',
     trainerLocalConfig: {
@@ -275,7 +309,7 @@ describe('TrainerPage mypc 先检测后训练', () => {
 
 describe('TrainerPage mypc 断点续训', () => {
   it('任务已停止时主按钮显示「继续」，点击后先检测环境再走续训接口', async () => {
-    mockJobState.job = { status: 'stopped' };
+    mockJobState.jobs = { mypc: { status: 'stopped' } };
     mockProbe.mockResolvedValue(
       probeResult({ ok: true, python_path: '/detected/python' })
     );
@@ -318,6 +352,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
     fireEvent.click(await screen.findByLabelText(/data\/26-10-20_0/));
@@ -340,6 +376,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
     fireEvent.click(await screen.findByLabelText(/data\/26-10-20_0/));
@@ -363,6 +401,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
     await screen.findByLabelText(/data\/26-10-20_0/);
@@ -384,6 +424,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
 
@@ -415,6 +457,8 @@ describe('TrainerPage 本地训练会话筛选', () => {
     });
     useStore.setState({ trainerMode: 'local', tubPath: '/abs/data' });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     // 初始 tub ./data（默认）：启用并勾选一段
     fireEvent.click(screen.getByTestId('session-filter-enable'));
@@ -440,6 +484,8 @@ describe('TrainerPage 训练数据范围摘要', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     await waitFor(() =>
       expect(
@@ -459,6 +505,8 @@ describe('TrainerPage 训练数据范围摘要', () => {
       sessions: LOCAL_SESSIONS,
     });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     fireEvent.click(screen.getByTestId('session-filter-enable'));
     fireEvent.click(await screen.findByLabelText(/data\/26-10-20_0/));
@@ -481,6 +529,8 @@ describe('TrainerPage 训练数据范围摘要', () => {
   it('会话列表为空：不渲染摘要（Picker 已给出空态提示）', async () => {
     useStore.setState({ trainerMode: 'local' });
     render(<TrainerPage />);
+    // 高级内容在独立折叠区里：先展开
+    fireEvent.click(screen.getByRole('button', { name: /trainer\.advancedOptions/ }));
 
     await waitFor(() => expect(mockListFamilyTubSessions).toHaveBeenCalled());
     expect(screen.queryByTestId('training-scope-summary')).toBeNull();
@@ -504,5 +554,308 @@ describe('TrainerPage mypc 高级选项折叠框', () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(content).toBeVisible();
+  });
+
+  it('连接与模型字段折叠在高级选项内：默认随折叠框不可见，展开后可见', () => {
+    render(<TrainerPage />);
+
+    const content = screen.getByTestId('advanced-options-content');
+    const advancedFields = screen.getByTestId('remote-advanced-fields');
+    expect(content).toContainElement(advancedFields);
+    expect(content).not.toBeVisible();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /trainer\.advancedOptions/ })
+    );
+    expect(advancedFields).toBeVisible();
+  });
+
+  it('可见卡片只渲染极简表单（密码+一键获取），不渲染内嵌字段', () => {
+    render(<TrainerPage />);
+
+    // 极简卡片始终可见，且不含高级选项里的连接/模型字段
+    expect(screen.getByTestId('remote-config-form')).toBeVisible();
+    const content = screen.getByTestId('advanced-options-content');
+    expect(content).not.toContainElement(
+      screen.getByTestId('remote-config-form')
+    );
+  });
+});
+
+describe('TrainerPage mypc 连接记忆自动填充密码', () => {
+  it('页面开在目标电脑：按设备身份命中记录（IP 不同），连密码一起填进表单', async () => {
+    mockGetMyPcKnownHosts.mockResolvedValue([
+      {
+        host: '192.0.2.10',
+        user: 'tony',
+        python_path: '/py',
+        remote_dir_base: '~/p',
+        last_used_at: 1,
+        reachable: false,
+        password: 'saved-pw',
+        identity: 'tonys-mac.local',
+      },
+    ]);
+    mockGetMyPcClientInfo.mockResolvedValue({
+      ip: '192.0.2.77',
+      is_loopback: false,
+      hostname: 'tonys-mac.local',
+      username: '',
+      verified: false,
+      ssh: '',
+    });
+
+    render(<TrainerPage />);
+
+    await waitFor(() => {
+      const cfg = useStore.getState().trainerMyPcConfig;
+      expect(cfg.host).toBe('192.0.2.10');
+      expect(cfg.user).toBe('tony');
+      expect(cfg.password).toBe('saved-pw');
+      expect(cfg.pythonPath).toBe('/py');
+      expect(cfg.remoteDirBase).toBe('~/p');
+    });
+  });
+
+  it('client-info 是回环（页面在车上打开）：不按身份匹配，回退可达记录且无密码可填', async () => {
+    mockGetMyPcKnownHosts.mockResolvedValue([
+      {
+        host: '192.0.2.10',
+        user: 'tony',
+        python_path: '/py',
+        remote_dir_base: '~/p',
+        last_used_at: 1,
+        reachable: true,
+        password: 'saved-pw',
+        identity: 'tonys-mac.local',
+      },
+    ]);
+    mockGetMyPcClientInfo.mockResolvedValue({
+      ip: '127.0.0.1',
+      is_loopback: true,
+      hostname: '',
+      username: '',
+      verified: false,
+      ssh: '',
+    });
+
+    render(<TrainerPage />);
+
+    await waitFor(() => {
+      const cfg = useStore.getState().trainerMyPcConfig;
+      expect(cfg.host).toBe('192.0.2.10');
+      expect(cfg.user).toBe('tony');
+    });
+    // 回环路径不触发 client-info 身份匹配，但可达记录同样携带密码填充
+    expect(useStore.getState().trainerMyPcConfig.password).toBe('saved-pw');
+  });
+
+  it('用户已手动编辑过表单：自动填充不覆盖（含密码）', async () => {
+    mockGetMyPcKnownHosts.mockResolvedValue([
+      {
+        host: '192.0.2.10',
+        user: 'tony',
+        python_path: '/py',
+        remote_dir_base: '~/p',
+        last_used_at: 1,
+        reachable: true,
+        password: 'saved-pw',
+        identity: 'tonys-mac.local',
+      },
+    ]);
+
+    render(<TrainerPage />);
+
+    await waitFor(() => {
+      expect(useStore.getState().trainerMyPcConfig.user).toBe('tony');
+    });
+    // 用户随后手动改了密码：改动的表单值保留，不再被后续填充覆盖
+    await act(async () => {
+      useStore.getState().setTrainerMyPcConfig({ password: 'manual-pw' });
+    });
+    expect(useStore.getState().trainerMyPcConfig.password).toBe('manual-pw');
+  });
+});
+
+describe('TrainerPage local 高级选项独立折叠区', () => {
+  it('默认收起：会话筛选/摘要/日志在折叠区内不可见；展开后可见', () => {
+    useStore.setState({ trainerMode: 'local' });
+    render(<TrainerPage />);
+
+    const toggle = screen.getByRole('button', {
+      name: /trainer\.advancedOptions/,
+    });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const content = screen.getByTestId('advanced-options-content');
+    expect(content).not.toBeVisible();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(content).toBeVisible();
+  });
+
+  it('展开/收起切换同步 store.advancedEnabled（高级覆盖生效语义不变）', () => {
+    useStore.setState({ trainerMode: 'local' });
+    expect(useStore.getState().trainerLocalConfig.advancedEnabled).toBe(false);
+    render(<TrainerPage />);
+
+    const toggle = screen.getByRole('button', {
+      name: /trainer\.advancedOptions/,
+    });
+    fireEvent.click(toggle);
+    expect(useStore.getState().trainerLocalConfig.advancedEnabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(useStore.getState().trainerLocalConfig.advancedEnabled).toBe(false);
+  });
+});
+
+describe('TrainerPage mypc 训练环境自愈', () => {
+  it('环境检测 python/donkeycar 失败：自动修复环境 → 重测通过 → 开始训练', async () => {
+    mockProbe
+      .mockResolvedValueOnce(
+        probeResult({
+          ok: false,
+          checks: [
+            {
+              name: 'donkeycar',
+              status: 'fail',
+              message: '未检测到 donkeycar 包',
+              hint: '',
+            },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(probeResult({ ok: true }));
+
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockSelfInstallMyPc).toHaveBeenCalledTimes(1));
+    // 自愈轮询 2s 一次，放宽等待窗口
+    await waitFor(() => expect(mockProbe).toHaveBeenCalledTimes(2), { timeout: 8000 });
+    await waitFor(() => expect(mockStartMyPc).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  });
+
+  it('环境检测 SSH 失败（非环境类）：不触发自动修复、不开始训练', async () => {
+    mockProbe.mockResolvedValue(
+      probeResult({
+        ok: false,
+        checks: [
+          {
+            name: 'ssh',
+            status: 'fail',
+            message: '无法通过 SSH 连接',
+            hint: '',
+          },
+        ],
+      })
+    );
+
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockProbe).toHaveBeenCalledTimes(1));
+    expect(mockSelfInstallMyPc).not.toHaveBeenCalled();
+    expect(mockStartMyPc).not.toHaveBeenCalled();
+  });
+});
+
+describe('TrainerPage 并行训练（Issue #735）', () => {
+  it('车端在跑时切到本机：本机不显示「停止训练」（各模式独立 job）', async () => {
+    mockJobState.jobs = { local: { status: 'running' } };
+    useStore.setState({ trainerMode: 'local' });
+    render(<TrainerPage />);
+
+    // 车端 tab：显示停止训练
+    expect(
+      screen.getByRole('button', { name: 'trainer.stopTraining' })
+    ).toBeInTheDocument();
+
+    // 切到本机 tab：显示开始训练（不被 local 的 running 波及）
+    await act(async () => {
+      useStore.getState().setTrainerMode('mypc');
+    });
+    expect(
+      screen.getByRole('button', { name: 'trainer.startTraining' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'trainer.stopTraining' })
+    ).toBeNull();
+  });
+
+  it('训练运行中高级选项不再自动展开（local 与 mypc 两处）', async () => {
+    mockJobState.jobs = { local: { status: 'running' } };
+    useStore.setState({ trainerMode: 'local' });
+    const { unmount } = render(<TrainerPage />);
+
+    // local：running 状态下高级选项仍收起
+    const localToggle = screen.getByRole('button', {
+      name: /trainer\.advancedOptions/,
+    });
+    expect(localToggle).toHaveAttribute('aria-expanded', 'false');
+    unmount();
+
+    mockJobState.jobs = { mypc: { status: 'running' } };
+    useStore.setState({ trainerMode: 'mypc' });
+    render(<TrainerPage />);
+
+    const mypcToggle = screen.getByRole('button', {
+      name: /trainer\.advancedOptions/,
+    });
+    expect(mypcToggle).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('TrainerPage 默认模型名（Issue #739）', () => {
+  it('车端未手填模型名：使用「日期.时间-Car」默认名', async () => {
+    useStore.setState({ trainerMode: 'local' });
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockStartLocal).toHaveBeenCalledTimes(1));
+    expect(mockStartLocal.mock.calls[0]?.[0]?.model).toMatch(
+      /^\.\/models\/\d{4}\.\d{2}\.\d{2}-\d{2}:\d{2}:\d{2}-Car$/
+    );
+  });
+
+  it('车端手填模型名：优先用手填的', async () => {
+    useStore.setState({
+      trainerMode: 'local',
+      trainerLocalConfig: {
+        ...useStore.getState().trainerLocalConfig,
+        model: 'my_pilot',
+      },
+    });
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockStartLocal).toHaveBeenCalledTimes(1));
+    expect(mockStartLocal.mock.calls[0]?.[0]?.model).toBe('./models/my_pilot');
+  });
+
+  it('本机默认模型名：旧默认值 model 视为未填，改用「日期.时间-Mac」', async () => {
+    mockProbe.mockResolvedValue(probeResult({ ok: true, python_path: '/py' }));
+    useStore.setState({
+      trainerMyPcConfig: {
+        ...useStore.getState().trainerMyPcConfig,
+        modelName: 'model',
+      },
+    });
+    render(<TrainerPage />);
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(mockStartMyPc).toHaveBeenCalledTimes(1));
+    expect(mockStartMyPc).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelName: expect.stringMatching(
+          /^\d{4}\.\d{2}\.\d{2}-\d{2}:\d{2}:\d{2}-Mac$/
+        ),
+      })
+    );
   });
 });

@@ -12,7 +12,8 @@
   Cookie ``dd_drive_token``。页面 GET 的 ``?token=`` 命中后种 Cookie 并 302
   去掉查询串，之后同源请求凭 Cookie 通行；``/api/*`` 与 WS 握手不跳转。
 - 跨站 Origin（CSRF）或 Host 非本机名（DNS rebinding）时，免令牌路径一律
-  拒绝；仅凭 Cookie 通行同样要求本机 Host + 同源。显式 ``?token=``/Bearer
+  拒绝；仅凭 Cookie 通行同样要求本机 Host + 同源（同主机名，端口不敏感：
+  launcher :8090 跳转 :8000 的跨端口 Referer 视为同源）。显式 ``?token=``/Bearer
   是持有密钥，不受 Origin 限制（车端 WS、DC 页面、curl 用）。
 - ``DRIVE_API_AUTH=off`` 整体关闭鉴权（兼容旧部署的逃生舱）。
 
@@ -145,8 +146,29 @@ def is_local_client(client) -> bool:
     return host.startswith("127.") or host == "::ffff:127.0.0.1"
 
 
+def _strip_netloc_port(netloc: str) -> str:
+    """剥离「主机:端口」的端口（含 [v6]:port 形式），仅保留主机名。
+
+    同源判定只看主机名：launcher 跳转页（:8090）与 DD（:8000）是同一台
+    车机上的两个服务，浏览器在顶级导航/302 跟随中携带跨端口 Referer，
+    不该因此拒掉仅凭 Cookie 的通行路径。判等只针对主机名，防 DNS
+    rebinding 的 Host 钳制仍在 _host_is_self 里不受影响。
+    """
+    netloc = (netloc or "").strip().lower()
+    if not netloc:
+        return ""
+    if netloc.startswith("["):  # [v6]:port
+        end = netloc.find("]")
+        return netloc[1:end] if end != -1 else netloc
+    return netloc.rsplit(":", 1)[0]
+
+
 def _origin_clean(headers) -> bool:
-    """Origin/Referer 缺失或与 Host 同源视为干净（同源导航/本机 curl）。"""
+    """Origin/Referer 缺失或与 Host 同主机名视为干净（同源导航/本机 curl）。
+
+    只比较主机名、不比较端口：launcher（:8090）→ DD（:8000）的跳转在
+    浏览器里会带跨端口 Referer，同主机不同端口是同一台车机，视为同源。
+    """
     raw = headers.get("Origin") or headers.get("Referer") or ""
     raw = raw.strip()
     if not raw:
@@ -157,7 +179,7 @@ def _origin_clean(headers) -> bool:
     host = (headers.get("Host") or "").strip()
     if not origin_netloc or not host:
         return False
-    return origin_netloc.lower() == host.lower()
+    return _strip_netloc_port(origin_netloc) == _strip_netloc_port(host)
 
 
 def _hostname_variants() -> set:
@@ -176,16 +198,38 @@ def _hostname_variants() -> set:
 _LOCAL_IP_CACHE = {"ts": 0.0, "ips": frozenset()}
 
 
+def _interface_ips() -> set:
+    """psutil 枚举本机全部 IPv4 网卡地址（多网卡时每张都算本机）。
+
+    detect_lan_ip / gethostbyname_ex / UDP 探测各自只返回一个 IP，双网卡
+    车机（有线 + WiFi）会漏掉副网卡：浏览器经 mDNS 解析到副网卡 IP 时，
+    _host_is_self 误判为外站而拒绝仅凭 Cookie 的通行路径。psutil 是
+    setup.cfg 声明的依赖；不可用时返回空集，由调用方走旧探测兜底。
+    """
+    ips = set()
+    try:
+        import psutil
+        for addrs in psutil.net_if_addrs().values():
+            for addr in addrs:
+                if addr.family == socket.AF_INET and addr.address:
+                    ips.add(addr.address)
+    except Exception:
+        pass
+    return ips
+
+
 def _local_ips() -> frozenset:
     """本机网卡 IP 集合（60s 缓存）。
 
-    首选配网模块的 VPN/TUN 感知探测（与 kimi_web._lan_ip 同源），另加
-    gethostbyname_ex 与 UDP connect 探测（不发包）兜底。
+    首选 psutil 全量枚举（覆盖副网卡），另加配网模块的 VPN/TUN 感知探测
+    （与 kimi_web._lan_ip 同源）、gethostbyname_ex 与 UDP connect 探测
+    （不发包）兜底。
     """
     now = time.monotonic()
     if now - _LOCAL_IP_CACHE["ts"] < 60.0:
         return _LOCAL_IP_CACHE["ips"]
     ips = set()
+    ips.update(_interface_ips())
     try:
         from donkeycar.parts.provisioning import detect_lan_ip
         lan = detect_lan_ip()

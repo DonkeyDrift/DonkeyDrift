@@ -260,7 +260,7 @@ def drive(cfg, model_path=None, use_joystick=False, model_type=None,
     # (60Hz 源经轮询只采样到 ~52Hz 进编码器),直推后编码器吃满源帧率,
     # 「出帧→被拾取」的轮询等待同时归零。run_threaded 里的 update 保留作兜底
     # (帧缓冲按到达时刻去重,双写不会重复进编码器)。
-    if sim_cam is not None and hasattr(sim_cam, "set_frame_sink"):
+    if sim_cam is not None and hasattr(sim_cam, "set_frame_sink") and hasattr(ctr, 'frame_buffer'):
         sim_cam.set_frame_sink(ctr.frame_buffer.update)
 
     #
@@ -913,7 +913,7 @@ def add_user_controller(V, cfg, use_joystick, input_image='ui/image_array',
     #
     # also add a physical controller if one is configured
     #
-    if use_joystick or cfg.USE_JOYSTICK_AS_DEFAULT:
+    if use_joystick or cfg.USE_JOYSTICK_AS_DEFAULT or getattr(cfg, 'CONTROLLER_TYPE', None) == "mock":
         #
         # RC controller
         #
@@ -944,8 +944,8 @@ def add_user_controller(V, cfg, use_joystick, input_image='ui/image_array',
                 ctr = RoboHATController(cfg)
             elif cfg.CONTROLLER_TYPE == "mock":
                 from donkeydrifter.parts.controller import MockController
-                ctr = MockController(steering=cfg.MOCK_JOYSTICK_STEERING,
-                                     throttle=cfg.MOCK_JOYSTICK_THROTTLE)
+                ctr = MockController(steering=getattr(cfg, 'MOCK_JOYSTICK_STEERING', 0.0),
+                                     throttle=getattr(cfg, 'MOCK_JOYSTICK_THROTTLE', 0.0))
             else:
                 #
                 # game controller
@@ -1330,16 +1330,36 @@ def add_drivetrain(V, cfg):
             # This driver will be removed in a future release
             #
             from donkeydrifter.parts.actuator import PWMSteering, ServoBlaster
-            steering_controller = ServoBlaster(cfg.STEERING_CHANNEL) #really pin
-            # PWM pulse values should be in the range of 100 to 200
-            assert(cfg.STEERING_LEFT_PWM <= 200)
-            assert(cfg.STEERING_RIGHT_PWM <= 200)
-            steering = PWMSteering(controller=steering_controller,
-                                   left_pulse=cfg.STEERING_LEFT_PWM,
-                                   right_pulse=cfg.STEERING_RIGHT_PWM)
 
-            from donkeydrifter.parts.actuator import Mini_HBridge_DC_Motor_PWM
-            motor = Mini_HBridge_DC_Motor_PWM(cfg.HBRIDGE_PIN_FWD, cfg.HBRIDGE_PIN_BWD)
+            dt = getattr(cfg, 'SERVO_HBRIDGE_PWM', None)
+            if isinstance(dt, dict):
+                steering_pin = dt.get('STEERING_PIN', 12)
+                left_pwm = dt.get('STEERING_LEFT_PWM', 200)
+                right_pwm = dt.get('STEERING_RIGHT_PWM', 100)
+                pin_fwd = dt.get('HBRIDGE_PIN_FWD', 18)
+                pin_bwd = dt.get('HBRIDGE_PIN_BWD', 16)
+            else:
+                steering_pin = getattr(cfg, 'SERVO_HBRIDGE_STEERING_PIN',
+                                       getattr(cfg, 'STEERING_CHANNEL', 12))
+                left_pwm = getattr(cfg, 'STEERING_LEFT_PWM', 200)
+                right_pwm = getattr(cfg, 'STEERING_RIGHT_PWM', 100)
+                pin_fwd = getattr(cfg, 'HBRIDGE_PIN_FWD', 18)
+                pin_bwd = getattr(cfg, 'HBRIDGE_PIN_BWD', 16)
+
+            steering_controller = ServoBlaster(steering_pin)
+            # ServoBlaster pulse values should be in the range of 100 to 200
+            assert left_pwm <= 200, f"SERVO_HBRIDGE_PWM 转向脉宽需为 100~200 ServoBlaster 刻度: {left_pwm}"
+            assert right_pwm <= 200, f"SERVO_HBRIDGE_PWM 转向脉宽需为 100~200 ServoBlaster 刻度: {right_pwm}"
+            steering = PWMSteering(controller=steering_controller,
+                                   left_pulse=left_pwm,
+                                   right_pulse=right_pwm)
+
+            def _hbridge_pin_id(pin):
+                return f"RPI_GPIO.BOARD.{pin}" if isinstance(pin, int) else pin
+
+            motor = actuator.L298N_HBridge_2pin(
+                pins.pwm_pin_by_id(_hbridge_pin_id(pin_fwd)),
+                pins.pwm_pin_by_id(_hbridge_pin_id(pin_bwd)))
 
             V.add(steering, inputs=['steering'], threaded=True)
             V.add(motor, inputs=["throttle"])

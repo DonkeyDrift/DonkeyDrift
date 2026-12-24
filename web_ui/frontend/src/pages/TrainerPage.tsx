@@ -3,15 +3,19 @@ import { useStore } from '../store/useStore';
 import {
   getTrainerConfig,
   getMyPcKnownHosts,
+  getMyPcClientInfo,
   loadConfig,
   loadMyconfig,
   saveTrainingConfig,
   listTrainerTubs,
+  getJobStatus,
+  selfInstallMyPc,
   type FamilyTubSession,
   type TrainerTub,
 } from '../services/api';
 import { AdvancedOptions } from '../components/trainer/AdvancedOptions';
 import { LocalConfigForm } from '../components/trainer/LocalConfigForm';
+import { LocalAdvancedFields } from '../components/trainer/LocalAdvancedFields';
 import { RemoteConfigForm } from '../components/trainer/RemoteConfigForm';
 import { MyPcProbePanel } from '../components/trainer/MyPcProbePanel';
 import { TubSelector } from '../components/trainer/TubSelector';
@@ -23,7 +27,7 @@ import { ModelsList } from '../components/trainer/ModelsList';
 import { useTrainingJob } from '../hooks/useTrainingJob';
 import { useMyPcProbe } from '../hooks/useMyPcProbe';
 import { useTranslation } from '@/i18n';
-import { Cpu, Database, SlidersHorizontal } from 'lucide-react';
+import { Cpu, Database, Network, SlidersHorizontal } from 'lucide-react';
 
 const TRAINING_KEYS = [
   'TRAINING_IMAGE_SIZE',
@@ -38,12 +42,30 @@ const TRAINING_KEYS = [
   'PRUNE_VAL_LOSS_DEGRADATION_LIMIT',
 ];
 
+// 默认模型显示名：YYYY.MM.DD-HH:mm:ss-来源（Issue #739，例 2026.12.14-18:09:32-Mac）。
+// 来源按训练模式：本机=Mac、车端=Car、云端=Cloud。时间取本地时间。
+export const defaultModelName = (source: 'Mac' | 'Car' | 'Cloud') => {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())}` +
+    `-${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}-${source}`;
+};
+
+// 用户在高级选手填了模型名则优先；空或旧默认值（conf 的 'model'）视为未填
+const resolveModelName = (typed: string, source: 'Mac' | 'Car' | 'Cloud') => {
+  const t = typed.trim();
+  return t && t !== 'model' ? t : defaultModelName(source);
+};
+
 export const TrainerPage = React.memo(function TrainerPage() {
   const { t } = useTranslation();
   // 训练模式挂全局 store：ModeTabs 在 FlowPage 的 trainer section 头（#178），
   // 切走再切回、或从其它入口进来时模式都保持
   const mode = useStore((s) => s.trainerMode);
-  const { job, startLocal, startOnline, startMyPc, resumeMyPc, stopJob, isRunning } = useTrainingJob();
+  const { jobs, startLocal, startOnline, startMyPc, resumeMyPc, stopJob } = useTrainingJob();
+  // 每个训练模式各自独立 job：车端与本机可同时训练、各自停止（Issue #735）
+  const job = jobs[mode] ?? null;
+  const isRunning = job?.status === 'running';
   const {
     configPath,
     trainerOnlineConfig, setTrainerOnlineConfig,
@@ -163,11 +185,24 @@ export const TrainerPage = React.memo(function TrainerPage() {
         // use defaults if file doesn't exist yet
       })
       .then(() => getMyPcKnownHosts())
-      .then((hosts) => {
-        // 连接记忆自动填充：填「最近使用且当前在线」的电脑
-        // （host/user/python_path/remote_dir_base）。
-        // 安全约束：历史记录不存密码，密码永远由用户手填。
-        const rec = (hosts || []).find((h) => h.reachable);
+      .then(async (hosts) => {
+        // 连接记忆自动填充：优先「最近使用且当前在线」的电脑
+        // （host/user/python_path/remote_dir_base/password）。
+        // 若本页面开在目标电脑的浏览器里（client-info 非回环且主机名匹配
+        // 记录身份），改按设备身份命中——目标电脑换 IP 后仍能连密码一起填。
+        const list = hosts || [];
+        let rec = list.find((h) => h.reachable);
+        try {
+          const info = await getMyPcClientInfo();
+          if (!info.is_loopback && info.hostname) {
+            const idMatch = list.find(
+              (k) => k.identity && k.identity === info.hostname
+            );
+            if (idMatch) rec = idMatch;
+          }
+        } catch {
+          // client-info failed — keep the reachable fallback
+        }
         if (!rec || myPcEditedRef.current) return;
         setMyPcForm((f) => {
           if (myPcEditedRef.current) return f;
@@ -177,6 +212,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
             user: rec.user,
             pythonPath: rec.python_path || f.pythonPath,
             remoteDirBase: rec.remote_dir_base || f.remoteDirBase,
+            password: rec.password || f.password,
           };
           setTrainerMyPcConfig(next);
           return next;
@@ -285,7 +321,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
   }, [configPath, setTrainerLocalConfig]);
 
   const handleLocalStart = useCallback(async () => {
-    const modelName = trainerLocalConfig.model.trim() || `pilot_${Date.now()}`;
+    const modelName = resolveModelName(trainerLocalConfig.model, 'Car');
 
     // Save training config to myconfig.py
     const trainingConfig: Record<string, string | number | boolean> = {};
@@ -337,44 +373,119 @@ export const TrainerPage = React.memo(function TrainerPage() {
   }, [trainerLocalConfig, configPath, startLocal, sessionFilter]);
 
   const handleOnlineStart = useCallback(() => {
-    setTrainerOnlineConfig(onlineForm);
-    startOnline(onlineForm);
+    const next = {
+      ...onlineForm,
+      modelName: resolveModelName(onlineForm.modelName, 'Cloud'),
+    };
+    setTrainerOnlineConfig(next);
+    startOnline(next);
   }, [onlineForm, setTrainerOnlineConfig, startOnline]);
 
-  const handleMyPcStart = useCallback(async () => {
-    let cfg = myPcForm;
-    if (myPcEnvReady !== true) {
-      // 还没检测过（或上次未就绪）：先自动跑环境检测，通过才开始训练
-      const data = await runMyPcProbe();
-      if (!data) return; // 检测请求失败，错误已显示在环境检测面板
-      if (data.python_path && data.python_path !== cfg.pythonPath) {
-        cfg = { ...cfg, pythonPath: data.python_path }; // 用检测到的正确路径开始训练
+  // 训练环境自动修复（#724）：在目标电脑建共享 venv 并安装 PyPI 训练依赖，
+  // 完成后返回是否成功。安装日志通过训练 job 的 SSE 通道展示。
+  const [healingEnv, setHealingEnv] = useState(false);
+  const autoHealEnvironment = useCallback(async (cfg: {
+    host: string;
+    user: string;
+    password: string;
+    keyPath?: string;
+    remoteDirBase?: string;
+  }): Promise<boolean> => {
+    setHealingEnv(true);
+    try {
+      const res = await selfInstallMyPc({
+        host: cfg.host,
+        user: cfg.user,
+        password: cfg.password,
+        remote_dir_base: cfg.remoteDirBase || undefined,
+        key_path: cfg.keyPath || undefined,
+      });
+      // 轮询安装 job 直到终态（pip 下载可能几分钟）
+      for (let i = 0; i < 300; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const status = await getJobStatus(res.job_id).catch(() => null);
+        if (!status) continue;
+        if (status.status === 'completed') return true;
+        if (status.status === 'failed' || status.status === 'stopped') return false;
       }
-      if (!data.ok) return; // 未就绪：结果显示在环境检测面板，不开始训练
+      return false;
+    } catch {
+      return false;
+    } finally {
+      setHealingEnv(false);
     }
-    setTrainerMyPcConfig(cfg);
-    startMyPc(cfg);
-  }, [myPcForm, myPcEnvReady, runMyPcProbe, setTrainerMyPcConfig, startMyPc]);
+  }, []);
+
+  // 探测 + 自愈：返回「可用的表单配置」或 null（检测失败/环境不可修复）。
+  // 自愈范围（#724）：python / donkeycar 缺失类失败 → 自动建 venv 装依赖
+  // → 重测；其它失败维持原行为（结果显示在环境检测面板）。
+  const ensureMyPcEnvReady = useCallback(
+    async (initial: typeof myPcForm): Promise<typeof myPcForm | null> => {
+      let cfg = initial;
+      const data = await runMyPcProbe();
+      if (!data) return null; // 检测请求失败，错误已显示在环境检测面板
+      if (data.python_path && data.python_path !== cfg.pythonPath) {
+        cfg = { ...cfg, pythonPath: data.python_path }; // 用检测到的正确路径训练
+      }
+      if (data.ok) return cfg;
+
+      const failedNames = (data.checks || [])
+        .filter((c) => c.status === 'fail')
+        .map((c) => c.name);
+      const healable = failedNames.some(
+        (n) => n === 'python' || n === 'donkeycar' || n === 'donkey_cli'
+      );
+      if (!healable) return null;
+
+      const healed = await autoHealEnvironment({
+        host: cfg.host,
+        user: cfg.user,
+        password: cfg.password,
+        keyPath: cfg.keyPath,
+        remoteDirBase: cfg.remoteDirBase,
+      });
+      if (!healed) return null; // 修复失败：安装日志/错误已展示
+
+      const data2 = await runMyPcProbe();
+      if (!data2) return null;
+      if (data2.python_path && data2.python_path !== cfg.pythonPath) {
+        cfg = { ...cfg, pythonPath: data2.python_path };
+      }
+      return data2.ok ? cfg : null;
+    },
+    [runMyPcProbe, autoHealEnvironment]
+  );
+
+  const handleMyPcStart = useCallback(async () => {
+    if (myPcEnvReady !== true) {
+      const ready = await ensureMyPcEnvReady(myPcForm);
+      if (!ready) return;
+      const next = { ...ready, modelName: resolveModelName(ready.modelName, 'Mac') };
+      setTrainerMyPcConfig(next);
+      startMyPc(next);
+      return;
+    }
+    const next = { ...myPcForm, modelName: resolveModelName(myPcForm.modelName, 'Mac') };
+    setTrainerMyPcConfig(next);
+    startMyPc(next);
+  }, [myPcForm, myPcEnvReady, ensureMyPcEnvReady, setTrainerMyPcConfig, startMyPc]);
 
   // 断点续训：镜像 handleMyPcStart（含环境检测门槛），但走后端续训接口
   const handleMyPcResume = useCallback(async () => {
-    let cfg = myPcForm;
     if (myPcEnvReady !== true) {
-      // 还没检测过（或上次未就绪）：先自动跑环境检测，通过才继续训练
-      const data = await runMyPcProbe();
-      if (!data) return; // 检测请求失败，错误已显示在环境检测面板
-      if (data.python_path && data.python_path !== cfg.pythonPath) {
-        cfg = { ...cfg, pythonPath: data.python_path }; // 用检测到的正确路径继续训练
-      }
-      if (!data.ok) return; // 未就绪：结果显示在环境检测面板，不继续训练
+      const ready = await ensureMyPcEnvReady(myPcForm);
+      if (!ready) return;
+      setTrainerMyPcConfig(ready);
+      resumeMyPc(ready);
+      return;
     }
-    setTrainerMyPcConfig(cfg);
-    resumeMyPc(cfg);
-  }, [myPcForm, myPcEnvReady, runMyPcProbe, setTrainerMyPcConfig, resumeMyPc]);
+    setTrainerMyPcConfig(myPcForm);
+    resumeMyPc(myPcForm);
+  }, [myPcForm, myPcEnvReady, ensureMyPcEnvReady, setTrainerMyPcConfig, resumeMyPc]);
 
   const handleAction = useCallback(async () => {
     if (isRunning) {
-      stopJob();
+      stopJob(mode);
     } else if (mode === 'local') {
       handleLocalStart();
     } else if (mode === 'mypc') {
@@ -391,7 +502,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6" data-trainer-grid>
         <div className="space-y-6">
           {mode === 'local' ? (
             <>
@@ -408,74 +519,89 @@ export const TrainerPage = React.memo(function TrainerPage() {
                 tubCandidates={tubCandidates}
                 currentTubPath={currentTubPath}
               />
-              <SessionFilterPicker
-                tub={trainerLocalConfig.tub}
-                tubCandidates={tubCandidates}
-                enabled={sessionFilter.enabled}
-                selected={sessionFilter.selected}
-                onChange={setSessionFilter}
-                onSessionsChange={handleFilterSessionsChange}
-              />
-              {/* 训练数据范围摘要：家族布局下「默认全部训练」实际覆盖整个
-                  家族（后端展开），此处列出将参与训练的 Tub 段数/帧数，
-                  避免只训根 tub 的静默漏训 */}
-              {sessionFilterList &&
-                sessionFilterList.path === sessionFilterFetchPath &&
-                sessionFilterList.sessions.length > 0 &&
-                (() => {
-                  const filterActive =
-                    sessionFilter.enabled && !sessionFilter.isFullSelection;
-                  const scoped = filterActive
-                    ? sessionFilterList.sessions.filter((s) =>
-                        sessionFilter.selected.includes(
-                          `${s.tub_path}::${s.session_id}`
+              {/* 高级选项独立折叠区（与局域网主机同款）：模型配置/超参数、
+                  会话筛选、范围摘要、训练日志。展开 = advancedEnabled
+                  （高级覆盖生效、写 myconfig.py），折叠 = 不生效 */}
+              <AdvancedOptions
+                icon={<SlidersHorizontal className="w-5 h-5" />}
+                title={t('trainer.advancedOptions')}
+                defaultOpen={trainerLocalConfig.advancedEnabled}
+                onToggle={(open) => setTrainerLocalConfig({ advancedEnabled: open })}
+              >
+                <LocalAdvancedFields
+                  config={trainerLocalConfig}
+                  onConfigChange={(patch) => setTrainerLocalConfig(patch)}
+                />
+                <SessionFilterPicker
+                  tub={trainerLocalConfig.tub}
+                  tubCandidates={tubCandidates}
+                  enabled={sessionFilter.enabled}
+                  selected={sessionFilter.selected}
+                  onChange={setSessionFilter}
+                  onSessionsChange={handleFilterSessionsChange}
+                />
+                {/* 训练数据范围摘要：家族布局下「默认全部训练」实际覆盖整个
+                    家族（后端展开），此处列出将参与训练的 Tub 段数/帧数，
+                    避免只训根 tub 的静默漏训 */}
+                {sessionFilterList &&
+                  sessionFilterList.path === sessionFilterFetchPath &&
+                  sessionFilterList.sessions.length > 0 &&
+                  (() => {
+                    const filterActive =
+                      sessionFilter.enabled && !sessionFilter.isFullSelection;
+                    const scoped = filterActive
+                      ? sessionFilterList.sessions.filter((s) =>
+                          sessionFilter.selected.includes(
+                            `${s.tub_path}::${s.session_id}`
+                          )
                         )
-                      )
-                    : sessionFilterList.sessions;
-                  const scopedTubs = new Set(scoped.map((s) => s.tub_path)).size;
-                  const scopedFrames = scoped.reduce(
-                    (sum, s) => sum + s.record_count,
-                    0
-                  );
-                  return (
-                    <div
-                      className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-2"
-                      data-testid="training-scope-summary"
-                    >
-                      <div className="text-sm text-zinc-300">
-                        {t('trainer.trainingScopeTitle')}
+                      : sessionFilterList.sessions;
+                    const scopedTubs = new Set(scoped.map((s) => s.tub_path)).size;
+                    const scopedFrames = scoped.reduce(
+                      (sum, s) => sum + s.record_count,
+                      0
+                    );
+                    return (
+                      <div
+                        className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-2"
+                        data-testid="training-scope-summary"
+                      >
+                        <div className="text-sm text-zinc-300">
+                          {t('trainer.trainingScopeTitle')}
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          {filterActive
+                            ? t('trainer.trainingScopeFiltered', {
+                                segments: scoped.length,
+                                tubs: scopedTubs,
+                                frames: scopedFrames,
+                              })
+                            : t('trainer.trainingScopeAll', {
+                                tubs: scopedTubs,
+                                frames: scopedFrames,
+                              })}
+                        </div>
+                        {filterActive && scoped.length > 0 && (
+                          <ul className="max-h-24 overflow-y-auto space-y-1 border-t border-zinc-800 pt-2">
+                            {scoped.map((s) => (
+                              <li
+                                key={`${s.tub_path}::${s.session_id}`}
+                                className="text-xs text-zinc-500 font-mono"
+                              >
+                                {s.tub_name}/{s.session_id}
+                                <span className="text-zinc-600">
+                                  {' '}
+                                  · {t('trainer.sessionFilterFrames', { count: s.record_count })}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
-                      <div className="text-xs text-zinc-400">
-                        {filterActive
-                          ? t('trainer.trainingScopeFiltered', {
-                              segments: scoped.length,
-                              tubs: scopedTubs,
-                              frames: scopedFrames,
-                            })
-                          : t('trainer.trainingScopeAll', {
-                              tubs: scopedTubs,
-                              frames: scopedFrames,
-                            })}
-                      </div>
-                      {filterActive && scoped.length > 0 && (
-                        <ul className="max-h-24 overflow-y-auto space-y-1 border-t border-zinc-800 pt-2">
-                          {scoped.map((s) => (
-                            <li
-                              key={`${s.tub_path}::${s.session_id}`}
-                              className="text-xs text-zinc-500 font-mono"
-                            >
-                              {s.tub_name}/{s.session_id}
-                              <span className="text-zinc-600">
-                                {' '}
-                                · {t('trainer.sessionFilterFrames', { count: s.record_count })}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  );
-                })()}
+                    );
+                  })()}
+                <LogPanel job={job} />
+              </AdvancedOptions>
             </>
           ) : mode === 'mypc' ? (
             <>
@@ -483,6 +609,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
                 titleKey="trainer.myPcTraining"
                 icon={<Cpu className="w-5 h-5" />}
                 compact
+                minimal
                 host={myPcForm.host}
                 onHostChange={(v) => {
                   myPcEditedRef.current = true;
@@ -512,8 +639,42 @@ export const TrainerPage = React.memo(function TrainerPage() {
               <AdvancedOptions
                 icon={<SlidersHorizontal className="w-5 h-5" />}
                 title={t('trainer.advancedOptions')}
-                externalOpen={job?.status === 'running'}
               >
+                {/* 连接与模型：主机/用户名/私钥/模型字段折叠在此（minimal 卡片只留密码+一键获取） */}
+                <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
+                  <SectionCardTitle
+                    icon={<Network className="w-5 h-5" />}
+                    title={t('trainer.connectionAndModel')}
+                  />
+                  <RemoteConfigForm
+                    bare
+                    host={myPcForm.host}
+                    onHostChange={(v) => {
+                      myPcEditedRef.current = true;
+                      setMyPcForm((f) => ({ ...f, host: v }));
+                    }}
+                    user={myPcForm.user}
+                    onUserChange={(v) => {
+                      myPcEditedRef.current = true;
+                      setMyPcForm((f) => ({ ...f, user: v }));
+                    }}
+                    password={myPcForm.password}
+                    onPasswordChange={(v) => {
+                      myPcEditedRef.current = true;
+                      setMyPcForm((f) => ({ ...f, password: v }));
+                    }}
+                    remoteDirBase={myPcForm.remoteDirBase}
+                    onRemoteDirBaseChange={(v) => setMyPcForm((f) => ({ ...f, remoteDirBase: v }))}
+                    modelName={myPcForm.modelName}
+                    onModelNameChange={(v) => setMyPcForm((f) => ({ ...f, modelName: v }))}
+                    modelType={myPcForm.modelType}
+                    onModelTypeChange={(v) => setMyPcForm((f) => ({ ...f, modelType: v }))}
+                    pythonPath={myPcForm.pythonPath}
+                    onPythonPathChange={(v) => setMyPcForm((f) => ({ ...f, pythonPath: v }))}
+                    keyPath={myPcForm.keyPath}
+                    onKeyPathChange={(v) => setMyPcForm((f) => ({ ...f, keyPath: v }))}
+                  />
+                </div>
                 <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
                   <SectionCardTitle
                     icon={<Database className="w-5 h-5" />}
@@ -566,7 +727,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
             />
           )}
 
-          {mode !== 'mypc' && <LogPanel job={job} />}
+          {mode === 'online' && <LogPanel job={job} />}
         </div>
 
         <div className="space-y-6">
@@ -575,7 +736,7 @@ export const TrainerPage = React.memo(function TrainerPage() {
           <button
             onClick={handleAction}
             disabled={
-              (mode === 'mypc' && !isRunning && myPcProbe.loading) ||
+              (mode === 'mypc' && !isRunning && (myPcProbe.loading || healingEnv)) ||
               // 已启用会话筛选但一段都没勾选：禁止开始，提示文案在筛选面板里
               (mode === 'local' &&
                 !isRunning &&
@@ -592,6 +753,8 @@ export const TrainerPage = React.memo(function TrainerPage() {
               ? t('trainer.stopTraining')
               : mode === 'mypc' && myPcProbe.loading
               ? t('trainer.myPcProbeRunning')
+              : mode === 'mypc' && healingEnv
+              ? t('trainer.myPcHealingEnv')
               : mode === 'mypc' && job?.status === 'stopped'
               ? t('trainer.resumeTraining')
               : t('trainer.startTraining')}

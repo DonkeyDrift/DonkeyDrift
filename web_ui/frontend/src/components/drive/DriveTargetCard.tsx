@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Crosshair, Loader2, RotateCcw, Wifi, WifiOff } from 'lucide-react';
+import { Crosshair, Loader2, Wifi, WifiOff } from 'lucide-react';
 import { SectionCardTitle } from '../ui/SectionCardTitle';
-import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { useStore } from '../../store/useStore';
 import {
@@ -14,18 +13,77 @@ import {
 } from '../../services/api';
 import { useTranslation } from '@/i18n';
 
-/** 驾驶目标：真车 / 模拟器 / 未知（无遥测且配置未加载时）。 */
-export type DriveTarget = 'car' | 'sim' | 'unknown';
+/** 驾驶目标：真车 / 模拟器 / 第三视角漂移（真车视图）/ 未知（无遥测且配置未加载时）。 */
+export type DriveTarget = 'car' | 'sim' | 'drift' | 'unknown';
+
+/** 模拟器预览画质档（模拟器渲染分辨率，4:3 与 NN 输入同比例）。 */
+export type SimQuality = 'balanced' | 'high' | 'max';
+
+/** 模拟器出帧节拍（Hz）：60 兼容旧模拟器，120 需模拟器支持该出帧节拍。 */
+export type SimFps = 60 | 120;
+
+/** 各画质档的渲染分辨率与 VP8 速度/质量档（cpu-used，越小越清晰越慢）。 */
+export const SIM_QUALITY_SIZES: Record<SimQuality, { width: number; height: number; cpuUsed: string }> = {
+  balanced: { width: 640, height: 480, cpuUsed: '15' },
+  high: { width: 1280, height: 960, cpuUsed: '8' },
+  max: { width: 1920, height: 1440, cpuUsed: '8' },
+};
+
+/** 码率表（bps）：按（画质, 帧率）取值——像素越多、帧率越高需要的码率越大。 */
+const SIM_BITRATES: Record<SimQuality, Record<SimFps, number>> = {
+  balanced: { 60: 1500000, 120: 4000000 },
+  high: { 60: 8000000, 120: 16000000 },
+  max: { 60: 16000000, 120: 32000000 },
+};
+
+/** 组合画质 × 帧率 → 写入 myconfig.py 的配置键（含 GYM_CONF 字典键，后端按行改写）。 */
+export const buildSimPreset = (
+  quality: SimQuality,
+  fps: SimFps,
+): Record<string, string | number | boolean | Record<string, number>> => {
+  const size = SIM_QUALITY_SIZES[quality];
+  return {
+    SIM_FPS: fps,
+    SIM_PREVIEW_W: size.width,
+    SIM_PREVIEW_H: size.height,
+    DRIVE_VIDEO_FPS: fps,
+    DRIVE_LOOP_HZ: fps,
+    DRIVE_WEBRTC_PREVIEW_MAX_WIDTH: 1920,
+    DRIVE_WEBRTC_PREVIEW_MAX_HEIGHT: 1440,
+    DRIVE_WEBRTC_VIDEO_BITRATE: SIM_BITRATES[quality][fps],
+    DRIVE_WEBRTC_VP8_CPU_USED: size.cpuUsed,
+    GYM_CONF: { fps, render_img_w: size.width, render_img_h: size.height },
+  };
+};
+
+/**
+ * 预览模式（一键按优先级选档）：
+ * - quality 画质优先：最高分辨率 1920×1440，帧率随机器能力（本机回环实测约 85fps）；
+ * - fps 帧率优先：保证 120fps 的最高分辨率 1280×960（本机回环实测 119fps）。
+ */
+export type SimMode = 'quality' | 'fps';
+
+export const SIM_MODES: Record<SimMode, Record<string, string | number | boolean | Record<string, number>>> = {
+  quality: buildSimPreset('max', 120),
+  fps: buildSimPreset('high', 120),
+};
+
+/** 由配置中的 SIM_PREVIEW_W 反推预览模式（无该键/低于 1920 时默认帧率优先）。 */
+const modeFromConfig = (config: Record<string, unknown> | null | undefined): SimMode => {
+  return Number(config?.SIM_PREVIEW_W) >= 1920 ? 'quality' : 'fps';
+};
 
 interface DriveTargetCardProps {
-  /** 当前派生目标（DrivePage 由遥测/配置/手动选择派生） */
+  /** 当前派生目标（DrivePage 由遥测/配置/手动选择派生，含 drift 视图） */
   target: DriveTarget;
+  /** 后端实际驾驶目标（不含 drift 视图），用于判断选漂移时是否需把模拟器配置切回真车 */
+  backendTarget?: 'car' | 'sim' | 'unknown';
   /** 车端驾驶进程是否在线 */
   carOnline: boolean;
   /** 模拟器连接状态（遥测 sim_connected；null 表示未见过该字段） */
   simConnected: boolean | null;
   /** 保存新目标成功后回调（DrivePage 置 manualTarget 并切换模式卡渲染） */
-  onSelectTarget: (t: 'car' | 'sim') => void;
+  onSelectTarget: (t: 'car' | 'sim' | 'drift') => void;
 }
 
 /** 行内提示类型：错误红、成功绿、信息青。 */
@@ -49,6 +107,7 @@ interface Notice {
  */
 export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
   target,
+  backendTarget,
   carOnline,
   simConnected,
   onSelectTarget,
@@ -70,14 +129,21 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
   const [simHostInput, setSimHostInput] = useState(() =>
     typeof config?.SIM_HOST === 'string' ? config.SIM_HOST : '',
   );
+  // 预览模式下拉：配置重载后按 SIM_PREVIEW_W 反推，用户改选即保存并待重启
+  const [simMode, setSimMode] = useState<SimMode>(() => modeFromConfig(config));
 
   // 当前已保存的模拟器地址（点选去重与列表高亮的判断基准）
   const currentSimHost = typeof config?.SIM_HOST === 'string' ? config.SIM_HOST : '';
 
-  // 配置中的 SIM_HOST 变化（点选/手动输入保存成功同步、重载配置）时刷新输入框
+  // 配置中的 SIM_HOST 变化（点选/手动输入保存成功同步、重载配置）时刷新输入框；
+  // 预览模式同理：配置重载后与已保存的取值保持一致
   useEffect(() => {
     if (typeof config?.SIM_HOST === 'string') setSimHostInput(config.SIM_HOST);
   }, [config?.SIM_HOST]);
+
+  useEffect(() => {
+    setSimMode(modeFromConfig(config));
+  }, [config?.SIM_PREVIEW_W, config]);
 
   // target 变为 'sim' 时自动扫一次局域网（无按钮）：同次停留不重扫，
   // 切走再切回会重新扫描；发现接口失败视同未发现，由 WifiOff 提示 + 手动输入兜底。
@@ -106,16 +172,24 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
       ? t('drive.targetCar')
       : target === 'sim'
         ? t('drive.targetSim')
-        : t('drive.targetUnknown');
+        : target === 'drift'
+          ? t('drive.targetDrift')
+          : t('drive.targetUnknown');
 
-  // 点分段按钮切换目标：翻转 DONKEY_GYM 写入 myconfig.py。
+  // 点分段按钮切换目标：真车/模拟器翻转 DONKEY_GYM 写入 myconfig.py；
+  // 第三视角漂移是真车视图——已是真车目标时只切 UI 显示漂移卡（无需改配置/重启），
+  // 当前是模拟器目标时按真车保存（DONKEY_GYM=false）并待重启。
   // SIM_HOST 保留配置现值；切模拟器且现值为空时先局域网发现 DonkeySim，
   // 找不到则提示手动配置、不保存。
   const handleSelect = useCallback(
-    async (next: 'car' | 'sim') => {
+    async (next: 'car' | 'sim' | 'drift') => {
       if (next === target || saving || restarting) return;
       setNotice(null);
       setRestartFailed(false);
+      if (next === 'drift' && backendTarget !== 'sim') {
+        onSelectTarget('drift');
+        return;
+      }
       if (!configPath) {
         setNotice({ type: 'error', message: t('drive.targetLoadConfigFirst') });
         return;
@@ -135,12 +209,21 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
         }
         await saveSimulatorConfig({
           path: configPath,
-          config: { SIM_HOST: simHost, DONKEY_GYM: donkeyGym },
+          config: {
+            SIM_HOST: simHost,
+            DONKEY_GYM: donkeyGym,
+            ...SIM_MODES[simMode],
+          },
         });
         // 同步全局配置（与 SimulatorConfig 保存成功后一致）
         if (config) {
           useStore.setState({
-            config: { ...config, SIM_HOST: simHost, DONKEY_GYM: donkeyGym },
+            config: {
+              ...config,
+              SIM_HOST: simHost,
+              DONKEY_GYM: donkeyGym,
+              ...SIM_MODES[simMode],
+            },
           });
         }
         onSelectTarget(next);
@@ -154,7 +237,7 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
         setSaving(false);
       }
     },
-    [target, saving, restarting, configPath, config, onSelectTarget, t],
+    [target, backendTarget, saving, restarting, configPath, config, onSelectTarget, t],
   );
 
   // 保存模拟器地址（点选列表 / 手动输入共用）：写 myconfig.py 的 SIM_HOST +
@@ -170,10 +253,21 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
       try {
         await saveSimulatorConfig({
           path: configPath,
-          config: { SIM_HOST: ip, DONKEY_GYM: true },
+          config: {
+            SIM_HOST: ip,
+            DONKEY_GYM: true,
+            ...SIM_MODES[simMode],
+          },
         });
         if (config) {
-          useStore.setState({ config: { ...config, SIM_HOST: ip, DONKEY_GYM: true } });
+          useStore.setState({
+            config: {
+              ...config,
+              SIM_HOST: ip,
+              DONKEY_GYM: true,
+              ...SIM_MODES[simMode],
+            },
+          });
         }
         setPendingRestart(true);
         setNotice({ type: 'success', message: t('drive.simHostSelected', { ip }) });
@@ -206,6 +300,39 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
     }
   }, [simHostInput, currentSimHost, saveSimHost]);
 
+  // 预览模式下拉：改选即保存（与点选 IP 同路径），保存成功待重启生效
+  const handlePickMode = useCallback(
+    (mode: SimMode) => {
+      if (mode === simMode || saving || restarting) return;
+      if (!configPath) {
+        setNotice({ type: 'error', message: t('drive.targetLoadConfigFirst') });
+        return;
+      }
+      setSimMode(mode);
+      setSaving(true);
+      const nextConfig = {
+        SIM_HOST: currentSimHost || simHostInput.trim(),
+        DONKEY_GYM: true,
+        ...SIM_MODES[mode],
+      };
+      saveSimulatorConfig({ path: configPath, config: nextConfig })
+        .then(() => {
+          if (config) {
+            useStore.setState({ config: { ...config, ...nextConfig } });
+          }
+          setPendingRestart(true);
+        })
+        .catch((err: unknown) => {
+          setNotice({
+            type: 'error',
+            message: getApiErrorMessage(err, t('drive.targetSaveFailed')),
+          });
+        })
+        .finally(() => setSaving(false));
+    },
+    [simMode, saving, restarting, configPath, config, currentSimHost, simHostInput, t],
+  );
+
   // 「重启驾驶生效」：经后端转发调 launcher 重启 manage.py drive（重读配置）。
   const handleRestart = useCallback(async () => {
     setRestarting(true);
@@ -233,6 +360,15 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
       setRestarting(false);
     }
   }, [t]);
+
+  // 保存成功后自动重启驾驶（600ms 防抖合并连续保存），无需手动点重启按钮。
+  useEffect(() => {
+    if (!pendingRestart || restarting) return;
+    const timer = window.setTimeout(() => {
+      void handleRestart();
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [pendingRestart, restarting, handleRestart]);
 
   return (
     /* 扁平工具条：宽屏单行（flex-wrap 仅在空间不足时折行） */
@@ -263,13 +399,13 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
           </span>
         )}
 
-        {/* 分段切换：真车 | 模拟器（当前目标高亮） */}
+        {/* 分段切换：真车 | 模拟器 | 第三视角漂移（当前目标高亮） */}
         <div
           className="inline-flex rounded-lg border border-zinc-700 bg-zinc-800/60 p-1 gap-1"
           role="group"
           aria-label={t('drive.targetSwitchAria')}
         >
-          {(['car', 'sim'] as const).map((option) => (
+          {(['car', 'sim', 'drift'] as const).map((option) => (
             <button
               key={option}
               type="button"
@@ -281,29 +417,20 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700'
               } ${saving ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
-              {option === 'car' ? t('drive.targetCar') : t('drive.targetSim')}
+              {option === 'car' ? t('drive.targetCar') : option === 'sim' ? t('drive.targetSim') : t('drive.targetDrift')}
             </button>
           ))}
         </div>
 
-        {/* 已保存待重启：琥珀提示（样式对齐 DrivePage 的 modelRestartRequired 徽章）+ 重启主按钮 */}
-        {pendingRestart && (
-          <>
-            <span
-              className="inline-flex items-center px-3 py-1 rounded-lg border border-amber-500/30 bg-amber-500/20 text-amber-400 text-xs font-medium whitespace-nowrap"
-              role="status"
-            >
-              {t('drive.targetSavedNeedRestart')}
-            </span>
-            <Button size="sm" className="px-3 py-1 text-xs" onClick={() => void handleRestart()} disabled={restarting}>
-              {restarting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="w-3.5 h-3.5" />
-              )}
-              {t('drive.targetRestartButton')}
-            </Button>
-          </>
+        {/* 保存后自动重启：重启中的 spinner 提示；成功后 notice 显示「已重启，等待车端上线」 */}
+        {restarting && (
+          <span
+            className="inline-flex items-center gap-1.5 text-cyan-400 text-xs font-medium whitespace-nowrap"
+            role="status"
+          >
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+            {t('drive.targetAutoRestarting')}
+          </span>
         )}
 
         {/* 行内提示：保存/重启结果（成功绿、失败红） */}
@@ -400,6 +527,30 @@ export const DriveTargetCard: React.FC<DriveTargetCardProps> = ({
               disabled={saving}
             />
           </div>
+
+          {/* 画质/帧率档位：点选即保存（待重启生效）；高清/最高档需模拟器支持
+              对应出帧节拍，且模拟器与车端进程之间链路带宽足够（见档位提示） */}
+          <div className="mt-2 flex flex-wrap items-end gap-3">
+            <div>
+              <label
+                htmlFor="drive-sim-mode"
+                className="mb-1 block text-xs uppercase tracking-wider text-zinc-500"
+              >
+                {t('drive.simModeLabel')}
+              </label>
+              <select
+                id="drive-sim-mode"
+                value={simMode}
+                onChange={(e) => handlePickMode(e.target.value as SimMode)}
+                disabled={saving}
+                className="h-7 rounded-md border border-zinc-700 bg-zinc-800 px-2 text-xs text-zinc-200 disabled:opacity-50"
+              >
+                <option value="quality">{t('drive.simModeQuality')}</option>
+                <option value="fps">{t('drive.simModeFps')}</option>
+              </select>
+            </div>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">{t('drive.simModeHint')}</p>
         </div>
       )}
     </div>

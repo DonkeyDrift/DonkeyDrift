@@ -10,8 +10,36 @@ PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 def test_arduino_template_scales_standard_control_units():
     source = (PROJECT_ROOT / "donkeycar/templates/arduino_drive.py").read_text(encoding="utf-8")
     assert "return angle * 100.0, throttle * 100.0" in source
-    assert "V.add(steering, inputs=['arduino/angle'])" in source
-    assert "V.add(throttle, inputs=['arduino/throttle'])" in source
+    assert "ArduinoFirmata" not in source
+    assert "get_js_controller" in source
+    assert "Arduino(cfg)" in source
+    assert "inputs=['user/mode', 'arduino/angle']" in source
+    assert "inputs=['user/mode', 'arduino/throttle', 'user/throttle']" in source
+    assert "outputs=['arduino/angle', 'arduino/throttle']" in source
+
+
+def test_template_no_removed_symbols_contract():
+    complete_src = (PROJECT_ROOT / "donkeycar/templates/complete.py").read_text(encoding="utf-8")
+    assert "Mini_HBridge_DC_Motor_PWM" not in complete_src
+    assert "from donkeydrifter.parts.controller import MockController" in complete_src
+
+    pf_src = (PROJECT_ROOT / "donkeycar/templates/path_follow.py").read_text(encoding="utf-8")
+    assert "from donkeydrifter.parts.sombrero import Sombrero" in pf_src
+    assert "from donkeydrifter.utils import Sombrero" not in pf_src
+
+    cfg_src = (PROJECT_ROOT / "donkeycar/templates/cfg_complete.py").read_text(encoding="utf-8")
+    assert "MOCK_JOYSTICK_STEERING" in cfg_src
+    assert "MOCK_JOYSTICK_THROTTLE" in cfg_src
+
+    ard_cfg_src = (PROJECT_ROOT / "donkeycar/templates/cfg_arduino_drive.py").read_text(encoding="utf-8")
+    for key in ("ARDUINO_SERIAL_PORT", "ARDUINO_BAUDRATE", "ARDUINO_TIMEOUT",
+                "STEERING_PWM_CHANNEL", "THROTTLE_PWM_CHANNEL"):
+        assert key in ard_cfg_src
+
+    preview_src = (PROJECT_ROOT / "scripts/preview_augumentations.py").read_text(encoding="utf-8")
+    assert "Augmentations" not in preview_src.replace("ImageAugmentation", "").replace(
+        "ImageAugmentations", "")
+    assert "ImageAugmentation" in preview_src
 
 
 def test_square_template_uses_local_angle_mode():

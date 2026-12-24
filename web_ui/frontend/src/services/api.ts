@@ -413,6 +413,19 @@ export const probeMyPc = async (cfg: {
   return response.data;
 };
 
+/** 训练环境自动修复（#724）：目标电脑建共享 venv + 装 PyPI 训练依赖。 */
+export const selfInstallMyPc = async (cfg: {
+  host: string;
+  user: string;
+  password: string;
+  port?: number;
+  remote_dir_base?: string;
+  key_path?: string;
+}) => {
+  const response = await api.post('/trainer/mypc/self-install', cfg);
+  return response.data as { job_id: string; status: string };
+};
+
 export interface MyPcClientInfo {
   ip: string;
   is_loopback: boolean;
@@ -422,10 +435,11 @@ export interface MyPcClientInfo {
   ssh: string; // '' | 'ok' | 'auth_failed' | 'unreachable'
 }
 
-export async function getMyPcClientInfo(password?: string): Promise<MyPcClientInfo> {
+export async function getMyPcClientInfo(password?: string, username?: string): Promise<MyPcClientInfo> {
   // POST + JSON body（而非 GET query）：密码绝不进访问日志
   const response = await api.post('/trainer/mypc/client-info', {
     password: password || '',
+    username: username || '',
   });
   return response.data;
 }
@@ -437,7 +451,10 @@ export interface MyPcKnownHost {
   remote_dir_base: string;
   last_used_at: number;
   reachable: boolean;
-  // 安全约束：历史记录不含密码，前端永远不要从这里取密码
+  /** 已保存的 SSH 密码（2026-12-10 起入库，用于自动填充；空串 = 未保存） */
+  password: string;
+  /** 设备身份（mDNS 反解主机名）：目标电脑换 IP 后仍按此匹配旧记录 */
+  identity: string;
 }
 
 export async function getMyPcKnownHosts(): Promise<MyPcKnownHost[]> {
@@ -846,11 +863,6 @@ export const createConnectorJobStream = (jobId: string) => {
   return new EventSource(`${API_URL}/connector/jobs/${jobId}/events`);
 };
 
-export const getConnectorLocalIps = async () => {
-  const response = await api.get('/connector/local_ips');
-  return response.data as { ips: { ip: string; interface: string; priority: number }[]; count: number };
-};
-
 export const discoverConnectorConsoles = async () => {
   // 9s 前端超时：后端逐 IP 扫描可能远慢于浏览器耐心，超时按扫描失败处理，
   // 让 #/console 的「正在扫描局域网…」能终结并落到失败引导文案（手动输入 IP）。
@@ -862,24 +874,6 @@ export const discoverConnectorConsoles = async () => {
     scanned: number;
     message: string;
   };
-};
-
-export interface LaunchKimiCodeWebResult {
-  status: string;
-  url?: string;
-  error?: string;
-}
-
-export const launchKimiCodeWeb = async (signal?: AbortSignal): Promise<LaunchKimiCodeWebResult> => {
-  // 转发到 launcher（:8090）的自动化端点；kimi 冷启动可达数十秒，launcher
-  // 端整体超时 120s，客户端须耐心等待（调用方用 AbortController 控制超时）。
-  // validateStatus 全放行：launcher 的业务错误（非 200）同样带 JSON
-  // {status, error} 体，交给调用方按 status 判断，不按 HTTP 状态码抛异常。
-  const response = await api.post('/launch/kimi-code-web', {}, {
-    signal,
-    validateStatus: () => true,
-  });
-  return response.data as LaunchKimiCodeWebResult;
 };
 
 export interface RestartDrivingResult {
@@ -901,55 +895,6 @@ export const restartDriving = async (signal?: AbortSignal): Promise<RestartDrivi
     validateStatus: () => true,
   });
   return response.data as RestartDrivingResult;
-};
-
-export const launchDsh = async (signal?: AbortSignal): Promise<LaunchKimiCodeWebResult> => {
-  // 同 launchKimiCodeWeb：DeepSeek Harness（dsh web）经后端转发到 launcher
-  // 的 /api/launch/dsh；dsh 冷启动数秒、launcher 端整体超时 60s。
-  const response = await api.post('/launch/dsh', {}, {
-    signal,
-    validateStatus: () => true,
-  });
-  return response.data as LaunchKimiCodeWebResult;
-};
-
-export const launchZcode = async (signal?: AbortSignal): Promise<LaunchKimiCodeWebResult> => {
-  // zcode 端点不启动子进程、只返回 /terminal?cmd=zcode URL，毫秒级响应
-  const response = await api.post('/launch/zcode', {}, {
-    signal,
-    validateStatus: () => true,
-  });
-  return response.data as LaunchKimiCodeWebResult;
-};
-
-export const launchZcodeRemote = async (signal?: AbortSignal): Promise<LaunchKimiCodeWebResult> => {
-  // zcode-remote 唤醒端点：确保 Z Code 桌面端进程在线（不在则拉起），
-  // 毫秒级响应；点击「ZCode」远控入口时 fire-and-forget 调用，失败静默。
-  const response = await api.post('/launch/zcode-remote', {}, {
-    signal,
-    validateStatus: () => true,
-  });
-  return response.data as LaunchKimiCodeWebResult;
-};
-
-export interface ZcodeRemoteLinkResult {
-  status: string;
-  url?: string;
-  error?: string;
-}
-
-export const fetchZcodeRemoteLink = async (
-  signal?: AbortSignal,
-): Promise<ZcodeRemoteLinkResult> => {
-  // zcode-remote 取链端点：向本机 Z Code 桌面端实时取一条新鲜远控链接
-  // （未开启则代开启；桌面端不在线则拉起或用持久化凭证现拼）。点击
-  // 「ZCode」时调用，冷启动可能耗时数十秒，调用方需给足超时。
-  const response = await api.post('/zcode-remote/link', {}, {
-    signal,
-    timeout: 30000,
-    validateStatus: () => true,
-  });
-  return response.data as ZcodeRemoteLinkResult;
 };
 
 // Donkey 菜单/启动页由 launcher（:8090）服务，与后端 launch.py 的
@@ -1260,7 +1205,7 @@ export const discoverSimulator = async (carPath?: string) => {
 
 export const saveSimulatorConfig = async (payload: {
   path: string;
-  config: Record<string, string | number | boolean>;
+  config: Record<string, string | number | boolean | Record<string, string | number | boolean>>;
 }) => {
   const response = await api.post('/config/save_simulator', payload);
   return response.data as { status: boolean; message: string };

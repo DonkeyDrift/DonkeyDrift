@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Card, CardContent, CardHeader } from './ui/Card';
+import { CardContent } from './ui/Card';
 import { SectionCardTitle } from './ui/SectionCardTitle';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
@@ -10,8 +10,6 @@ import {
   getRecords,
   getSessionRecords,
   restoreRecords,
-  scanAiClean,
-  type AiCleanSegment,
 } from '../services/api';
 import { useTranslation } from '@/i18n';
 import { useResolvedTheme } from '@/lib/theme';
@@ -26,8 +24,7 @@ import {
 } from 'chart.js';
 import type { Chart as ChartInstance, Plugin } from 'chart.js';
 import { Line } from 'react-chartjs-2';
-import { LineChart, Redo2, RotateCcw, Sparkles, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
-import { TubEditorAiCleanModal } from './TubEditorAiCleanModal';
+import { LineChart, Redo2, RotateCcw, Undo2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Pause, Play } from 'lucide-react';
 
 ChartJS.register(
   CategoryScale,
@@ -56,6 +53,82 @@ import {
 
 // 两次点击选择的锚点（模块级变量，避免组件重新挂载时 ref 重置导致锚点丢失）
 let globalSelectionAnchorIndex: number | null = null;
+
+/** TM 回放控制行（#721 从录制库区移来，放在编辑器时间轴下方）：
+ *  按钮只读写全局 store（tubPlaybackPlaying / currentIndex），回放循环与画面绘制
+ *  仍由 TubLibrary 执行；currentIndex 在点击时按需读取，本行不订阅帧号，
+ *  避免回放期间 ~30fps 的全局帧同步触发整行/整编辑器重渲染。 */
+const TubPlaybackControls: React.FC = () => {
+  const { t } = useTranslation();
+  const playing = useStore((state) => state.tubPlaybackPlaying);
+  const setPlaying = useStore((state) => state.setTubPlaybackPlaying);
+  const activeSessionId = useStore((state) => state.activeSessionId);
+  const sessionRecordCount = useStore((state) => state.activeSessionRecords.length);
+  const canPlay = activeSessionId != null && sessionRecordCount > 0;
+
+  const jump = (idx: number) => {
+    const state = useStore.getState();
+    setPlaying(false);
+    const max = Math.max(0, state.activeSessionRecords.length - 1);
+    state.setCurrentIndex(Math.max(0, Math.min(max, idx)));
+  };
+  const step = (delta: number) => jump(useStore.getState().currentIndex + delta);
+
+  return (
+    <div className="mt-2 flex shrink-0 items-center gap-2" data-testid="tub-playback-controls">
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={t('tub.firstRecordAria')}
+        disabled={!canPlay || playing}
+        onClick={() => jump(0)}
+      >
+        <ChevronsLeft className="w-4 h-4" />
+        <span className="ml-1 text-xs">{t('tub.first')}</span>
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={t('tub.prevRecordAria')}
+        disabled={!canPlay || playing}
+        onClick={() => step(-1)}
+      >
+        <ChevronLeft className="w-4 h-4" />
+      </Button>
+      <Button
+        size="sm"
+        variant={playing ? 'danger' : 'primary'}
+        className="flex-1"
+        disabled={!canPlay}
+        aria-label={playing ? t('tub.stopPlaybackAria') : t('tub.startPlaybackAria')}
+        onClick={() => setPlaying(!useStore.getState().tubPlaybackPlaying)}
+      >
+        {playing
+          ? <><Pause className="w-4 h-4" /> {t('tub.stop')}</>
+          : <><Play className="w-4 h-4" /> {t('tub.play')}</>}
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={t('tub.nextRecordAria')}
+        disabled={!canPlay || playing}
+        onClick={() => step(1)}
+      >
+        <ChevronRight className="w-4 h-4" />
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={t('tub.lastRecordAria')}
+        disabled={!canPlay || playing}
+        onClick={() => jump(useStore.getState().activeSessionRecords.length - 1)}
+      >
+        <span className="mr-1 text-xs">{t('tub.last')}</span>
+        <ChevronsRight className="w-4 h-4" />
+      </Button>
+    </div>
+  );
+};
 
 export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) => {
   const { t } = useTranslation();
@@ -148,8 +221,6 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
   const recordsRef = useRef(records);
   const sampledIndicesRef = useRef<number[]>([]);
   const isSessionScopedRef = useRef(isSessionScoped);
-  // AI 一键筛选高亮区间（已换算为图表 x 坐标），供画布插件 afterDraw 读取
-  const aiCleanHighlightsRef = useRef<{ startXValue: number; endXValue: number }[]>([]);
 
   useEffect(() => {
     recordsRef.current = records;
@@ -163,12 +234,6 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingMode, setProcessingMode] = useState<'delete' | 'restore' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  // AI 一键筛选（issue #402）：待删片段、确认层开关、扫描/删除状态与提示
-  const [aiCleanSegments, setAiCleanSegments] = useState<AiCleanSegment[]>([]);
-  const [aiCleanModalOpen, setAiCleanModalOpen] = useState(false);
-  const [aiCleanBusy, setAiCleanBusy] = useState(false);
-  const [aiCleanError, setAiCleanError] = useState<string | null>(null);
-  const [aiCleanInfo, setAiCleanInfo] = useState<string | null>(null);
   const [actionHistory, setActionHistory] = useState<RecordAction[]>([]);
   const [redoHistory, setRedoHistory] = useState<RecordAction[]>([]);
   const [zoomPercent, setZoomPercent] = useState(MIN_ZOOM_PERCENT);
@@ -578,86 +643,6 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
       });
     }
   }, [redoHistory, runRecordAction]);
-
-  // AI 一键筛选（issue #402）：扫描当前 tub（或当前录制会话）里的「碰撞后倒车」
-  // 片段 → 高亮 + 弹确认层；确认后复用 runRecordAction，与框选删除走同一套
-  // manifest 级软删除 + 撤销栈，保证体验一致。
-  const handleAiCleanScan = useCallback(async () => {
-    // 跨 tub 合并视图只读：AI 筛选的删除确认复用 runRecordAction（同样被拦），
-    // 扫描入口直接禁用，避免扫出一堆没法确认的片段
-    if (!tubPath || aiCleanBusy || isCrossTubReadOnly) return;
-    setAiCleanBusy(true);
-    setAiCleanError(null);
-    setAiCleanInfo(null);
-    try {
-      let segments: AiCleanSegment[];
-      if (activeSessionIds.length > 1) {
-        // 多选会话：逐会话扫描后合并片段；indexes 去重排序在确认层统一处理
-        const results = await Promise.all(
-          activeSessionIds.map((sid) => scanAiClean([tubPath], sid))
-        );
-        const failed = results
-          .map((r) => r.tubs?.[0]?.error)
-          .find((error) => Boolean(error));
-        if (failed) {
-          setAiCleanError(failed);
-          return;
-        }
-        segments = results.flatMap((r) => r.tubs?.[0]?.segments ?? []);
-      } else {
-        const data = await scanAiClean([tubPath], activeSessionId);
-        const tub = data.tubs?.[0];
-        if (tub?.error) {
-          setAiCleanError(tub.error);
-          return;
-        }
-        segments = tub?.segments ?? [];
-      }
-      const validSegments = segments.filter(
-        (seg) => (seg.indexes?.length ?? 0) > 0
-      );
-      setAiCleanSegments(validSegments);
-      if (validSegments.length === 0) {
-        setAiCleanInfo(t('tubEditor.aiFilterNoSegments'));
-      } else {
-        setAiCleanModalOpen(true);
-      }
-    } catch (err) {
-      setAiCleanError(getApiErrorMessage(err, t('tubEditor.aiFilterScanFailed')));
-    } finally {
-      setAiCleanBusy(false);
-    }
-  }, [tubPath, activeSessionId, activeSessionIds, aiCleanBusy, isCrossTubReadOnly, t]);
-
-  const handleAiCleanConfirm = useCallback(async () => {
-    if (aiCleanSegments.length === 0) return;
-    const indexes = Array.from(
-      new Set(aiCleanSegments.flatMap((seg) => seg.indexes ?? []))
-    ).sort((a, b) => a - b);
-    if (indexes.length === 0) {
-      setAiCleanError(t('tubEditor.aiFilterNoSegments'));
-      return;
-    }
-    setAiCleanBusy(true);
-    setAiCleanError(null);
-    const succeeded = await runRecordAction('delete', indexes, true);
-    setAiCleanBusy(false);
-    if (succeeded) {
-      setAiCleanSegments([]);
-      setAiCleanModalOpen(false);
-      setAiCleanInfo(null);
-      clearSelectionRange();
-      visualSelectionRef.current = null;
-    } else {
-      setAiCleanError(t('tubEditor.aiFilterDeleteFailed'));
-    }
-  }, [aiCleanSegments, runRecordAction, clearSelectionRange, t]);
-
-  const handleAiCleanClose = useCallback(() => {
-    setAiCleanModalOpen(false);
-    setAiCleanSegments([]);
-    setAiCleanError(null);
-  }, []);
 
   // 播放竖线位置计算（60fps 回放优化）：经 chart 比例尺换算后直接写叠加层 DOM
   // style——竖线移动不再触发 chart.js 全量重绘（原先每次索引变化都 chart.update，
@@ -1482,36 +1467,10 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
         const chartArea = chart.chartArea;
         // 播放竖线已改 DOM 叠加层：chart 因数据/缩放/主题/resize 重绘后顺带对齐一次
         positionPlayhead();
-        // canvas 配色按语义变量取色（选区=--ok、AI 高亮=--warn），随主题/UI 风格自动切换
+        // canvas 配色按语义变量取色（选区=--ok），随主题/UI 风格自动切换
         const isLightTheme = themeRef.current === 'light';
         const selectionColor = cssVarColor('--ok', isLightTheme ? '#1fae6b' : 'rgb(34, 197, 94)');
         const totalRecords = records.length;
-
-        // AI 一键筛选高亮（issue #402）：待删「碰撞后倒车」片段用琥珀色区间标注
-        const aiHighlights = aiCleanHighlightsRef.current;
-        if (aiHighlights && aiHighlights.length) {
-          const highlightAlpha = isLightTheme ? 0.2 : 0.16;
-          const highlightStroke = cssVarColor('--warn', isLightTheme ? '#b45309' : 'rgb(234, 179, 8)');
-          for (const hl of aiHighlights) {
-            const startX = xAxis.getPixelForValue(hl.startXValue);
-            const endX = xAxis.getPixelForValue(hl.endXValue);
-            if (!isNaN(startX) && !isNaN(endX) && endX > startX) {
-              ctx.save();
-              ctx.beginPath();
-              ctx.rect(startX, chartArea.top, endX - startX, chartArea.bottom - chartArea.top);
-              ctx.clip();
-              ctx.globalAlpha = highlightAlpha;
-              ctx.fillStyle = highlightStroke;
-              ctx.fillRect(startX, chartArea.top, endX - startX, chartArea.bottom - chartArea.top);
-              ctx.globalAlpha = 1;
-              ctx.lineWidth = 1.5;
-              ctx.setLineDash([4, 4]);
-              ctx.strokeStyle = highlightStroke;
-              ctx.strokeRect(startX, chartArea.top, endX - startX, chartArea.bottom - chartArea.top);
-              ctx.restore();
-            }
-          }
-        }
 
         const drawSelectionBox = (startValue: number, endValue: number, isDraft: boolean) => {
             const chartArea = chart.chartArea;
@@ -1709,32 +1668,6 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
     },
     [records]
   );
-
-  // AI 一键筛选高亮：把待删片段的物理 _index 区间换算成图表 x 坐标——
-  // 会话视图用「会话内数组下标」，全局视图用物理 _index（与曲线 x 轴一致）。
-  const aiCleanHighlights = useMemo(() => {
-    if (!aiCleanSegments.length) {
-      return [] as { startXValue: number; endXValue: number }[];
-    }
-    return aiCleanSegments.map((seg) => {
-      if (isSessionScoped) {
-        return {
-          startXValue: physicalToArrayPos(seg.start_index),
-          endXValue: physicalToArrayPos(seg.end_index + 1),
-        };
-      }
-      return { startXValue: seg.start_index, endXValue: seg.end_index + 1 };
-    });
-  }, [aiCleanSegments, isSessionScoped, physicalToArrayPos]);
-
-  useEffect(() => {
-    aiCleanHighlightsRef.current = aiCleanHighlights;
-  }, [aiCleanHighlights]);
-
-  // 片段变化（扫描出新结果 / 删除后清空）时触发一次画布重绘以更新高亮
-  useEffect(() => {
-    requestChartRender();
-  }, [aiCleanSegments, requestChartRender]);
 
   // 选区在底部滑条上的起止百分比（数值），绿条样式与三角手柄定位共用同一换算
   const sliderSelectionPercents = useMemo<{ startPct: number; endPct: number } | null>(() => {
@@ -2037,18 +1970,19 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
     [queueSelectionRangeUpdate, records.length]
   );
 
-  const chartCardClassName = 'relative flex min-h-[clamp(20rem,48vh,34rem)] flex-col';
+  // 上下融合布局（#678 用户反馈要上下排列）：外壳由 TubManagerPage 共享 Card 提供，
+  // 本组件只渲染标题/工具行与图表内容，≥lg 高度由共享面板弹性分配
 
   if (!records.length) {
     return (
-      <Card className={chartCardClassName}>
-        <CardHeader>
+      <>
+        <div className="border-t border-zinc-800 px-6 pt-4">
           <SectionCardTitle
             icon={<LineChart className="w-5 h-5" />}
             title={t('tubEditor.title')}
           />
-        </CardHeader>
-        <CardContent>
+        </div>
+        <CardContent className="flex-1">
             <div
               id="empty-chart"
               className="empty-chart-placeholder flex h-[150px] w-full items-center justify-center rounded-lg border border-dashed border-zinc-700 text-sm text-zinc-400"
@@ -2057,7 +1991,7 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
               {t('tubEditor.emptyState')}
             </div>
           </CardContent>
-      </Card>
+      </>
     );
   }
 
@@ -2065,8 +1999,8 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
 
   return (
     <>
-    <Card className={chartCardClassName}>
-      <CardHeader className="relative flex flex-col items-start justify-between gap-4 space-y-0">
+    {/* 标题与工具合并为一行（上下融合面板内，#678），与上方录制库以分隔线隔开 */}
+    <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-800 px-4 pt-3">
         <SectionCardTitle
           icon={<LineChart className="w-5 h-5" />}
           title={t('tubEditor.title')}
@@ -2086,7 +2020,7 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
             </span>
           )}
         </SectionCardTitle>
-        <div className="flex w-full max-w-full flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
           <div className="ml-auto flex flex-col items-end gap-1">
             <div className="flex min-h-[30px] flex-wrap items-center justify-end gap-2">
               <div className="relative">
@@ -2173,12 +2107,6 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
                   {actionError}
                 </span>
               )}
-              {aiCleanInfo && !aiCleanError && (
-                <span className="ml-2 text-xs text-emerald-400">{aiCleanInfo}</span>
-              )}
-              {aiCleanError && (
-                <span className="ml-2 text-xs text-red-400">{aiCleanError}</span>
-              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -2204,20 +2132,6 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
             </div>
           </div>
           <div className="order-first flex min-h-[30px] items-center justify-start gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void handleAiCleanScan()}
-              disabled={aiCleanBusy || isProcessing || !tubPath || isCrossTubReadOnly}
-              aria-label={t('tubEditor.aiFilterEntryAria')}
-              title={isCrossTubReadOnly ? t('tubEditor.crossTubReadOnlyTitle') : t('tubEditor.aiFilterEntryAria')}
-              className="h-full text-xs"
-            >
-              <Sparkles className="h-4 w-4 text-cyan-400" />
-              <span className="text-xs">
-                {aiCleanBusy ? t('tubEditor.aiFilterScanning') : t('tubEditor.aiFilterEntry')}
-              </span>
-            </Button>
             <div className="flex h-[30px] box-content items-center gap-2 rounded-md bg-zinc-800 px-3 text-left rotate-0 select-none">
               <div className="h-4 box-content text-xs text-zinc-400 uppercase">{t('tubEditor.zoomLabel')}</div>
               <div className="h-4 box-content text-[15px] font-mono text-cyan-400 leading-none">{zoomMultiplier}x</div>
@@ -2274,12 +2188,12 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
             </Button>
           </div>
         </div>
-      </CardHeader>
-      <CardContent className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    </div>
+      <CardContent className="relative flex min-h-0 flex-1 flex-col overflow-hidden p-4 pt-0">
         <div
           ref={containerRef}
           data-testid="tub-editor-chart"
-          className={`relative min-h-[12rem] w-full flex-1 ${containerCursorClass} touch-none select-none`}
+          className={`relative min-h-[40vh] lg:min-h-0 w-full flex-1 ${containerCursorClass} touch-none select-none`}
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
           onMouseDown={handleMouseDown}
@@ -2420,17 +2334,9 @@ export const TubEditor: React.FC<{ active?: boolean }> = ({ active = false }) =>
             </>
           )}
         </div>
+        {/* 回放控制（#721 从录制库区移来）：首/上一帧/播放/下一帧/尾，置于时间轴下方 */}
+        <TubPlaybackControls />
       </CardContent>
-    </Card>
-    {aiCleanModalOpen && aiCleanSegments.length > 0 && (
-      <TubEditorAiCleanModal
-        segments={aiCleanSegments}
-        busy={aiCleanBusy}
-        error={aiCleanError}
-        onClose={handleAiCleanClose}
-        onConfirm={() => void handleAiCleanConfirm()}
-      />
-    )}
     </>
   );
 };

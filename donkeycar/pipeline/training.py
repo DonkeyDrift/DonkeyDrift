@@ -140,6 +140,14 @@ def get_model_train_details(database: PilotDatabase, model: str = None) \
     return model_name, model_num
 
 
+def _ensure_keras_suffix(model_path: str) -> str:
+    """Keras 3 的 ModelCheckpoint 要求 filepath 以 .keras 结尾（Keras 2 同样
+    支持 .keras 格式，双兼容）；无后缀的历史调用方式统一补上。"""
+    if model_path.endswith(".keras"):
+        return model_path
+    return f"{model_path}.keras"
+
+
 def train(cfg: Config, tub_paths: str, model: str = None,
           model_type: str = None, transfer: str = None, comment: str = None) \
         -> tf.keras.callbacks.History:
@@ -151,6 +159,7 @@ def train(cfg: Config, tub_paths: str, model: str = None,
         model_type = cfg.DEFAULT_MODEL_TYPE
     model_path, model_num = \
         get_model_train_details(database, model)
+    model_path = _ensure_keras_suffix(model_path)
 
     # Keras 3 的 ModelCheckpoint 只接受 .keras/.h5 后缀；--model 传入
     # 无后缀（或 .savedmodel 自动命名）路径时统一规范为 .keras，
@@ -274,9 +283,10 @@ def train(cfg: Config, tub_paths: str, model: str = None,
         keras_model_to_tflite(model_path, tf_lite_model_path)
 
     if getattr(cfg, 'CREATE_TENSOR_RT', False):
-        # convert .h5 model to .savedmodel, only if we are using h5 format
-        if ext == '.h5':
-            logger.info(f"Converting from .h5 to .savedmodel first")
+        # convert .h5/.keras model to .savedmodel first (both formats need a
+        # directory for the TensorRT converter)
+        if ext in ('.h5', '.keras'):
+            logger.info(f"Converting from {ext} to .savedmodel first")
             model_tmp = load_model(model_path, compile=False)
             # save in tensorflow savedmodel format (i.e. directory)
             model_tmp.save(f'{base_path}.savedmodel')

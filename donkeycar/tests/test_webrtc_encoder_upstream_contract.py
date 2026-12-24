@@ -55,7 +55,9 @@ def test_upstream_get_encoder_dispatch_contract():
 def test_tuned_encoder_still_pins_low_latency_options():
     """低时延参数仍钉在 encode() 的 options 里（P0 时延优化的核心，勿退化）。"""
     src = inspect.getsource(webrtc_encoder.TunedVp8Encoder.encode)
-    assert '"cpu-used": "15"' in src
+    # cpu-used 走实例配置（画质档可调），默认仍为 15 最快档
+    assert '"cpu-used": self.cpu_used' in src
+    assert webrtc_encoder.DEFAULT_VP8_CPU_USED == "15"
     assert '"noise-sensitivity": "0"' in src
     assert '"deadline": "realtime"' in src
     assert '"lag-in-frames": "0"' in src

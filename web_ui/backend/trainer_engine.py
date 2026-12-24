@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+from pathlib import Path
 import queue
 import re
 import sys
@@ -114,6 +115,23 @@ class TrainingJob:
             sub.put_nowait(message)
 
 
+def _training_subprocess_env() -> dict:
+    """训练/转换子进程的环境：把后端代码树的 repo 根前置到 PYTHONPATH。
+
+    后端可能经 editable install 运行（.venv 里 donkeycar 指向另一处
+    checkout），子进程若不显式指定 PYTHONPATH 会 import 到 editable 指向的
+    旧代码，与后端实际运行代码不一致（TONY007 实车已踩：训练子进程加载旧
+    interpreter.py，Keras 3 下构造模型即崩）。与 Linux 验证门禁同款口径。
+    """
+    env = dict(os.environ)
+    repo_root = str(Path(__file__).resolve().parents[2])
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        repo_root + (os.pathsep + existing if existing else "")
+    )
+    return env
+
+
 class TrainingJobManager:
     """Singleton managing active training jobs."""
     _instance = None
@@ -214,7 +232,8 @@ class TrainingJobManager:
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=cwd
+                cwd=cwd,
+                env=_training_subprocess_env(),
             )
 
             # 训练子进程 stderr 尾部缓冲：失败时并入 error_message，
@@ -287,12 +306,18 @@ class TrainingJobManager:
                 pass  # already set
             elif job.process.returncode == 0:
                 job.status = 'completed'
+                self._finish_progress(job)
             else:
                 job.status = 'failed'
+                # 并入最近日志尾部：Exit code 单独看不出真实原因
+                # （如 Keras 3 兼容错误、数据不足等）
+                tail = job.logs[-5:]
                 job.error_message = f"Exit code: {job.process.returncode}"
                 # 并入 stderr 最后几行，界面能直接看到真实报错（如 tub 不存在）
                 if stderr_tail:
                     job.error_message += " | " + " / ".join(stderr_tail[-5:])
+                if tail:
+                    job.error_message += " | " + " / ".join(tail)
         except Exception as e:
             if job.status != 'stopped':
                 job.status = 'failed'
@@ -306,7 +331,21 @@ class TrainingJobManager:
                     logger.warning('清理会话筛选文件失败 %s: %s',
                                    session_filter_path, e)
             job.finished_at = datetime.now().isoformat()
-            job.publish({"type": "status", "status": job.status, "error": job.error_message})
+            job.publish({"type": "status", "status": job.status,
+                         "error": job.error_message,
+                         "progress": self._progress_payload(job)})
+
+    @staticmethod
+    def _progress_payload(job: TrainingJob) -> dict:
+        p = job.progress
+        return {
+            "currentEpoch": p.current_epoch,
+            "totalEpochs": p.total_epochs,
+            "currentStep": p.current_step,
+            "totalSteps": p.total_steps,
+            "loss": p.loss,
+            "globalPercent": p.global_percent,
+        }
 
     # ------------------------------------------------------------------
     # AIMO cloud NPU conversion (.onnx/.tflite/.pb/.pt/.pth/saved_model → .aidem)
@@ -347,7 +386,8 @@ class TrainingJobManager:
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=cwd
+                cwd=cwd,
+                env=_training_subprocess_env(),
             )
 
             async def read_stream(stream, is_stderr=False):
@@ -384,7 +424,12 @@ class TrainingJobManager:
                 job.status = 'completed'
             else:
                 job.status = 'failed'
+                # 并入最近日志尾部：Exit code 单独看不出真实原因
+                # （如 Keras 3 兼容错误、数据不足等）
+                tail = job.logs[-5:]
                 job.error_message = f"Exit code: {job.process.returncode}"
+                if tail:
+                    job.error_message += " | " + " / ".join(tail)
         except Exception as e:
             if job.status != 'stopped':
                 job.status = 'failed'
@@ -450,15 +495,24 @@ class TrainingJobManager:
                     msg = thread_queue.get(timeout=0.1)
                     msg_type = msg.get("type")
                     if msg_type == "error":
-                        job.error_message = msg.get("message")
+                        # 失败原因并入最近日志尾部：远程训练（mypc/online）的
+                        # 真实报错都在日志行里，只显示「Training flow exited
+                        # abnormally」用户看不出原因
+                        base = msg.get("message") or ""
+                        tail = job.logs[-5:]
+                        job.error_message = (
+                            f"{base} | " + " / ".join(tail) if tail else base
+                        )
                     elif msg_type == "progress":
                         d = msg.get("data", {})
+                        # loss 缺省（None）表示沿用上次的 loss：终态 100% 事件
+                        # 不带 loss，不能把面板上的数字清成 --
                         job.progress = TrainingProgress(
                             current_epoch=d.get("currentEpoch", 0),
                             total_epochs=d.get("totalEpochs", 0),
                             current_step=d.get("currentStep", 0),
                             total_steps=d.get("totalSteps", 0),
-                            loss=d.get("loss"),
+                            loss=d.get("loss") if d.get("loss") is not None else job.progress.loss,
                             global_percent=d.get("globalPercent", 0.0),
                         )
                     elif msg_type == "log":
@@ -476,9 +530,12 @@ class TrainingJobManager:
                 job.status = 'failed'
             else:
                 job.status = 'completed'
+                self._finish_progress(job)
 
         job.finished_at = datetime.now().isoformat()
-        job.publish({"type": "status", "status": job.status, "error": job.error_message})
+        job.publish({"type": "status", "status": job.status,
+                     "error": job.error_message,
+                     "progress": self._progress_payload(job)})
 
     # ------------------------------------------------------------------
     # My-PC training (SSH callback to the user's own computer)
@@ -601,6 +658,48 @@ class TrainingJobManager:
         await self._pump_thread_queue(job, thread_queue)
 
     # ------------------------------------------------------------------
+    # Training-environment self-healing install (#724)
+    # ------------------------------------------------------------------
+    async def run_self_install(self, job: TrainingJob, host: str, user: str,
+                               password: str, remote_dir_base: str = "~/projects",
+                               port: int = 22, key_path: str = ""):
+        """Auto-repair the target computer's training env (venv + PyPI deps)."""
+        if job.status == 'stopped':
+            return
+        job.status = 'running'
+
+        thread_queue: queue.Queue = queue.Queue()
+        job.stop_event = threading.Event()
+
+        def run_installer():
+            try:
+                from trainer_self_install import self_install_training_env
+                code = self_install_training_env(
+                    host=host,
+                    user=user,
+                    password=password,
+                    remote_dir_base=remote_dir_base,
+                    port=port,
+                    log_queue=thread_queue,
+                    stop_event=job.stop_event,
+                    key_path=key_path,
+                )
+                if code == -1 and job.stop_event.is_set():
+                    job.status = 'stopped'
+                elif code != 0:
+                    thread_queue.put({
+                        "type": "error",
+                        "message": f"环境自动修复失败，退出码: {code}",
+                    })
+            except Exception as e:
+                thread_queue.put({"type": "error", "message": str(e)})
+
+        job.trainer_thread = threading.Thread(target=run_installer, daemon=True)
+        job.trainer_thread.start()
+
+        await self._pump_thread_queue(job, thread_queue)
+
+    # ------------------------------------------------------------------
     # Shared parsing
     # ------------------------------------------------------------------
     @staticmethod
@@ -625,41 +724,79 @@ class TrainingJobManager:
         except Exception:
             pass
 
+    @staticmethod
+    def _finish_progress(job: TrainingJob):
+        """训练成功收尾：进度归位到 100%。
+
+        早停时 current_epoch 可能小于 total_epochs（例如 22/100）：保留真实
+        已训轮数不伪造，只把 global_percent 置 100、当前轮步数归位。
+        """
+        p = job.progress
+        if p.total_steps > 0:
+            p.current_step = p.total_steps
+        p.global_percent = 100.0
+
     def _parse_line(self, job: TrainingJob, line: str):
-        """Parse Keras-style training output for local jobs."""
+        """Parse Keras-style training output for local jobs.
+
+        兼容 Keras 2（``Epoch 1/100`` + ``[====>...]``）、Keras 3
+        （``Epoch 1/100`` + ``━━━``）与 torch 回退（小写 ``epoch 1/100``）。
+
+        百分比推进规则（Issue #740）：
+        - 只有**训练**进度条行（带步数、不带 val_loss）才按
+          ``(ce-1)/te + (cs/ts)/te`` 重算；
+        - 每个 epoch 末尾的**验证**进度条行（带 val_loss）步数是验证集
+          比例，比训练末步小，用它重算会让进度条回退——只更新 loss，
+          不动百分比；
+        - 没有步数的行（汇总行、torch 行）不重算；torch 行按已完成
+          epoch 数 ``(ce-1)/te`` 估算，否则 torch 训练永远 0%。
+        """
         try:
             line = _clean_training_line(line)
             if not line:
                 return
 
-            epoch_match = re.search(r"Epoch (\d+)/(\d+)", line)
+            # torch 回退打印 "epoch 1/100 - loss: x - val_loss: y"，整行同时
+            # 含 epoch 与 loss；Keras 的 Epoch 行单独一行
+            epoch_match = re.search(r"(?i)\bepoch (\d+)/(\d+)", line)
             if epoch_match:
                 job.progress.current_epoch = int(epoch_match.group(1))
                 job.progress.total_epochs = int(epoch_match.group(2))
-                return
 
-            # 兼容 Keras 2 的 [====>...] 与 Keras 3 的 ━━━ Unicode 粗线进度条
+            # 兼容 Keras 2 的 [====>...] 与 Keras 3 的 ━━━ Unicode 粗线进度条。
+            # 每个 epoch 末尾的验证进度条（带 val_loss）步数是验证集比例，
+            # 比训练末步小：既不推进百分比，也不覆盖步数，否则面板的
+            # 「步数」会从 437/437 跳回 1/50、进度条回退（Issue #740）
             step_match = re.match(r"^\s*(\d+)/(\d+)\s+[\[━]", line)
-            if step_match:
+            is_validation_bar = step_match is not None and "val_loss" in line
+            if step_match is not None and not is_validation_bar:
                 job.progress.current_step = int(step_match.group(1))
                 job.progress.total_steps = int(step_match.group(2))
 
-            # Progress bars may contain multiple "loss:" keys;
-            # the last one is the current value.
+            # 只取独立的 "loss:" 键；"val_loss:" 末尾同样匹配 loss:，
+            # 否则验证 loss 会被当成训练 loss 显示
             loss_match = None
-            for m in re.finditer(r"loss: ([\d.]+(?:e[+-]?\d+)?)", line):
+            for m in re.finditer(r"(?<![a-z_])loss: ([\d.]+(?:e[+-]?\d+)?)", line):
                 loss_match = m
             if loss_match:
                 job.progress.loss = float(loss_match.group(1))
 
-            if job.progress.total_epochs > 0 and job.progress.total_steps > 0:
-                ce = job.progress.current_epoch
-                te = job.progress.total_epochs
-                cs = job.progress.current_step
-                ts = job.progress.total_steps
-                completed = (ce - 1) / te
-                current = (cs / ts) / te
-                job.progress.global_percent = (completed + current) * 100
+            if epoch_match and "-" not in line:
+                return  # Keras 的 "Epoch n/m" 单独行到此为止
+
+            ce = job.progress.current_epoch
+            te = job.progress.total_epochs
+            cs = job.progress.current_step
+            ts = job.progress.total_steps
+            if te <= 0:
+                return
+
+            if step_match is not None and not is_validation_bar and ts > 0:
+                job.progress.global_percent = ((ce - 1) / te + (cs / ts) / te) * 100
+            elif epoch_match is not None and "val_loss" in line:
+                # torch 行：无步数，按已完成 epoch 估算
+                job.progress.global_percent = max(
+                    job.progress.global_percent, (ce - 1) / te * 100)
         except Exception:
             pass
 

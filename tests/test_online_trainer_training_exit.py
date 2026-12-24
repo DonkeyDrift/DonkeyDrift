@@ -62,3 +62,21 @@ def test_remote_training_zero_exit_preserves_existing_text_behavior():
     trainer.run_remote_training("/remote/workspace/data.tar.gz", "pilot")
 
     trainer.ssh_client.channels[1].recv_exit_status.assert_called_once_with()
+
+
+def test_run_wraps_original_exception_and_cleans_up():
+    from donkeycar.management.train_online import OnlineTrainer
+
+    trainer = object.__new__(OnlineTrainer)
+    trainer._get_interactive_model_name = Mock(return_value="pilot")
+    original_error = ValueError("boom-original-upload-failed")
+    trainer.package_data = Mock(side_effect=original_error)
+    trainer.cleanup = Mock()
+    trainer._log = Mock()
+
+    with pytest.raises(RuntimeError, match="boom-original-upload-failed") as exc_info:
+        trainer.run(no_interactive=True)
+
+    assert exc_info.value.__cause__ is original_error
+    trainer.cleanup.assert_called_once_with(None)
+    assert any(call.kwargs.get("success") is False for call in trainer._log.call_args_list)

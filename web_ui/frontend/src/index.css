@@ -90,6 +90,21 @@
   outline-offset: 2px;
 }
 
+/* 焦点环只给键盘用户看（Issue #741）：鼠标/触控点击后焦点留在控件上，
+   但用户已经知道焦点在哪，外圈蓝框只是残留噪音。
+   - Chrome/Firefox：原生启发式对鼠标聚焦不匹配 :focus-visible，
+     下面这条兜底非文本控件的边角情况；
+   - Safari/WebKit：点击 <button> 同样匹配 :focus-visible，必须靠
+     html[data-input-modality="pointer"] 标记（main.tsx 在 pointerdown 时打、
+     keydown 时切回 keyboard）隐藏。
+   文本输入框不在此列：点击后光标位置需要焦点指示，且它们自带 ring 样式。 */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+html[data-input-modality='pointer'] :focus-visible:not(input):not(textarea):not(select):not([contenteditable='true']) {
+  outline: none;
+}
+
 /* 文本全局可选中可复制（用户需求：标题等所有内容都要能选择复制）；
    仅交互控件（按钮/链接/自定义可点元素/下拉/折叠头）保持不可选中，
    防止点击/拖拽时误出选区。拖拽面板（虚拟摇杆等）自带 select-none。 */
@@ -109,6 +124,23 @@ summary,
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* ---------- Select 下拉箭头位置（Issue #735） ----------
+ * 原生箭头贴着右边缘太靠边：去掉原生外观，用自定义 chevron 背景把箭头
+ * 往中心移（right 0.65rem），并预留右 padding 防止选中文字压住箭头。
+ * select[class] 提高特异性以覆盖组件上的 px-* 工具类；multiple/size>1
+ * 的列表型 select 本无箭头，排除在外。 */
+select:not([multiple]):not([size]) {
+  -webkit-appearance: none;
+  appearance: none;
+}
+select[class]:not([multiple]):not([size]) {
+  padding-right: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+  background-size: 1rem;
 }
 
 /* 移动端细节：去掉点击灰闪；链接/按钮跳过双击缩放延迟

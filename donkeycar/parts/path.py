@@ -124,16 +124,16 @@ class CsvThrottlePath(AbstractPath):
 
 class RosPath(AbstractPath):
     def __init__(self, min_dist=1.):
-        super().__init__(self, min_dist)
+        super().__init__(min_dist)
 
     def save(self, filename):
-        outfile = open(filename, 'wb')
-        pickle.dump(self.path, outfile)
+        with open(filename, 'wb') as outfile:
+            pickle.dump(self.path, outfile)
         return True
 
     def load(self, filename):
-        infile = open(filename, 'rb')
-        self.path = pickle.load(infile)
+        with open(filename, 'rb') as infile:
+            self.path = pickle.load(infile)
         self.recording = False
         return True
 
