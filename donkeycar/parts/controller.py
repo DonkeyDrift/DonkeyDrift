@@ -213,12 +213,13 @@ class PyGameJoystick(object):
         for i in range( self.joystick.get_numhats() ):
             hat = self.joystick.get_hat( i )
             horz, vert = hat
-            iBtn = self.joystick.get_numbuttons() + (i * 4)
+            hat_base = self.joystick.get_numbuttons() + (i * 4)
             states = (horz == -1, horz == 1, vert == -1, vert == 1)
-            for state in states:
+            for offset, state in enumerate(states):
+                iBtn = hat_base + offset
                 state = int(state)
                 if self.button_states[iBtn] != state:
-                    if not iBtn in self.button_names:
+                    if iBtn not in self.button_names:
                         logger.info(f"button: {iBtn}")
                         continue
                     button = self.button_names[iBtn]
@@ -226,8 +227,6 @@ class PyGameJoystick(object):
                     self.button_states[iBtn] = state
                     logging.info("button: %s state: %d" % (button, state))
                     #print("button: %s state: %d" % (button, state))
-
-                iBtn += 1
 
         return button, button_state, axis, axis_val
         
@@ -641,11 +640,15 @@ class PyGamePS4Joystick(PyGameJoystick):
             7 : 'R2',
             10 : 'L3',
             11 : 'R3',
-            14 : 'dpad_left',
-            15 : 'dpad_right',
-            16 : 'dpad_down',
-            17 : 'dpad_up',
         }
+        # D-pad 在 poll() 中使用 numbuttons 起的虚拟槽位（与 button_states 预留一致），
+        # 不写死 14..17，避免手柄物理按钮数不同导致方向错位或与物理按钮冲突。
+        if self.joystick.get_numhats() > 0:
+            hat0 = self.joystick.get_numbuttons()
+            self.button_names[hat0 + 0] = 'dpad_left'
+            self.button_names[hat0 + 1] = 'dpad_right'
+            self.button_names[hat0 + 2] = 'dpad_down'
+            self.button_names[hat0 + 3] = 'dpad_up'
 
 
 class XboxOneJoystick(Joystick):
