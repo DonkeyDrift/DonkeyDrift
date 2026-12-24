@@ -173,6 +173,46 @@ class TestClientAndOrigin:
             assert not launch_auth._host_is_self({"Host": host}), host
 
 
+class TestCrossPortOrigin:
+    """同主机跨端口（launcher :8090 → DD :8000）视为同源（issue #669）。"""
+
+    def test_same_host_cross_port_referer_is_clean(self, isolated_token):
+        assert launch_auth._origin_clean(
+            {"Host": "192.168.3.62:8000",
+             "Referer": "http://192.168.3.62:8090/launch/drive"})
+        assert not launch_auth._origin_clean(
+            {"Host": "192.168.3.62:8000",
+             "Referer": "http://evil.example:8000/"})
+
+    def test_cookie_passage_accepts_cross_port_referer(
+            self, isolated_token, monkeypatch):
+        monkeypatch.setenv(launch_auth.TOKEN_ENV, "tok-xyz")
+        monkeypatch.setattr(launch_auth, "_local_ips",
+                            lambda: frozenset({"192.168.3.62"}))
+        headers = {"Host": "192.168.3.62:8000",
+                   "Referer": "http://192.168.3.62:8090/",
+                   "Cookie": f"{launch_auth.COOKIE_NAME}=tok-xyz"}
+        assert launch_auth.is_authorized(headers, {}, REMOTE)
+
+    def test_different_host_same_port_still_denied(
+            self, isolated_token, monkeypatch):
+        monkeypatch.setenv(launch_auth.TOKEN_ENV, "tok-xyz")
+        monkeypatch.setattr(launch_auth, "_local_ips",
+                            lambda: frozenset({"192.168.3.62"}))
+        headers = {"Host": "192.168.3.62:8000",
+                   "Origin": "http://evil.example:8000",
+                   "Cookie": f"{launch_auth.COOKIE_NAME}=tok-xyz"}
+        assert not launch_auth.is_authorized(headers, {}, REMOTE)
+
+    def test_local_ips_covers_secondary_nic(self, monkeypatch):
+        monkeypatch.setattr(launch_auth, "_interface_ips",
+                            lambda: {"192.168.3.53", "192.168.3.62"})
+        monkeypatch.setitem(launch_auth._LOCAL_IP_CACHE, "ts", 0.0)
+        monkeypatch.setitem(launch_auth._LOCAL_IP_CACHE, "ips", frozenset())
+        ips = launch_auth._local_ips()
+        assert {"192.168.3.53", "192.168.3.62"} <= ips
+
+
 class TestTokenPassage:
     def test_explicit_token_paths(self, isolated_token, monkeypatch):
         monkeypatch.setenv(launch_auth.TOKEN_ENV, "tok-xyz")

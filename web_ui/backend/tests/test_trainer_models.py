@@ -1,4 +1,5 @@
 import io
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -17,6 +18,34 @@ def _build_client():
     app = FastAPI()
     app.include_router(trainer_router.router, prefix="/api/trainer")
     return TestClient(app)
+
+
+def test_list_models_newest_modified_first(tmp_path):
+    """Issue #744：按修改时间倒序，新训练的模型不被文件名字母序沉到底部。
+
+    覆盖文件、SavedModel 目录与子目录 .aidem 三类条目一起排序。
+    """
+    models_dir = tmp_path / "models"
+    sub = models_dir / "aimo_out"
+    sub.mkdir(parents=True)
+    (models_dir / "DKG-1.tflite").write_bytes(b"a")
+    (models_dir / "pilot_new.savedmodel").mkdir()
+    (sub / "pilot_qcs6490.ctx.bin.aidem").write_bytes(b"c")
+    # 字母序 D < aimo_out/ < p；时间序故意反过来：pilot_new 最新、aidem 次之、DKG 最旧
+    os.utime(models_dir / "DKG-1.tflite", (1_700_000_000, 1_700_000_000))
+    os.utime(sub / "pilot_qcs6490.ctx.bin.aidem", (1_700_000_100, 1_700_000_100))
+    os.utime(models_dir / "pilot_new.savedmodel", (1_700_000_200, 1_700_000_200))
+
+    with _build_client() as client:
+        resp = client.get("/api/trainer/models", params={"working_dir": str(tmp_path)})
+
+    assert resp.status_code == 200
+    names = [i["name"] for i in resp.json()["models"]]
+    assert names == [
+        "pilot_new.savedmodel",
+        "aimo_out/pilot_qcs6490.ctx.bin.aidem",
+        "DKG-1.tflite",
+    ]
 
 
 def test_import_model_writes_tflite_into_models_dir(tmp_path):

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { TubLibrary } from './TubLibrary';
@@ -79,6 +79,7 @@ describe('TubLibrary auto-select newest recording', () => {
     vi.mocked(getSessionRecords).mockResolvedValue(familyRecords);
     useStore.setState({
       tubPath: '/tmp/tub',
+      configPath: '',
       fields: ['cam/image_array', 'user/angle'],
       config: { DRIVE_LOOP_HZ: '60' } as never,
       activeSessionId: null,
@@ -94,7 +95,7 @@ describe('TubLibrary auto-select newest recording', () => {
     });
     // Frame counter renders the selected recording's frames
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 2/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(2);
     });
   });
 
@@ -108,6 +109,131 @@ describe('TubLibrary auto-select newest recording', () => {
       { _index: 3, _timestamp_ms: 1, _session_id: '26-08-16_1', 'cam/image_array': 'cam_3.jpg' },
       { _index: 4, _timestamp_ms: 2, _session_id: '26-08-16_1', 'cam/image_array': 'cam_4.jpg' },
     ]);
+  });
+
+  it('discovers new child tubs from the project data when an older tub path is restored', async () => {
+    const oldTubPath = '/home/x/mycar/data_sim_tune_c';
+    const newestTubPath = '/home/x/mycar/data/tub_2_26-12-04';
+    useStore.setState({ tubPath: oldTubPath, configPath: '/home/x/mycar' });
+    vi.mocked(listFamilyTubSessions).mockResolvedValue({
+      status: true,
+      path: '/home/x/mycar/data',
+      family_root: '/home/x/mycar',
+      sessions: [{ ...sessions[0], tub_path: newestTubPath, tub_name: 'tub_2_26-12-04' }],
+    });
+    vi.mocked(loadTub).mockResolvedValue({
+      path: newestTubPath,
+      records: [],
+      fields: [],
+      total_physical_records: 0,
+      deleted_indexes: [],
+    } as never);
+
+    render(<MemoryRouter><TubLibrary /></MemoryRouter>);
+
+    await waitFor(() => {
+      expect(listFamilyTubSessions).toHaveBeenCalledWith('/home/x/mycar/data');
+    });
+    expect(await screen.findByText('tub_2_26-12-04')).toBeInTheDocument();
+  });
+
+  it('merges the current tub family with the project data when configPath is missing', async () => {
+    const oldTubPath = '/home/x/mycar/data_sim_tune_c';
+    const newestTubPath = '/home/x/mycar/data/tub_2_26-12-04';
+    const oldSession = {
+      ...sessions[1],
+      start_time_ms: Date.parse('2026-08-21T18:05:51Z'),
+      end_time_ms: Date.parse('2026-08-21T18:06:06Z'),
+      tub_path: oldTubPath,
+      tub_name: 'data_sim_tune_c',
+    };
+    const newSession = {
+      ...sessions[0],
+      start_time_ms: Date.parse('2026-12-04T16:49:20Z'),
+      end_time_ms: Date.parse('2026-12-04T16:49:25Z'),
+      tub_path: newestTubPath,
+      tub_name: 'tub_2_26-12-04',
+    };
+    useStore.setState({ tubPath: oldTubPath, configPath: '' });
+    vi.mocked(listFamilyTubSessions).mockImplementation(((path: string) =>
+      Promise.resolve(
+        path === oldTubPath
+          ? { status: true, path, family_root: '/home/x/mycar', sessions: [oldSession] }
+          : { status: true, path, family_root: '/home/x/mycar', sessions: [newSession, oldSession] },
+      )) as never);
+    vi.mocked(loadTub).mockResolvedValue({
+      path: newestTubPath,
+      records: [],
+      fields: [],
+      total_physical_records: 0,
+      deleted_indexes: [],
+    } as never);
+
+    render(<MemoryRouter><TubLibrary /></MemoryRouter>);
+
+    await waitFor(() => {
+      expect(listFamilyTubSessions).toHaveBeenCalledWith(oldTubPath);
+      expect(listFamilyTubSessions).toHaveBeenCalledWith('/home/x/mycar/data');
+    });
+    expect(await screen.findByText('tub_2_26-12-04')).toBeInTheDocument();
+    expect(screen.getByText('data_sim_tune_c')).toBeInTheDocument();
+  });
+
+  it('keeps showing other family members when one discovery path fails', async () => {
+    const oldTubPath = '/home/x/mycar/data_sim_tune_c';
+    const newestTubPath = '/home/x/mycar/data/tub_2_26-12-04';
+    useStore.setState({ tubPath: oldTubPath, configPath: '' });
+    vi.mocked(listFamilyTubSessions).mockImplementation(((path: string) =>
+      path === oldTubPath
+        ? Promise.reject({ isAxiosError: true, response: { status: 404, data: { detail: 'Directory not found' } } })
+        : Promise.resolve({
+            status: true,
+            path,
+            family_root: '/home/x/mycar',
+            sessions: [{ ...sessions[0], tub_path: newestTubPath, tub_name: 'tub_2_26-12-04' }],
+          })) as never);
+    vi.mocked(loadTub).mockResolvedValue({
+      path: newestTubPath,
+      records: [],
+      fields: [],
+      total_physical_records: 0,
+      deleted_indexes: [],
+    } as never);
+
+    render(<MemoryRouter><TubLibrary /></MemoryRouter>);
+
+    expect(await screen.findByText('tub_2_26-12-04')).toBeInTheDocument();
+  });
+
+  it('dedupes the same session when current tub and project data both return it', async () => {
+    const currentTubPath = '/home/x/mycar/data/tub_2_26-12-04';
+    const session = {
+      ...sessions[0],
+      start_time_ms: Date.parse('2026-12-04T16:49:20Z'),
+      end_time_ms: Date.parse('2026-12-04T16:49:25Z'),
+      tub_path: currentTubPath,
+      tub_name: 'tub_2_26-12-04',
+    };
+    useStore.setState({ tubPath: currentTubPath, configPath: '' });
+    vi.mocked(listFamilyTubSessions).mockResolvedValue({
+      status: true,
+      path: currentTubPath,
+      family_root: '/home/x/mycar',
+      sessions: [session],
+    });
+    vi.mocked(loadTub).mockResolvedValue({
+      path: currentTubPath,
+      records: [],
+      fields: [],
+      total_physical_records: 0,
+      deleted_indexes: [],
+    } as never);
+
+    render(<MemoryRouter><TubLibrary /></MemoryRouter>);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('tub_2_26-12-04')).toHaveLength(1);
+    });
   });
 
   it('shows the select hint when no tub is loaded', () => {
@@ -208,7 +334,7 @@ describe('TubLibrary pin to top', () => {
     render(<MemoryRouter><TubLibrary /></MemoryRouter>);
 
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 2/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(2);
     });
 
     // Pin buttons appear in list order: first = newest, second = oldest
@@ -397,6 +523,11 @@ describe('TubLibrary wall-clock playback scheduling', () => {
   const decodeSpy = vi.fn();
 
   let rafQueue: FrameRequestCallback[];
+  // 虚拟墙钟：rAF 时间轴与 performance.now 同步——库→store 的帧同步按真实
+  // performance.now 做 ~30fps 节流，不桩的话泵帧期间全部挤在同一真实毫秒内，
+  // currentIndex 被节流卡住无法用于断言（#721 帧号标签移除后改断 store）
+  let virtualNow = 1000;
+  let nowSpy: { mockRestore: () => void } | null = null;
 
   class MockImage {
     onload: (() => void) | null = null;
@@ -426,6 +557,7 @@ describe('TubLibrary wall-clock playback scheduling', () => {
   }
 
   const pump = (t: number) => {
+    virtualNow = t;
     const cbs = rafQueue;
     rafQueue = [];
     cbs.forEach((cb) => cb(t));
@@ -437,6 +569,8 @@ describe('TubLibrary wall-clock playback scheduling', () => {
     readyUrls.clear();
     for (let i = 0; i < FRAME_COUNT; i += 1) readyUrls.add(frameUrl(i));
     rafQueue = [];
+    virtualNow = 1000;
+    nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => virtualNow);
     vi.stubGlobal('Image', MockImage);
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       rafQueue.push(cb);
@@ -466,15 +600,22 @@ describe('TubLibrary wall-clock playback scheduling', () => {
     });
   });
 
+  afterEach(() => {
+    nowSpy?.mockRestore();
+    nowSpy = null;
+  });
+
   it('skips a frame whose image is not ready instead of stalling playback', async () => {
     // 第 4 帧（index 3）永远加载不出来
     readyUrls.delete(frameUrl(3));
     render(<MemoryRouter><TubLibrary /></MemoryRouter>);
 
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 100/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(100);
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始播放' }));
+    act(() => {
+      useStore.getState().setTubPlaybackPlaying(true);
+    });
 
     // 墙钟推进 ~200ms（12 帧 @60Hz）
     for (let k = 0; k <= 12; k += 1) {
@@ -483,7 +624,7 @@ describe('TubLibrary wall-clock playback scheduling', () => {
 
     // 旧逻辑会冻在第 3 帧（index 2）；新逻辑跳过缺帧按墙钟推进到 ~12 帧
     await waitFor(() => {
-      expect(screen.getByText(/1[0-9] \/ 100/)).toBeInTheDocument();
+      expect(useStore.getState().currentIndex).toBeGreaterThanOrEqual(9);
     });
   });
 
@@ -491,9 +632,11 @@ describe('TubLibrary wall-clock playback scheduling', () => {
     render(<MemoryRouter><TubLibrary /></MemoryRouter>);
 
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 100/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(100);
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始播放' }));
+    act(() => {
+      useStore.getState().setTubPlaybackPlaying(true);
+    });
 
     // 先正常播 10 帧，然后时间突跳 5s（模拟切后台/网络卡死）
     for (let k = 0; k <= 10; k += 1) {
@@ -508,7 +651,9 @@ describe('TubLibrary wall-clock playback scheduling', () => {
 
     // 重新对表继续 1x 播放：进度仍在 ~13 帧附近，而不是跳到 ~310 帧
     await waitFor(() => {
-      expect(screen.getByText(/1[0-8] \/ 100/)).toBeInTheDocument();
+      const idx = useStore.getState().currentIndex;
+      expect(idx).toBeGreaterThanOrEqual(9);
+      expect(idx).toBeLessThanOrEqual(17);
     });
   });
 
@@ -516,9 +661,11 @@ describe('TubLibrary wall-clock playback scheduling', () => {
     render(<MemoryRouter><TubLibrary /></MemoryRouter>);
 
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 100/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(100);
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始播放' }));
+    act(() => {
+      useStore.getState().setTubPlaybackPlaying(true);
+    });
 
     // 播放启动即预取前 PREFETCH_AHEAD 帧，onload 后逐张 decode 预解码，
     // 让帧到期时 drawImage 不再触发主线程同步解码
@@ -555,17 +702,17 @@ describe('TubLibrary spacebar playback control', () => {
 
     // Wait for the selected session's records to load before pressing space
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 2/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(2);
     });
 
     fireEvent.keyDown(window, { code: 'Space' });
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '停止播放' })).toBeInTheDocument();
+      expect(useStore.getState().tubPlaybackPlaying).toBe(true);
     });
 
     fireEvent.keyDown(window, { code: 'Space' });
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '开始播放' })).toBeInTheDocument();
+      expect(useStore.getState().tubPlaybackPlaying).toBe(false);
     });
   });
 
@@ -577,12 +724,12 @@ describe('TubLibrary spacebar playback control', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 2/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(2);
     });
 
     fireEvent.keyDown(window, { code: 'Space' });
-    // Still showing the start label — space did not toggle playback
-    expect(screen.getByRole('button', { name: '开始播放' })).toBeInTheDocument();
+    // section 未激活：空格不切换回放标志
+    expect(useStore.getState().tubPlaybackPlaying).toBe(false);
   });
 });
 
@@ -638,7 +785,7 @@ describe('TubLibrary manual refresh', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 2/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(2);
     });
     expect(listFamilyTubSessions).toHaveBeenCalledTimes(1);
     expect(getSessionRecords).toHaveBeenCalledTimes(1);
@@ -797,14 +944,18 @@ describe('TubLibrary auto refresh', () => {
       });
       expect(listFamilyTubSessions).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(screen.getByRole('button', { name: '开始播放' }));
+      act(() => {
+      useStore.getState().setTubPlaybackPlaying(true);
+    });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(90_000);
       });
       // 播放中不轮询，避免打断回放
       expect(listFamilyTubSessions).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(screen.getByRole('button', { name: '停止播放' }));
+      act(() => {
+        useStore.getState().setTubPlaybackPlaying(false);
+      });
       // 选中录制新增了帧 → 播放结束后 30s 内的轮询静默重拉其帧
       vi.mocked(listFamilyTubSessions).mockResolvedValue({
         status: true,
@@ -826,7 +977,7 @@ describe('TubLibrary auto refresh', () => {
       });
       expect(listFamilyTubSessions).toHaveBeenCalledTimes(2);
       // 帧重拉后帧计数与量程更新（1 / 4）
-      expect(screen.getByText(/1 \/ 4/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(4);
     } finally {
       vi.useRealTimers();
     }
@@ -940,7 +1091,7 @@ describe('TubLibrary family aggregation', () => {
     expect(getSessionRecords).not.toHaveBeenCalledWith('/tmp/tub_2', '26-10-20_1');
     // 目标会话的帧已加载（1 / 3）
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 3/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(3);
     });
   });
 
@@ -1209,10 +1360,10 @@ describe('TubLibrary multi-select session filter', () => {
     expect(state.activeSessionRecords.map((r) => r['cam/image_array'])).toEqual([
       'cam_d0.jpg', 'cam_d1.jpg', 'cam_d2.jpg', 'cam_x0.jpg', 'cam_x1.jpg',
     ]);
-    expect(screen.getByText('跨 Tub 选择：编辑器为只读合并视图，编辑帧请切回单个 Tub')).toBeInTheDocument();
+    expect(screen.getByText('跨 Tub 选择：编辑器只读，编辑帧请切回单个 Tub')).toBeInTheDocument();
     // 播放器仍播合并序列（time-asc：B 3 帧 + A 2 帧 = 5 帧）
     await waitFor(() => {
-      expect(screen.getByText(/1 \/ 5/)).toBeInTheDocument();
+      expect(useStore.getState().activeSessionRecords.length).toBe(5);
     });
     // 合并帧按各自 tub 取图：__tubPath 标传到 getImageUrl（缓存 key=URL，URL 含 tubPath 不串图）
     await waitFor(() => {

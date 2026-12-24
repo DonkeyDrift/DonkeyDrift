@@ -349,20 +349,37 @@ class CalibrateCar(BaseCommand):
     def run(self, args):
         args = self.parse_args(args)
 
+        arduino_serial_owned = False
+        arduino_controller = None
         if args.arduino:
-            from donkeycar.parts.actuator import ArduinoFirmata
-
             if args.channel is None:
-                print("ERR>> --channel is required with --arduino (e.g. --channel 9)")
+                print("ERR>> --channel is required with --arduino (e.g. --channel 0)")
                 return
             try:
                 channel = int(args.channel)
             except ValueError:
                 print("ERR>> --channel must be an integer")
                 return
-            arduino_controller = ArduinoFirmata(servo_pin=channel)
-            print('init Arduino PWM on pin %d' % (channel))
-            input_prompt = "Enter a PWM setting to test ('q' for quit) (0-180): "
+            from donkeycar.parts.actuator import Arduino
+
+            try:
+                cfg = dk.load_config()
+            except Exception as e:
+                print(f"ERR>> 无法加载 config.py/myconfig.py: {e}")
+                return
+            steering_channel = getattr(cfg, 'STEERING_PWM_CHANNEL', 0)
+            throttle_channel = getattr(cfg, 'THROTTLE_PWM_CHANNEL', 1)
+            if channel not in (steering_channel, throttle_channel):
+                print(f"ERR>> --arduino --channel must be steering ({steering_channel}) or throttle ({throttle_channel})")
+                return
+            arduino_controller = Arduino(cfg)
+            arduino_serial_owned = True
+            print('init Arduino serial channel %d (%s) on %s' % (
+                channel,
+                'steering' if channel == steering_channel else 'throttle',
+                getattr(cfg, 'ARDUINO_SERIAL_PORT', '')))
+            print('WARN>> 请确认车辆 Park 锁定且车轮离地；校准值范围 -100..100（0 为中位），退出时自动回中位')
+            input_prompt = "Enter a PWM setting to test (-100..100, 0 for neutral, 'q' for quit): "
 
         elif args.pwm_pin is not None:
             from donkeycar.parts.actuator import PulseController
@@ -407,21 +424,36 @@ class CalibrateCar(BaseCommand):
             input_prompt = "Enter a PWM setting to test ('q' for quit) (0-1500): "
             print()
 
-        while True:
-            try:
-                val = input(input_prompt)
-                if val == 'q' or val == 'Q':
+        try:
+            while True:
+                try:
+                    val = input(input_prompt)
+                    if val == 'q' or val == 'Q':
+                        break
+                    pmw = int(val)
+                    if args.arduino:
+                        arduino_controller.set_pulse(channel, pmw)
+                    else:
+                        c.run(pmw)
+                except KeyboardInterrupt:
+                    print("\nKeyboardInterrupt received, exit.")
                     break
-                pmw = int(val)
-                if args.arduino == True:
-                    arduino_controller.set_pulse(channel, pmw)
-                else:
-                    c.run(pmw)
-            except KeyboardInterrupt:
-                print("\nKeyboardInterrupt received, exit.")
-                break
-            except Exception as ex:
-                print(f"Oops, {ex}")
+                except Exception as ex:
+                    print(f"Oops, {ex}")
+        finally:
+            if args.arduino and arduino_controller is not None:
+                from donkeycar.parts.actuator import Arduino
+                try:
+                    with Arduino.ard_lock:
+                        Arduino.ard_device.write(b"0:0\n")
+                except Exception as e:
+                    print(f"WARN>> 发送中性停车帧失败: {e}")
+                if arduino_serial_owned and Arduino.ard_device is not None:
+                    try:
+                        Arduino.ard_device.close()
+                    except Exception:
+                        pass
+                    Arduino.ard_device = None
 
 
 class MakeMovieShell(BaseCommand):
@@ -476,6 +508,7 @@ class ShowHistogram(BaseCommand):
                             help='name of record to create histogram')
         parser.add_argument('--out', default=None,
                             help='path where to save histogram end with .png')
+        parser.add_argument('--config', default='./config.py', help=HELP_CONFIG)
         parsed_args = parser.parse_args(args)
         return parsed_args
 

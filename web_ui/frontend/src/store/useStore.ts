@@ -94,6 +94,9 @@ interface AppState {
   isDragging: boolean;
   isPlaying: boolean;
   isLooping: boolean;
+  // TM 录制库回放标志（#721：播放控制移至 Tub 编辑器时间轴下方，库的播放循环
+  // 订阅此标志）。与 Pilot Arena 回放的 isPlaying 相互独立，不持久化
+  tubPlaybackPlaying: boolean;
   error: string | null;
   activeDrawer: 'loaders' | 'connectors' | null;
   // 配置自动加载每页面生命周期只尝试一次（ConfigLoader 随抽屉开关反复挂载，
@@ -127,6 +130,7 @@ interface AppState {
   setIsDragging: (isDragging: boolean) => void;
   setIsPlaying: (isPlaying: boolean) => void;
   setIsLooping: (isLooping: boolean) => void;
+  setTubPlaybackPlaying: (playing: boolean) => void;
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
   setActiveDrawer: (drawer: 'loaders' | 'connectors' | null) => void;
@@ -176,6 +180,7 @@ export const useStore = create<AppState>()(
       isDragging: false,
       isPlaying: false,
       isLooping: false,
+      tubPlaybackPlaying: false,
       error: null,
       activeDrawer: 'loaders' as 'loaders' | 'connectors' | null,
       configAutoLoadTried: false,
@@ -251,24 +256,35 @@ export const useStore = create<AppState>()(
           isPlaying: false,
         }),
       setTub: (path, records, fields, totalPhysicalRecords, deletedIndexes) =>
-        set({
-          tubPath: path,
-          loadedTubPath: path,
-          records,
-          originalRecords: records,
-          totalRecords: records.length,
-          tubTotalRecords: records.length,
-          totalPhysicalRecords: totalPhysicalRecords ?? records.length,
-          deletedIndexes: deletedIndexes ?? [],
-          fields,
-          currentIndex: records.length > 0 ? 0 : 0,
-          activeSessionId: null,
-          activeSessionRecords: [],
-          activeSessionIds: [],
-          activeSessionCrossTub: false,
-          error: null,
-          activeDrawer: null,
-          isPlaying: false,
+        set((state) => {
+          // 同 tub 刷新（含启动时自动恢复加载）保留会话挂接：库可能已先挂好
+          // 选中会话，后到的 setTub 若无差别清空，编辑器会掉回全局视图、
+          // 播放行误禁用（#721）；只有换 tub 才清空会话作用域。
+          // 各删除/AI 清理流程在 setTub 后本就会重写 activeSession，不受影响。
+          const sameTub = state.tubPath === path;
+          return {
+            tubPath: path,
+            loadedTubPath: path,
+            records,
+            originalRecords: records,
+            totalRecords: records.length,
+            tubTotalRecords: records.length,
+            totalPhysicalRecords: totalPhysicalRecords ?? records.length,
+            deletedIndexes: deletedIndexes ?? [],
+            fields,
+            currentIndex: 0,
+            ...(sameTub
+              ? {}
+              : {
+                  activeSessionId: null,
+                  activeSessionRecords: [],
+                  activeSessionIds: [],
+                  activeSessionCrossTub: false,
+                }),
+            error: null,
+            activeDrawer: null,
+            isPlaying: false,
+          };
         }),
       // 手动刷新 Tub：清空已加载标记并递增令牌，让 TubManagerPage 重新全量拉取
       requestTubRefresh: () =>
@@ -302,6 +318,7 @@ export const useStore = create<AppState>()(
         })),
       setIsDragging: (isDragging) => set({ isDragging }),
       setIsPlaying: (isPlaying) => set({ isPlaying }),
+      setTubPlaybackPlaying: (playing) => set({ tubPlaybackPlaying: playing }),
       setIsLooping: (isLooping) => set({ isLooping }),
       setLoading: (loading) => set({ isLoading: loading }),
       setError: (error) => {

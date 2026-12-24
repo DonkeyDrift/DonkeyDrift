@@ -2,8 +2,8 @@
 """一键找车（Find DKC）主机心跳上报核心——纯标准库，由常驻 launcher 调用。
 
 只要主机开机、launcher 服务（donkeydrifter-launcher.service）在跑，就周期性把
-本机局域网地址上报到 Cloudflare Pages Functions，网页
-https://find-dkc.pages.dev/ 打开即列出本机。去 token 公开上报，无需共享口令。
+本机局域网地址上报到 Cloudflare Pages Functions，固定网页
+https://lyt259.github.io/find-donkeycar/ 打开即列出本机。去 token 公开上报，无需共享口令。
 
 历史：上报原挂在 DD Web 后端（web_ui/backend，:8000）的 lifespan 上，但 DD Web
 按需启动，不开网页主机就从 Find DKC 消失；故迁到开机常驻的 launcher
@@ -30,8 +30,17 @@ logger = logging.getLogger(__name__)
 # 配置文件路径（与 connector 的 ~/.donkeycar_web_connector.json 命名惯例一致；
 # 与 DD Web 的 /api/findcar/config 接口读写同一份文件）
 CONFIG_PATH: Path = Path.home() / ".donkeycar_findcar.json"
-# 150s 一跳：网页在线窗口 5.5 分钟（容忍漏跳一次），写入量 576 次/天，
-# 与 ESP32 的 ~288 次/天 合计仍在 Cloudflare KV 免费层 1000 写/天 之内。
+DEFAULT_FINDCAR_URL = "https://find-dkc-eok.pages.dev"
+LEGACY_FINDCAR_URL = "https://find-dkc.pages.dev"
+
+
+def migrate_findcar_url(url: str) -> str:
+    """把旧 Pages 地址无损迁到当前 API，其它自定义地址保持原样。"""
+    value = str(url or "")
+    return DEFAULT_FINDCAR_URL if value.strip().rstrip("/") == LEGACY_FINDCAR_URL else value
+
+
+# 150s 一跳：网页在线窗口 5.5 分钟（容忍漏跳一次）。
 DEFAULT_INTERVAL_SECONDS = 150
 # 下线标记是尽力而为：超时短、失败只记日志，绝不在退出路径上卡住关停。
 OFFLINE_TIMEOUT_SECONDS = 3
@@ -41,10 +50,10 @@ DNS_RETRY_DELAY_SECONDS = 3
 # 缩短 DNS/网络抖动的恢复时间。
 RETRY_INTERVAL_SECONDS = 30
 # DoH 兜底解析端点：按 IP 直连（证书含 IP SAN），系统 DNS 失效时仍可解析。
-# 用阿里公共 DNS（223.5.5.5/223.6.6.6，dns-json 协议 /resolve 路径）——
-# Cloudflare 的 1.1.1.1/1.0.0.1 在家庭宽带下实测超时不可用（2026-09-20 实测）。
+# 用阿里公共 DNS（223.5.5.5/223.6.6.6，dns-json 协议 /resolve 路径）；
+# 1.1.1.1/1.0.0.1 在家庭宽带下实测超时不可用（2026-09-20 实测）。
 DOH_SERVERS = ("223.5.5.5", "223.6.6.6")
-# Cloudflare 会拦截 Python-urllib 默认 UA（403）；伪装成浏览器 UA 才能通过。
+# 使用浏览器兼容 UA，与 ESP32 上报请求保持一致。
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/152 Safari/537.36 DonkeyDrift-FindCar/1.0"
@@ -56,7 +65,7 @@ STATE_OFFLINE = "offline"
 
 @dataclass
 class FindCarConfig:
-    """findcar 配置：Pages Functions 上报地址与开关。"""
+    """findcar 配置：Find DKC API 上报地址与开关。"""
 
     url: str = ""
     enabled: bool = False
@@ -73,7 +82,7 @@ def load_config(path: Optional[Path] = None) -> FindCarConfig:
             if isinstance(data, dict):
                 # 旧配置可能残留 token 等已废弃字段，只取认识的字段即可
                 return FindCarConfig(
-                    url=str(data.get("url") or ""),
+                    url=migrate_findcar_url(str(data.get("url") or "")),
                     enabled=bool(data.get("enabled")),
                     interval_seconds=int(
                         data.get("interval_seconds") or DEFAULT_INTERVAL_SECONDS
@@ -136,7 +145,7 @@ def _detect_lan_ip() -> Optional[str]:
 
 
 def build_payload(port: int, state: str = STATE_ONLINE) -> dict:
-    """构造上报 body（与 Cloudflare Pages Functions 协议一致）。
+    """构造上报 body（与 Find DKC API 协议一致）。
 
     ``port`` 由调用方动态取值：DD Web 实例存活时为其实际监听端口（点 IP
     直达 DD 控制台），否则为 launcher 自身端口（点 IP 落到 launcher 菜单页）。
@@ -217,8 +226,7 @@ def _resolve_via_doh(hostname: str, timeout: int) -> Optional[str]:
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """直连指定 IP 的 HTTPS 连接：TCP 拨 IP，TLS SNI 与 Host 头保持原域名。
 
-    Cloudflare 是 anycast：系统 DNS 失效时按 DoH 解析出的 IP 直连，SNI 带上
-    原域名即可正确路由，证书校验也仍按原域名进行。
+    系统 DNS 失效时按 DoH 解析出的 IP 直连，TLS SNI 与证书校验仍使用原域名。
     """
 
     def __init__(self, sni_host: str, ip: str, timeout: int):
@@ -256,22 +264,15 @@ def _post_report_via_ip(parsed: urllib.parse.SplitResult, ip: str, body: bytes, 
         conn.close()
 
 
-def report_once(
-    cfg: FindCarConfig, port: int, state: str = STATE_ONLINE, timeout: int = 8
+def _report_body_once(
+    cfg: FindCarConfig, body: bytes, state: str, timeout: int = 8
 ) -> bool:
-    """通过 HTTPS POST 上报一次心跳；成功返回 True，异常返回 False。
-
-    在线心跳对 DNS 抖动有韧性：系统 DNS 解析失败时先隔几秒快重试一次，
-    仍失败则走 DoH 兜底解析 + 按 IP 直连（SNI/Host 保持原域名）再试——
-    「网络通、只是本机 DNS 坏」时心跳仍能送达。下线标记（state=offline）
-    保持尽力而为的单发，不在退出路径上拖延关停。
-    """
+    """通过 HTTPS POST 上报给定 JSON body，保留 DNS 快重试与 DoH 兜底。"""
     base = cfg.url.strip().rstrip("/")
     if not base:
-        logger.warning("findcar 心跳未上报：未配置 Pages Functions URL")
+        logger.warning("findcar 心跳未上报：未配置 Find DKC API URL")
         return False
     url = base + "/report"
-    body = json.dumps(build_payload(port, state), ensure_ascii=False).encode("utf-8")
 
     try:
         _post_report(url, body, timeout)
@@ -312,6 +313,19 @@ def report_once(
             "findcar 心跳 DoH 兜底直连失败（%s -> %s）", host, ip, exc_info=True
         )
         return False
+
+
+def report_once(
+    cfg: FindCarConfig, port: int, state: str = STATE_ONLINE, timeout: int = 8
+) -> bool:
+    """构造本机心跳并上报一次；成功返回 True，异常返回 False。"""
+    body = json.dumps(build_payload(port, state), ensure_ascii=False).encode("utf-8")
+    return _report_body_once(cfg, body, state, timeout)
+
+
+def forward_report(cfg: FindCarConfig, body: bytes, timeout: int = 8) -> bool:
+    """把 ESP32 的局域网中继 body 原样转发到 Find DKC API。"""
+    return _report_body_once(cfg, body, STATE_ONLINE, timeout)
 
 
 def report_offline(cfg: Optional[FindCarConfig] = None, port: int = 8090) -> bool:

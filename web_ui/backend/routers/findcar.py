@@ -1,4 +1,4 @@
-"""findcar 配置接口：网页里设置 Pages Functions 上报地址（去 token）。"""
+"""findcar 配置接口：网页里设置 Find DKC API 上报地址（去 token）。"""
 from typing import Optional
 
 from fastapi import APIRouter

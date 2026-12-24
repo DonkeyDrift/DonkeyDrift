@@ -42,6 +42,8 @@ class WebOnlineTrainer(OnlineTrainer):
         self._ssh_credentials = ssh_credentials
         # 最近一次发出的训练进度百分比（#490：loss-only 行沿用而非归零）
         self._last_global_percent = 0.0
+        # 最近一次进度条行的 (current_step, total_steps)，供 loss-only 行沿用
+        self._last_step: Optional[tuple] = None
         # 最近一条失败日志（_log(success=False) 的 message），run() 据此还原真实失败原因
         self._last_error: Optional[str] = None
         # 用户点「停止」时由 abort_remote() 置位：尚未进入训练命令的执行点
@@ -291,6 +293,7 @@ class WebOnlineTrainer(OnlineTrainer):
         # 最近一次计算的百分比：仅含 loss 的行没有步数信息，
         # 沿用该值而不是发 0 把前端进度条打回零（#490）
         self._last_global_percent = 0.0
+        self._last_step = None
 
         stdin, stdout, stderr = self.ssh_client.exec_command(self._remote_cmd(cmd), get_pty=True)
 
@@ -351,6 +354,16 @@ class WebOnlineTrainer(OnlineTrainer):
 
                         if "Finished training" in clean_line:
                             training_finished = True
+                            # 成功标记到达：最后一条进度条行可能停在任意 step，
+                            # 补发一次 100% 让面板与「已完成」一致（Issue #740）
+                            self._emit_progress(
+                                percent=100.0,
+                                current_epoch=self.current_epoch,
+                                total_epochs=self.total_epochs,
+                                current_step=(self._last_step or (0, 0))[1],
+                                total_steps=(self._last_step or (0, 0))[1],
+                                loss=None,
+                            )
 
                         is_progress_bar = _is_progress_bar_line(clean_line)
                         is_tf_noise = any(kw in clean_line for kw in tf_noise_keywords)
@@ -397,44 +410,91 @@ class WebOnlineTrainer(OnlineTrainer):
             raise RuntimeError("Remote training ended without success marker ('Finished training') — check the log lines above for the remote error")
 
     def _parse_training_output_web(self, line):
-        """Parse Keras output and emit progress events."""
+        """Parse Keras output and emit progress events.
+
+        兼容 Keras 2（``Epoch 1/100`` + ``[====>...]``）、Keras 3
+        （``Epoch 1/100`` + ``━━━``）与 torch 回退（小写 ``epoch 1/100``）。
+
+        百分比推进规则（Issue #740，与 trainer_engine._parse_line 同口径）：
+        - 只有**训练**进度条行（带步数、不带 val_loss）才按
+          ``(ce-1)/te + (cs/ts)/te`` 重算；
+        - 每个 epoch 末尾的**验证**进度条行（带 val_loss）只更新 loss，
+          不动百分比；
+        - 没有步数的行不重算；torch 行按已完成 epoch 数 ``(ce-1)/te`` 估算。
+        """
         try:
             line = _clean_line(line)
             if not line:
                 return
 
-            epoch_match = re.search(r"Epoch (\d+)/(\d+)", line)
+            # torch 回退打印 "epoch 1/100 - loss: x - val_loss: y"，整行同时
+            # 含 epoch 与 loss；Keras 的 Epoch 行单独一行
+            epoch_match = re.search(r"(?i)\bepoch (\d+)/(\d+)", line)
             if epoch_match:
                 self.current_epoch = int(epoch_match.group(1))
                 self.total_epochs = int(epoch_match.group(2))
                 self._emit(f"Epoch {self.current_epoch}/{self.total_epochs}")
-                return
+                if "-" not in line:
+                    return
 
             current_step = None
             total_steps = None
-            # 兼容 Keras 2 的 [====>...] 与 Keras 3 的 ━━━ Unicode 粗线进度条
+            # 兼容 Keras 2 的 [====>...] 与 Keras 3 的 ━━━ Unicode 粗线进度条。
+            # 每个 epoch 末尾的验证进度条（带 val_loss）步数是验证集比例，
+            # 比训练末步小：既不推进百分比，也不记入步数（Issue #740）
             step_match = re.match(r"^\s*(\d+)/(\d+)\s+[\[━]", line)
-            if step_match:
+            is_validation_bar = step_match is not None and "val_loss" in line
+            if step_match is not None and not is_validation_bar:
                 current_step = int(step_match.group(1))
                 total_steps = int(step_match.group(2))
+                # 记住最近一次步数：验证行/汇总行只带 loss，发布时沿用，
+                # 否则 current_step/total_steps 发 0 会把前端打回「正在初始化」
+                self._last_step = (current_step, total_steps)
 
-            # Progress bars may contain multiple "loss:" keys;
-            # the last one is the current value.
+            # 只取独立的 "loss:" 键；"val_loss:" 末尾同样匹配 loss:，
+            # 否则验证 loss 会被当成训练 loss 显示
             loss = None
-            for m in re.finditer(r"loss: ([\d.]+(?:e[+-]?\d+)?)", line):
+            for m in re.finditer(r"(?<![a-z_])loss: ([\d.]+(?:e[+-]?\d+)?)", line):
                 loss = float(m.group(1))
 
-            if self.total_epochs > 0 and current_step is not None and total_steps is not None:
-                completed_epochs_progress = (self.current_epoch - 1) / self.total_epochs
-                current_epoch_progress = (current_step / total_steps) / self.total_epochs
-                total_progress = (completed_epochs_progress + current_epoch_progress) * 100
+            te = self.total_epochs
+            if te <= 0:
+                return
+            last_step, last_total = self._last_step or (0, 0)
+
+            if step_match is not None and not is_validation_bar:
+                total_progress = ((self.current_epoch - 1) / te
+                                  + (current_step / total_steps) / te) * 100
                 self._last_global_percent = total_progress
                 self._emit_progress(
                     percent=total_progress,
                     current_epoch=self.current_epoch,
-                    total_epochs=self.total_epochs,
+                    total_epochs=te,
                     current_step=current_step,
                     total_steps=total_steps,
+                    loss=loss,
+                )
+            elif is_validation_bar:
+                # 验证进度条：只刷新 loss，百分比与步数沿用训练阶段
+                self._emit_progress(
+                    percent=self._last_global_percent,
+                    current_epoch=self.current_epoch,
+                    total_epochs=te,
+                    current_step=last_step,
+                    total_steps=last_total,
+                    loss=loss,
+                )
+            elif epoch_match is not None:
+                # torch 行：无步数，按已完成 epoch 估算，只进不退
+                self._last_global_percent = max(
+                    self._last_global_percent,
+                    (self.current_epoch - 1) / te * 100)
+                self._emit_progress(
+                    percent=self._last_global_percent,
+                    current_epoch=self.current_epoch,
+                    total_epochs=te,
+                    current_step=last_step,
+                    total_steps=last_total,
                     loss=loss,
                 )
             elif loss is not None:
@@ -442,9 +502,9 @@ class WebOnlineTrainer(OnlineTrainer):
                 self._emit_progress(
                     percent=self._last_global_percent,  # 无步数信息，沿用最近百分比
                     current_epoch=self.current_epoch,
-                    total_epochs=self.total_epochs,
-                    current_step=current_step or 0,
-                    total_steps=total_steps or 0,
+                    total_epochs=te,
+                    current_step=last_step,
+                    total_steps=last_total,
                     loss=loss,
                 )
         except Exception:

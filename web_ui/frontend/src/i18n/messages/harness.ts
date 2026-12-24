@@ -2,7 +2,7 @@
 export const harness: { zh: Record<string, string>; en: Record<string, string> } = {
   zh: {
     'harness.title': 'Harness 下载与一键更新',
-    'harness.subtitle': 'Codex / Claude / DeepSeek Harness / Z-Code 选择下载，CLI+桌面端联动更新',
+    'harness.subtitle': 'Codex / Claude / DeepSeek Harness / Z-Code 下载，CLI 与桌面端联动更新',
     'harness.cli': 'CLI',
     'harness.desktop': '桌面端',
     'harness.installed': '已安装',
@@ -40,7 +40,7 @@ export const harness: { zh: Record<string, string>; en: Record<string, string> }
     'harness.projectRestarting': '正在重启…',
     'harness.projectError': '更新失败，点按重试',
     'harness.projectConfirmTitle': '重启并安装 {version}？',
-    'harness.projectConfirmBody': '将切换到该版本并重建前端，后端会短暂离线。若直接重启设备，下次启动也会自动安装已暂存的更新。',
+    'harness.projectConfirmBody': '将切换到该版本并重建前端，后端短暂离线；重启设备后也会自动安装暂存的更新。',
     'harness.projectCancel': '取消',
     'harness.projectChannel': '项目更新来源',
     'harness.projectChannelHint': 'Stable 跟随 main 的正式 Release；Beta 跟随 Tony 的预发布。',
@@ -87,7 +87,7 @@ export const harness: { zh: Record<string, string>; en: Record<string, string> }
     'harness.projectRestarting': 'Restarting…',
     'harness.projectError': 'Update failed, tap to retry',
     'harness.projectConfirmTitle': 'Restart and install {version}?',
-    'harness.projectConfirmBody': 'The backend will switch to this release, rebuild the frontend, and briefly go offline. A device restart also applies any staged update on next launch.',
+    'harness.projectConfirmBody': 'The backend switches to this release, rebuilds the frontend, and goes briefly offline; a device restart also applies staged updates.',
     'harness.projectCancel': 'Cancel',
     'harness.projectChannel': 'Project update channel',
     'harness.projectChannelHint': 'Stable follows formal releases from main; Beta follows prereleases from Tony.',

@@ -160,32 +160,48 @@ describe('useTrainingJob 启动与恢复竞态', () => {
     expect(mockCreateLogStream).toHaveBeenCalledWith('new-job');
   });
 
-  it('旧 SSE 消息不得修改新任务', async () => {
+  it('旧 SSE 消息不得修改新任务（旧任务终态后同模式重启，残留消息被身份守卫拦截）', async () => {
     useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
     mockGetJobStatus.mockResolvedValue(runningStatus);
     const oldEs = fakeEventSource();
     mockCreateLogStream.mockReturnValue(oldEs as never);
-    renderHook(() => useTrainingJob());
+    const { result } = renderHook(() => useTrainingJob());
     await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
 
-    const newJob = {
-      ...useStore.getState().trainingJob!,
-      id: 'job2',
-      logs: [],
-    };
+    // 旧任务先到终态（产品语义：running 中不允许同模式重启）
     act(() => {
-      useStore.setState({ trainingJob: newJob, activeTraining: { id: 'job2', mode: 'local' } });
+      oldEs.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'status', status: 'completed' }),
+      }));
     });
+    await waitFor(() =>
+      expect(result.current.jobs.local?.status).toBe('completed')
+    );
+
+    // 同模式启动新任务：新连接建立
+    const newEs = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(newEs as never);
+    mockStartLocalTrain.mockResolvedValue({ job_id: 'job2' } as never);
+    await act(async () => {
+      await result.current.startLocal({
+        tub: '/tmp/tub', model: 'pilot', model_type: 'linear',
+      });
+    });
+    expect(result.current.jobs.local?.id).toBe('job2');
+
+    // 旧连接的残留消息不得污染新任务（连接身份守卫拦截）
     act(() => {
       oldEs.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'log', line: 'stale' }) }));
       oldEs.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'status', status: 'completed' }) }));
     });
 
-    expect(useStore.getState().trainingJob?.id).toBe('job2');
-    expect(useStore.getState().trainingJob?.logs).toEqual([]);
-    expect(useStore.getState().trainingJob?.status).toBe('running');
-    expect(oldEs.close).not.toHaveBeenCalled();
+    const job = result.current.jobs.local!;
+    expect(job.id).toBe('job2');
+    expect(job.logs).toEqual([]);
+    expect(job.status).toBe('running');
   });
+
+
 });
 
 describe('useTrainingJob SSE 连接生命周期（#488）', () => {
@@ -206,5 +222,99 @@ describe('useTrainingJob SSE 连接生命周期（#488）', () => {
     const { unmount } = renderHook(() => useTrainingJob());
     unmount();
     expect(mockCreateLogStream).not.toHaveBeenCalled();
+  });
+});
+
+describe('useTrainingJob 终态进度归位（Issue #740）', () => {
+  it('收到 completed 终态：进度强制 100%，步数/epoch 归位', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const es = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(es as never);
+    const { result } = renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    act(() => {
+      es.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'status',
+          status: 'completed',
+          progress: {
+            currentEpoch: 10, totalEpochs: 10,
+            currentStep: 20, totalSteps: 20,
+            loss: 0.5, globalPercent: 100,
+          },
+        }),
+      }));
+    });
+
+    const job = result.current.jobs.local!;
+    expect(job.status).toBe('completed');
+    expect(job.progress.globalPercent).toBe(100);
+    expect(job.progress.currentStep).toBe(20);
+    expect(job.progress.currentEpoch).toBe(10);
+  });
+
+  it('收到 completed 终态但消息不带 progress（旧后端）：前端兜底 100%', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const es = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(es as never);
+    const { result } = renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    act(() => {
+      es.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'status', status: 'completed' }),
+      }));
+    });
+
+    const job = result.current.jobs.local!;
+    expect(job.status).toBe('completed');
+    expect(job.progress.globalPercent).toBe(100);
+    // 沿用刷新恢复时已知的 epoch/step，而非归零
+    expect(job.progress.totalEpochs).toBe(10);
+    expect(job.progress.totalSteps).toBe(20);
+  });
+
+  it('收到 stopped 终态：进度保留最后值，不强制 100%', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const es = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(es as never);
+    const { result } = renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    act(() => {
+      es.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'status', status: 'stopped' }),
+      }));
+    });
+
+    const job = result.current.jobs.local!;
+    expect(job.status).toBe('stopped');
+    expect(job.progress.globalPercent).toBe(32.5);
+  });
+
+  it('实时 progress 事件 loss 为 null 时沿用上次 loss', async () => {
+    useStore.setState({ activeTraining: { id: 'job1', mode: 'local' } });
+    mockGetJobStatus.mockResolvedValue(runningStatus);
+    const es = fakeEventSource();
+    mockCreateLogStream.mockReturnValue(es as never);
+    const { result } = renderHook(() => useTrainingJob());
+    await waitFor(() => expect(mockCreateLogStream).toHaveBeenCalledWith('job1'));
+
+    act(() => {
+      es.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'progress',
+          data: { currentEpoch: 4, totalEpochs: 10, currentStep: 6, totalSteps: 20, loss: null, globalPercent: 35 },
+        }),
+      }));
+    });
+
+    const job = result.current.jobs.local!;
+    expect(job.progress.globalPercent).toBe(35);
+    expect(job.progress.loss).toBe(0.5);
   });
 });

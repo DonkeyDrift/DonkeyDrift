@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { AdvancedOptions } from './AdvancedOptions';
 
@@ -42,5 +42,26 @@ describe('AdvancedOptions', () => {
     );
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('advanced-options-content')).toBeVisible();
+  });
+});
+
+describe('AdvancedOptions onToggle 回调', () => {
+  it('点击切换时上报新的展开状态', () => {
+    const onToggle = vi.fn();
+    render(
+      <AdvancedOptions
+        icon={<span>icon</span>}
+        title="高级选项"
+        onToggle={onToggle}
+      >
+        <div>内容</div>
+      </AdvancedOptions>
+    );
+
+    const toggle = screen.getByRole('button', { name: /高级选项/ });
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenLastCalledWith(true);
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenLastCalledWith(false);
   });
 });

@@ -395,6 +395,8 @@ class TubHandler:
         self.path = os.path.expanduser(path)
 
     def get_tub_list(self, path):
+        if not os.path.isdir(path):
+            return []
         folders = next(os.walk(path))[1]
         return folders
 

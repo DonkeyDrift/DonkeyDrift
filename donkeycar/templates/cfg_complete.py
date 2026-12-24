@@ -229,8 +229,10 @@ SERVO_HBRIDGE_3PIN = {
 #
 # DRIVETRAIN_TYPE == "SERVO_HBRIDGE_PWM" (deprecated in favor of SERVO_HBRIDGE_2PIN)
 # - configures a steering servo and an HBridge in 2pin mode (2 pwm pins)
-# - Uses ServoBlaster library, which is NOT installed by default, so
-#   you will need to install it to make this work.
+# - Steering uses ServoBlaster library (STEERING_PIN is the ServoBlaster pin, NOT a PCA9685 channel),
+#   which is NOT installed by default, so you will need to install it to make this work.
+# - Steering pulse values use the ServoBlaster scale (100~200, midpoint ~150), independent of the
+#   PCA9685 STEERING_LEFT_PWM/STEERING_RIGHT_PWM values above.
 # - Servo takes a standard servo PWM pulse between 1 millisecond (fully reverse)
 #   and 2 milliseconds (full forward) with 1.5ms being neutral.
 # - the motor is controlled by two pwm pins,
@@ -244,11 +246,13 @@ SERVO_HBRIDGE_3PIN = {
 #   and glide to a stop.
 # - both pwms are full duty cycle (100% HIGH) to brake
 #
-HBRIDGE_PIN_FWD = 18       # provides forward duty cycle to motor
-HBRIDGE_PIN_BWD = 16       # provides reverse duty cycle to motor
-STEERING_CHANNEL = 0       # PCA 9685 channel for steering control
-STEERING_LEFT_PWM = 460    # pwm value for full left steering (use `donkey calibrate` to measure value for your car)
-STEERING_RIGHT_PWM = 290   # pwm value for full right steering (use `donkey calibrate` to measure value for your car)
+SERVO_HBRIDGE_PWM = {
+    "STEERING_PIN": 12,        # ServoBlaster pin for steering servo (not PCA9685 channel)
+    "STEERING_LEFT_PWM": 200,  # ServoBlaster pulse (100~200) for full left steering
+    "STEERING_RIGHT_PWM": 100, # ServoBlaster pulse (100~200) for full right steering
+    "HBRIDGE_PIN_FWD": 18,     # forward duty pin; int means RPI_GPIO.BOARD.<n>, or use full pin id string
+    "HBRIDGE_PIN_BWD": 16,     # reverse duty pin; int means RPI_GPIO.BOARD.<n>, or use full pin id string
+}
 
 #VESC controller, primarily need to change VESC_SERIAL_PORT  and VESC_MAX_SPEED_PERCENT
 VESC_MAX_SPEED_PERCENT =.2  # Max speed as a percent of the actual speed
@@ -621,12 +625,14 @@ AUTO_RECORD_ON_THROTTLE = True      #if true, we will record whenever throttle i
 # 退出时排空队列；False 回退同步写。
 TUB_ASYNC_WRITE = True
 
-CONTROLLER_TYPE = 'xbox'            #(ps3|ps4|xbox|pigpio_rc|nimbus|wiiu|F710|rc3|MM1|custom) custom will run the my_joystick.py controller written by the `donkey createjs` command
+CONTROLLER_TYPE = 'xbox'            #(ps3|ps4|xbox|pigpio_rc|nimbus|wiiu|F710|rc3|MM1|custom|mock) custom runs my_joystick.py; mock outputs fixed MOCK_JOYSTICK_* values
 USE_NETWORKED_JS = False            #should we listen for remote joystick control over the network?
 NETWORK_JS_SERVER_IP = None         #when listening for network joystick control, which ip is serving this information
 JOYSTICK_DEADZONE = 0.01            # when non zero, this is the smallest throttle before recording triggered.
 JOYSTICK_THROTTLE_DIR = -1.0         # use -1.0 to flip forward/backward, use 1.0 to use joystick's natural forward/backward
 JOYSTICK_DEVICE_FILE = "/dev/input/js0" # this is the unix file use to access the joystick.
+MOCK_JOYSTICK_STEERING = 0.0        # fixed steering (-1..1) used when CONTROLLER_TYPE == 'mock'
+MOCK_JOYSTICK_THROTTLE = 0.0        # fixed throttle (-1..1) used when CONTROLLER_TYPE == 'mock'
 
 #For the categorical model, this limits the upper bound of the learned throttle
 #it's very IMPORTANT that this value is matched from the training PC config.py and the robot.py

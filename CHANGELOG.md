@@ -1,3 +1,392 @@
+## 2026-12-24 (361)
+
+- fix(controller,script): 修复 pygame PS4 方向键索引错位/丢失与 `convert_to_tflite.py` docopt 短选项 `KeyError`（Issue #766）
+  - `scripts/convert_to_tflite.py`：`args['-o'] or args['--overwrite']` 中 `args['-o']` 在 docopt 里不是合法键（配对 `-o --overwrite` 只以长名 `'--overwrite'` 为键），导致每次运行必抛 `KeyError: '-o'`：改为 `overwrite = args['--overwrite']`。测试用真实 `runpy` + `docopt` 覆盖默认跳过已存在 `.tflite`、`-o`/`--overwrite` 均执行转换。
+  - `donkeycar/parts/controller.py`：`PyGameJoystick.poll` 方向键槽位从 `get_numbuttons()` 起算，但 `PyGamePS4Joystick.button_names` 把方向键写死 `14..17`，且未识别索引时 `continue` 跳过了循环末尾的 `iBtn += 1` 导致同一索引反复检查（实测 `numbuttons=16` 按 LEFT 报 `dpad_down`、UP/DOWN 丢失；`numbuttons=18` 四向全丢）。改为 `enumerate` 计算 `iBtn = hat_base + offset` 消除 `continue` 跳增量问题；`PyGamePS4Joystick.button_names` 移除写死 `14..17` 键，改为按实际 `get_numbuttons()`/`get_numhats()` 把首帽 4 个虚拟槽位映射到 `dpad_left/right/down/up`（键名不变，`button_states` 长度 `numbuttons + numhats*4` 恰好覆盖）。参数化测试覆盖 `numbuttons ∈ {14,16,18}` 的按下/松开/换向以及不与物理按钮槽位冲突。
+  - 仅改 `donkeycar/parts/controller.py`、`scripts/convert_to_tflite.py`、测试与本文件，不涉及 `web_ui/` 或浏览器可见后端，无需部署 Web 实例。
+
+## 2026-12-24 (360)
+
+- fix(cli,templates,datastore): 修复 tubhist 缺 `--config`、basic RC 误用 `RCReceiver`、TubHandler 缺目录守卫与 square 循环参数（Issue #761）
+  - `base.py` `ShowHistogram.parse_args` 补 `--config`（默认 `./config.py`，与其他命令一致）：此前 `donkey tubhist` 在 `run` 中访问未注册的 `args.config` 必抛 `AttributeError`（已实测复现）。补回归测试覆盖默认/指定配置、有效配置进入 `show_histogram`、缺配置优雅返回。
+  - `basic.py` `USE_RC` 与 `calibrate` 迁移到当前 `RCReceiver(cfg)`（`run(mode, recording)` 返回 `(steering, throttle, mode, is_action)`）：原先 6 处误传引脚号及不存在的 `invert/jitter/no_action` 参数并按 2 键 `outputs` 拆分 4 元组（把 `signals[1]` 错写到 `*_on`）；现改为单个 `RCReceiver(cfg)` 正确 4 输出接 `user/angle`/`user/throttle`/`user/mode`/`recording`，`drive` 中注册在 web `ctr` 之后避免被覆盖，并给 `tub_wiper` 加 `tub_writer` 存在保护；`cfg_basic.py` 补齐所需 6 个 `PIGPIO_*` 默认值。测试以假 `RCReceiver` 跑通 `basic.drive(USE_RC=True)` 与 `basic.calibrate`。
+  - `datastore.py` `TubHandler.get_tub_list` 在目录不存在时返回 `[]`（原 `next(os.walk(path))` 抛裸 `StopIteration` 使 `new_tub_writer` 无法为全新 `DATA_PATH` 建 tub）；补不存在目录 `get_tub_list`/`next_tub_number`/`create_tub_path`/`new_tub_writer` 实测测试。
+  - `square.py` `V.start` 改为 `rate_hz=getattr(cfg, 'DRIVE_LOOP_HZ', 50)`、`max_loop_count=getattr(cfg, 'MAX_LOOPS', None)`：原硬编码 `50`/`10000` 忽略 `cfg`，行驶 200 秒即强制停车。测试验证传入 `cfg` 指定值及 `MAX_LOOPS=None` 不被改写。
+  - 验证：本机串行目标回归全过（本批与 #760 合并后实测）；仅改 `donkeycar/` 与测试，不涉及 Web 前端或浏览器可见后端，无需部署 Web 实例。
+
+## 2026-12-24 (359)
+
+- fix(core,templates): 修复训练器异常掩盖、路径/编码器构造、mock/ServoBlaster/Arduino 链路与增强预览（Issue #753、#755、#759）
+  - `train_online.py` `OnlineTrainer.run` 异常分支 `RuntimeError(reason)` 使用未定义变量（ruff F821），改抛 `NameError` 掩盖原始错误：改为 `raise RuntimeError(str(e)) from e`，保留原始异常与 `__cause__`。
+  - `path.py` `RosPath.__init__` `super().__init__(self, min_dist)` 多传参数导致实例化必 `TypeError`：改为 `super().__init__(min_dist)`，`save`/`load` 用 `with` 管理文件句柄。
+  - `encoder.py` `AStarSpeed` 调用无参 `TeensyRCin(0)` 必 `TypeError`：改为 `TeensyRCin()`；并修复 `teensy.py` `TeensyRCin.__init__` 直接访问未导入的 `dk.parts.actuator`（Issue #759，全新进程单独使用必 `AttributeError`）改为局部显式 `from donkeycar.parts.actuator import Teensy`。
+  - `path_follow.py` `Sombrero` 导入从不存在的 `donkeydrifter.utils` 改为 `donkeydrifter.parts.sombrero`。
+  - `CONTROLLER_TYPE == 'mock'` 链路：`parts/controller.py` 新增用户输入 `MockController`（固定 `steering`/`throttle`，`run_threaded`/`run` 输出 `(steering, throttle, mode or 'user', bool(recording))`，含空 `update`/`shutdown`，不继承 `JoystickController`）；`complete.py` 外层控制器条件纳入 `CONTROLLER_TYPE == 'mock'`，`MOCK_JOYSTICK_*` 用 `getattr` 兜底，`frame_buffer` 访问加 `hasattr` 保护；`cfg_complete.py` 补 `MOCK_JOYSTICK_STEERING`/`MOCK_JOYSTICK_THROTTLE` 默认值与 `mock` 注释。
+  - `SERVO_HBRIDGE_PWM` 分支移除对已删 `Mini_HBridge_DC_Motor_PWM` 的引用，电机改用 `L298N_HBridge_2pin(pins.pwm_pin_by_id(...))`（int 引脚按 `RPI_GPIO.BOARD.<n>` 解析并兼容字符串 pin id）；`cfg_complete.py` 该段独立为 `SERVO_HBRIDGE_PWM` dict（ServoBlaster 引脚 `STEERING_PIN=12`、100~200 量程脉宽 200/100），不再覆盖全局 `STEERING_CHANNEL` 的 1，代码对旧平铺键保留 `getattr` 回退。
+  - `arduino_drive` / `calibrate --arduino` 迁移到 ESP32 串口 `Arduino(cfg)` 链路：`Arduino` 新增 `set_pulse(channel, pulse)`（0 转向/1 油门，钳制 [-100,100]，在 `ard_lock` 下按固件 `throttle:steering\n` 格式写串口）；`calibrate --arduino` 先校验 `--channel` 再加载配置/开串口，循环调用 `set_pulse`，退出（`q`/Ctrl+C/异常）`finally` 写中性 `0:0\n` 并关闭本次串口；`arduino_drive.py` 改用 `get_js_controller` + `Arduino`/`ArdPWMSteering`/`ArdPWMThrottle` + ×100 缩放与 `complete.py` 一致的 `V.add` 接线，`cfg_arduino_drive.py` 同步串口与 `-100..100` 量程默认键。
+  - `scripts/preview_augumentations.py` 移除已删 `Augmentations.crop/trapezoidal_mask` 引用，按当前 `ImageAugmentation`（`BRIGHTNESS`/`BLUR`）重写，模块 import 无副作用，支持 `--config`/`--camera`/`--image`，资源释放放入 `finally`。
+  - 测试：更新 `tests/test_template_management_audit.py` 旧 Arduino 断言为新契约；新增 `donkeycar/tests/test_encoder.py`、`tests/test_template_runtime_fixes.py`，扩充 `test_actuator.py`、`test_controller.py`、`test_path.py`、`test_online_trainer_training_exit.py`。相关目标集 99 passed / 2 skipped 与 5 passed / 1 skipped 全部通过；修改文件 ruff F821 全过（本批代码仅改 `donkeycar/`、`scripts/` 与测试，不涉及 Web 前端/浏览器可见后端，无需重启 Web 实例）。
+
+## 2026-12-24 (358)
+
+- fix(deps): `setup.cfg` 为 `aiortc` 增加版本范围 `>=1.15,<1.17`，解锁被上游 1.18.0 破坏的 CI（Issue #762）
+  - 起因：`aiortc 1.18.0`（2026-12-21 发布）改变 `Vp8Encoder._packetize` 签名并移除 `target_bitrate` setter；`setup.cfg` 裸写 `aiortc`，CI `pip install ".[dev]"` 新装 1.18.0 后全量 pytest 固定出现 4 个 `test_webrtc_encoder*` 失败（`test_webrtc_encoder.py` 3 个 `TypeError` + `test_webrtc_encoder_upstream_contract.py` 1 个契约断言失败），所有 PR 的 `linux-validation` 被卡红。
+  - 修复：`install_requires` 改为 `aiortc>=1.15,<1.17`，同时覆盖 `requirements-lock.txt` 锁定的 `1.15.0` 与本地 `.venv` 实测全过的 `1.16.0`，无需重生成 lock；CI 先装 `.[dev]` 再装后端未锁版本 `aiortc` 的 requirements（无 `--upgrade`，已满足不改写），无需改 `web_ui/`。
+  - 测试：`test_project_metadata.py` 新增 `test_aiortc_requirement_pins_upper_bound_compatible_with_lock`；本地 `aiortc 1.16.0` 下 `test_webrtc_encoder.py`、`test_webrtc_encoder_upstream_contract.py`、`test_project_metadata.py` 全部通过。仅改依赖声明与元数据测试，无需 Web 部署。
+
+## 2026-12-14 (357)
+
+- fix(trainer): 悬停 loss 曲线 fixed 预览 Portal 到 body，修正被 section 包含块整体偏移 (+92, +93) 的问题（Issue #749）
+  - #748 部署后车端 8005 真实 hover 复测：`style.left/top` 算得正确（456/453 = 卡片左缘 728 − 272 / 卡片顶），但 `getBoundingClientRect` 是 (548, 546)，预览右缘压进卡片约 80px。
+  - 根因：FlowPage 每个 `<section>` 带内联 `content-visibility: auto`（省渲染），它施加 layout containment，**成为 `position: fixed` 后代的包含块**；预览 DOM 在卡片子树内，`left/top` 被解释成相对 section 原点 (92, 93)。扫描 transform/filter/contain/will-change 都查不到，`offsetParent` 指向该 section 才定位到。
+  - 修正：fixed 预览改用 `createPortal(…, document.body)` 渲染，脱离 section；inline 回退保持原位。
+  - 测试：`ModelsList.test.tsx` 新增 1 例（伪造成宽屏几何 → fixed 预览的 `parentElement === document.body`、不在卡片内、left/top 数值正确）；前端全量 67 文件 563 例、`tsc` 与生产构建通过；车端 8005 真实 hover 复测 `style.left === rect.left`、`style.top === rect.top`。
+
+## 2026-12-14 (356)
+
+- fix(trainer): 悬停 loss 曲线落位修正——左栏障碍按内容底边判定，inline 回退改到列表下方消除闪烁死循环（Issue #746）
+  - #747 部署后真机（Chrome 1440×900）复测发现预览根本不出现：在页面里直接调用行的 `onMouseEnter` 并用 MutationObserver 记录，看到「预览插入 → 6ms 后移除 → 再触发 mouseenter」每 317ms 一次的循环。
+  - 根因 1：左栏是 grid item，`align-items: stretch` 把容器盒拉到与右栏同高（bottom 664），但其内容（高级选项折叠面板）只到 302；原实现拿容器盒底边当障碍物，永远判成「左侧被占满」，全部退回 inline。
+  - 根因 2：inline 预览放在列表**上方**，插入后列表整体下移，行离开光标触发 `onMouseLeave` → 预览移除 → 行回到光标下再触发 `onMouseEnter` → 死循环闪烁。
+  - 修正：新增 `leftColumnObstacleBottom()` 取左栏子元素的最低底边（无子元素才回退容器盒）；inline 预览改渲染在列表**下方**（行位置不变，卡片向下长高，不遮挡）。
+  - 测试：`ModelsList.test.tsx` 新增 2 例（拉伸容器但内容只到上方 → 仍钉左侧；inline 预览在列表之后的文档顺序），场景 2 改为通过子元素表达左栏展开；前端全量 67 文件 562 例、`tsc` 与生产构建通过；车端 8005 真实 hover 复测见下。
+
+## 2026-12-14 (355)
+
+- fix(trainer): 已训练模型悬停 loss 曲线不再跟随光标飘动，钉在卡片左侧空白处（Issue #746）
+  - 起因：悬停预览用 `onMouseMove` 把坐标实时更新为「光标 + 偏移」，飘来飘去并遮挡下方行与相邻区域。
+  - `ModelsList.tsx`：删除跟随逻辑，悬停 300ms 后只按卡片几何算一次位置（`computeHoverPlacement`）：优先钉在「已训练模型」卡片左侧（`卡片左缘 - 260 - 12`），训练页左栏（`[data-trainer-grid]` 首子元素）在该纵向范围有内容时下移到其底部以下；左侧空间不足（窄屏单列）、左栏展开占满或卡片太矮时，退回卡片内、列表上方渲染（推开列表，不遮挡）。页面滚动 / 窗口尺寸变化即隐藏。`TrainerPage.tsx` 两栏 grid 加 `data-trainer-grid`。点击 loss 徽章打开全屏 modal 的行为不变。
+  - 测试：`ModelsList.test.tsx` 新增 4 例（宽屏钉左侧 / 左栏侵入时下移 / 两种退回 inline 场景 / 滚动即隐藏）并在原悬停用例中断言「移动光标位置不变」；前端全量 67 文件 560 例、`tsc -b --noEmit` 与生产构建通过。
+
+## 2026-12-14 (354)
+
+- fix(trainer): 已训练模型 / 竞技场模型列表按修改时间倒序，新训练的模型排最上（Issue #744）
+  - 起因：12-13 22:33 车端训练出的 `pilot_1797167842841.tflite` 在「已训练模型」里"找不到"。模型实际已保存到 `/home/dkc/projects/mycar/models/`，接口也能返回，只是列表按文件名字母序（`sorted(os.listdir)`）把 `pilot_…` 排在第 4 行，用户截图里列表在可视区底边被截断，只露出 3 个旧模型。
+  - `routers/trainer.py list_models` 与 `routers/arena.py list_models`（竞技场「扫描模型」）：返回前按 `modified` 倒序，覆盖文件、`.savedmodel` 目录与子目录 `.aidem` 三类条目；前端不二次排序，Drive 页模型选择器同步受益。
+  - 测试：`test_trainer_models.py` 新增 1 例（三类条目字母序与时间序相反时按时间倒序）、`test_arena.py` 新增 1 例；后端全量 834 passed / 5 skipped。
+
+## 2026-12-14 (353)
+
+- fix(trainer): 训练进度条不准确——已完成仍停在 22%、刚开始就走一截、验证行回退、torch epoch 不识别（Issue #740）
+  - 根因（两条解析路径 `trainer_engine._parse_line`（车端）与 `web_online_trainer._parse_training_output_web`（本机/云端）同病）：(a) 成功收尾只改 status 不改进度，终态 `status` SSE 不带 progress → 「已完成 22%」；(b) 无步数的行用残留 step 重算百分比，`val_loss:` 被 `loss:` 正则命中当作训练 loss；(c) 每个 epoch 末尾的验证进度条（带 val_loss）步数是验证集比例，用它重算会让进度条从 50% 回退到 25%、步数从 437/437 跳回 1/50；(d) torch 回退打印小写 `epoch 1/100` 不被 `Epoch (\d+)` 识别，百分比永远 0%。
+  - 解析器统一规则：epoch 正则 `(?i)\bepoch` 大小写不敏感；只有**训练**进度条行（带步数、不带 val_loss）按 `(ce-1)/te + (cs/ts)/te` 推进百分比并更新步数；验证行只刷 loss；无步数行不重算；torch 行按已完成 epoch 数估算。loss 只取独立 `loss:` 键（`(?<![a-z_])` 排除 `val_loss`）。
+  - 收尾归位：`run_local` / `_pump_thread_queue` 成功时 `global_percent=100`、当前轮步数归位（保留真实 `current_epoch` 不伪造早停轮数），终态 `status` 消息附带最终 `progress`；`web_online_trainer` 检测到 `Finished training` 补发 100% 事件；loss-only 进度事件沿用上次步数与 loss，不再把前端打回「正在初始化」。
+  - 前端：`useTrainingJob` 终态 `completed` 强制 100%（后端附带 / 旧后端兜底），`progress` 事件 `loss:null` 沿用上次值；`ProgressPanel` completed 显示 100%，去掉 2% 最小宽度（0% 时条宽 0，避免「刚开始就走了一截」）。
+  - 全系统盘点：`SimCollectCard`（step/total 真实计数）与 `NpuConvertModal`（`[k/5]` 阶段进度）准确无需改；`FlowPage`/`TubEditor` 的 progress 是滚动指示器。
+  - 测试：后端新增 `test_trainer_progress.py` 13 例、`test_web_online_trainer_progress.py` 补 6 例；前端 `ProgressPanel.test.tsx` 补 3 例、`useTrainingJob.test.ts` 补 4 例；后端全量 832 passed、前端全量 67 文件 553 例、tsc 与生产构建通过。
+
+- fix(webui): 全站鼠标点击按钮后残留蓝色外圈焦点框（Issue #741）
+  - 根因：`index.css` 全局 `:focus-visible { outline: 2px solid var(--accent) }`；Safari/WebKit 下鼠标点击 `<button>` 同样匹配 `:focus-visible`，点完「开始训练」外圈蓝框一直残留。
+  - 保留键盘焦点环（`UI_DESIGN.md` §7），只隐藏鼠标/触控来源的：新增 `:focus:not(:focus-visible) { outline: none }`（Chrome/Firefox 兜底）+ `html[data-input-modality='pointer'] :focus-visible:not(input/textarea/select/[contenteditable]) { outline: none }`（覆盖 Safari）；`lib/inputModality.ts` 在 `pointerdown` 打 pointer 标记、无修饰键 `keydown` 切回 keyboard，`main.tsx` 安装。文本输入框不受影响（光标位置需要焦点指示）。
+  - 实测（内置浏览器，计算样式）：Tab 到按钮 `outline: solid 2px rgb(41,151,255)`；鼠标点按钮 `focusVisible=true` 但 `outline: none`；Tab 切回环恢复；鼠标点输入框仍有环。
+  - 测试：`inputModality.test.ts` 6 例、`focusRing.test.ts` CSS 契约 3 例。
+
+## 2026-12-14 (352)
+
+- feat(trainer): 默认模型名改为「日期.时间-来源」格式（Issue #739）
+  - 例：`2026.12.14-18:09:32-Mac`。`TrainerPage.tsx` 新增 `defaultModelName`/`resolveModelName`：本地时间 `YYYY.MM.DD-HH:mm:ss-来源`，来源按模式——本机=Mac、车端=Car、云端=Cloud。
+  - 三处接入：车端启动（原 `pilot_<毫秒时间戳>`）、本机与云端启动（原 conf 默认 `model`）；用户在高级选手填模型名优先；断点续训沿用历史名不受影响。
+  - 测试：TrainerPage 新增 3 例（车端默认/手填优先、本机默认）；前端全量 65 文件 540 例全过、tsc 通过。
+
+## 2026-12-13 (351)
+
+- fix(webui): 移除 DonkeyDrifter 顶栏与手机菜单中的 Find-DKC 入口与弹窗（Issue #736）
+  - 起因：顶栏 `Find-DKC` 弹窗挂在带 `backdrop-blur-xl` 的 `<header>` 内被裁切且点击页面空白处无法关闭；独立找车网页 `https://lyt259.github.io/find-donkeycar/` 已上线，用户确认直接删除页内 Find-DKC 入口。
+  - `web_ui/frontend/src/components/Layout.tsx`、`EnterButtons.tsx`：移除桌面顶栏与手机菜单中的 `<FindCarEntryLink />`（内嵌 `/console` Drifter Console 共享顶栏同步移除），清理未用导入。
+  - 删除 `web_ui/frontend/src/components/FindCarModal.tsx` 与 `FindCarModal.test.tsx`（共享 `Modal.tsx` 保留）；`services/api.ts` 移除仅被其调用的 `getConnectorLocalIps`（保留 `discoverConnectorConsoles` 与后端 `/api/connector/local_ips`）；`i18n/messages/common.ts` 移除对应中英各 7 条词条。
+  - 保留独立找车网页及后台主机心跳/中继；车端独立 Drifter Console 已核实无 Find-DKC 界面入口，无需改动固件。
+  - 测试：`EnterButtons.test.tsx` 改验 `DonkeyEntryLink` / `DrifterConsoleEntryLink` 弱化样式，`Layout.test.tsx` 新增桌面顶栏与手机菜单无 `Find-DKC` 断言；前端全量 65 文件 537 例通过、`tsc -b --noEmit` 与生产构建通过。
+
+## 2026-12-13 (350)
+
+- feat(trainer): 车端/本机并行训练 + 开始训练不自动展开高级选项 + 下拉箭头位置（Issue #735）
+  - **并行训练**：`useTrainingJob` 重构为 per-mode jobs——local / mypc / online 各自独立 job 与 SSE，可同时训练、各自停止、各自进度日志；`start*` 只拦截同模式重复启动（跨模式互不影响），保留在途防抖、卸载清理与 rehydrate 竞态守卫；刷新恢复仍基于 activeTraining（最后启动的任务），最近操作的 job 镜像到 store.trainingJob 保持向后兼容。
+  - **不自动展开**：移除 local 与 mypc 两处 `externalOpen={job?.status === 'running'}`——训练中高级选项不再强制弹出，完全由用户手动开合。
+  - **下拉箭头**：全局 `select`（非 multiple/size）改 `appearance:none` + 自定义 chevron 背景（`right 0.65rem`、预留 `pr`），箭头离右边缘更远；`select[class]` 特异性覆盖组件 px-* 工具类。
+  - 测试：TrainerPage 新增并行切换/不自动展开 2 例；useTrainingJob 竞态用例按 per-mode 架构重写 1 例；前端全量 66 文件 543 例全过、tsc 通过。
+
+## 2026-12-13 (349)
+
+- feat(findcar): 主机心跳迁移到 GitHub Pages 配套 Cloudflare Pages Functions API（Issue #725）
+  - `donkeycar/findcar.py`：新增当前 API 地址与旧 Pages 地址映射；launcher 每次读取旧配置都会自动迁到 `https://find-dkc-eok.pages.dev`，保留 enabled 与心跳间隔，无需用户手动改配置。
+  - `web_ui/backend/findcar.py`：Pydantic 配置读写同步旧地址迁移，POST 返回与落盘均使用新地址；现有 `/api/findcar/config` 契约保持不变。
+  - 保留 DNS 快重试、DoH + SNI 兜底、动态端口和下线标记；更新 launcher / 配置模块中的托管说明。
+  - `donkeycar/launcher/server.py`：新增 `POST /api/findcar/relay/report`，接收 ≤4 KiB 的 ESP32 JSON 并校验设备字段；`findcar.forward_report` 复用同一 HTTPS 转发与 DNS 韧性，车辆不再承担 TLS/HTTP 内存峰值（Issue #734）。
+  - 后端选型实测：Netlify 在电脑端可用，但 boardB v1.10.43 上报返回 -1 并触发 TASK_WDT，已回滚；API 统一改为固件历史已验证的 Cloudflare Pages Functions + KV（Issue #274）。
+  - 测试：核心与 launcher 43 例、Web 配置接口 10 例通过；旧地址迁移、中继保真/非法输入/超大 body 用例在修复前失败。Linux staged 验证 32 failed / 1441 passed / 18 skipped，失败 ID 集合与 origin/Tony 基线逐项一致（Keras 3 / gym / tubplot 环境项），零新增。部署实测在合并前补齐。
+
+## 2026-12-12 (348)
+
+- fix(webui): ESP32 离线时 Find-DKC 仍显示 DD 主机入口（Issue #732）
+  - 根因：空态条件只检查 `esp32Ips.length === 0`，即使本机 DD 地址已返回也直接隐藏整个结果区。
+  - `FindCarModal.tsx`：仅在 DD 与 ESP32 都为空时显示整体 not-found；ESP32 为空但 DD 在线时保留唯一主入口与 ESP32 区域。
+  - 测试：新增“ESP32 为空仍显示 DD 链接”用例，修复前失败、修复后通过；既有三网卡单主入口与全空态测试保持通过；前端全量测试与生产构建通过。
+
+## 2026-12-12 (347)
+
+- fix(webui): Find-DKC 同一主机只显示主用局域网入口——修复多网卡被画成三个 Donkey Drift（Issue #717）
+  - 根因：TONY007 同时有有线 `192.168.3.53`、Wi-Fi `192.168.3.62` 与 Tailscale `100.75.173.57`，`FindCarModal` 把 `/connector/local_ips` 返回的每条地址都作为一项显示。
+  - `web_ui/frontend/src/components/FindCarModal.tsx`：排除 Tailscale / ZeroTier / WireGuard / macOS 虚拟网卡，只展示首个普通局域网地址；后端完整网卡列表与其他调用方不受影响。
+  - 测试：新增三网卡真实数据回归用例，修复前因仍显示 Wi-Fi 地址而失败，修复后通过；前端全量测试、`tsc --noEmit` 与生产构建通过。
+## 2026-12-12 (346)
+
+- fix(trainer): probe 开发目录 venv 扫描去掉 -type f——venv 的 bin/python 是符号链接（uv/系统 venv 皆然），-type f 匹配不到，Mac 项目 venv 仍扫不出；去掉后按路径匹配（Issue #724 补充 2）
+  - 实测链：depth 5→8 后 Mac probe 仍回退系统 Python，查证 .venv/bin/python 为 symlink。
+
+## 2026-12-12 (345)
+
+- fix(trainer): probe 开发目录 venv 扫描深度 5→8——Mac 项目 venv（~/Projects/Donkey/Car/DonkeyDrift/.venv，路径深度 7）此前扫不到，实测修正后可按解释器择优自动选中带依赖的项目 venv（Issue #724 补充）
+  - TONY007 实测：Mac（192.168.3.41）probe 原回退到无依赖的 /usr/local/bin/python3（donkeycar fail）；修复后应命中项目 .venv 并 ok。
+
+## 2026-12-12 (344)
+
+- fix(trainer): 车载电脑训练 Keras 3 fit() 不接受 workers 参数（第三弹，Issue #727）
+  - `donkeycar/parts/keras.py`：fit 调用去掉 `workers=1, use_multiprocessing=False`（Keras 3 已移除这两个参数；Keras 2 中它们本就是默认值，行为不变）。
+  - 实测链：.keras 后缀修复后训练进入 fit() 再崩 `TypeError: unexpected keyword argument 'workers'`，本次修复后应进入训练循环。
+  - 测试：本机 Keras 2 下 test_keras + keras 后缀 12 例全过；TONY007 部署后实测。
+## 2026-12-12 (343)
+
+- fix(trainer): 车载电脑训练 Keras 3 ModelCheckpoint .keras 后缀崩溃（Issue #723）
+  - `donkeycar/pipeline/training.py`：新增 `_ensure_keras_suffix`，训练模型路径统一补 `.keras` 后缀（Keras 2/3 双兼容），保存/转换/读取全程同路径；TensorRT 分支对 `.keras` 同样先转 savedmodel。
+  - 实测根因：Keras 3 的 ModelCheckpoint 要求 filepath 以 `.keras` 结尾，否则 ValueError 退出码 1。
+
+- feat(trainer): 局域网主机训练环境自动修复（自愈）（Issue #724）
+  - **解释器择优增强**：`mypc_probe._discover_env_pythons` 新增开发目录项目 venv 扫描（~/Projects、~/projects、~/code 等 maxdepth 5 的 `*/.venv/bin/python`），探测时自动选中能 `import donkeycar` 的解释器并写回（此前 Mac 项目 .venv 不在候选，回退到无依赖的系统 Python）。
+  - **自动安装**：新增 `web_ui/backend/trainer_self_install.py` 与 `/api/trainer/mypc/self-install`——在目标电脑共享路径（remote_dir_base/DonkeyDrift/.venv）创建 venv 并 `pip install donkeydrifter[pc]`（PyPI 包，无需源码 checkout），幂等、失败回显明确原因。
+  - **前端闭环**：TrainerPage 环境检测失败且失败项为 python/donkeycar 类时，自动触发 self-install（按钮显示「环境自动修复中…」）→ 完成后自动重测 → 通过即开始训练（开始/续训共用 `ensureMyPcEnvReady`）；非环境类失败维持原行为。
+  - **失败原因可见性**：`trainer_engine` 失败原因并入最近日志尾部（run_local/run_aimo/online/mypc 全链路），UI 不再只显示「Exit code: 1」。
+  - 测试：新增 self_install 4 例、error_tail 3 例、probe venv 扫描 1 例、keras 后缀 3 例；TrainerPage 自愈 2 例；更新 installer 既有断言（前缀匹配）。后端 814 过、前端 539 过、tsc 通过。
+
+## 2026-12-12 (342)
+
+- fix(tub): TM 播放器区再精简——纯画面 + 播放控制移至编辑器时间轴下方（Issue #721）
+  - 用户反馈：库区「第 1 / 9733 帧」与编辑器「本录制 9733 帧」重复；转向/油门数值块删除；首条/末条/播放等控制挪到下方时间轴下面。
+  - `web_ui/frontend/src/store/useStore.ts`：新增 `tubPlaybackPlaying` 与 setter（TM 回放专用，区别于 Pilot Arena 的 isPlaying，不持久化）；**附带竞态修复**——`setTub` 仅在换 tub 时清空 activeSession（同 tub 刷新保留挂接）：启动自动恢复加载时库的会话挂接可能先于 setTub 完成，旧逻辑后到的 setTub 无差别清空会让编辑器掉回全局视图、播放行误禁用。
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：删除 RecordStats 数值块、帧号标签、播放按钮行与 jumpToFrame/statValue/formatStatValue（含相关图标导入），库区只剩纯视频；回放标志改订阅 store（空格键语义不变）；列表高度与视频区同高。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：新增 `TubPlaybackControls`（首/上一帧/播放/下一帧/尾），置于时间轴下方；按钮只读写 store（currentIndex 点击时按需读取、不订阅，避免回放期 ~30fps 全局帧同步触发重渲染）；可播放条件 = 已挂接会话且有帧。
+  - 测试：`TubLibrary.test.tsx` 播放相关用例改经 store 驱动与断言（墙钟组桩 `performance.now` 接入虚拟时间轴，解决帧同步 30ms 节流导致的断言失灵）。
+  - 验证：vitest（store/TubLibrary/TubEditor/playhead）68 passed；tsc + `npm run build` 通过。Playwright 实测：库区无数值块/帧号/播放按钮、播放行位于时间轴下方、Play→Stop 画面推进、停止冻结、首帧跳回、单屏装下无横向滚动；编辑器徽章恢复会话作用域（竞态修复生效）。
+
+## 2026-12-12 (341)
+
+- feat(trainer): 车载 Linux 电脑会话筛选/数据范围/训练日志折叠进独立高级选项区域（Issue #715）
+  - 车载电脑可见区域只剩 Tub 选择器与工作目录提示；模型配置/超参数、会话筛选、范围摘要、训练日志全部移入与局域网主机同款的独立 `AdvancedOptions` 折叠区（默认收起，训练中 externalOpen 自动展开）。
+  - `web_ui/frontend/src/components/trainer/LocalAdvancedFields.tsx`（新）：模型配置 + 超参数从 LocalConfigForm 卡片内折叠行迁出；`LocalConfigForm.tsx` 只剩 Tub 选择器。
+  - `web_ui/frontend/src/components/trainer/AdvancedOptions.tsx`：新增 `onToggle` 回调；`TrainerPage.tsx` local 分支接入——展开 = advancedEnabled（高级覆盖生效、写 myconfig.py），折叠 = 不生效（语义不变）；local 日志从外侧移入折叠区，online 保持外显。
+  - 测试：LocalConfigForm 测试重写（只剩 Tub）、LocalAdvancedFields 新增 3 例、TrainerPage local 测试先展开高级选项并新增独立折叠区 2 例、AdvancedOptions onToggle 1 例；前端全量 68 文件 542 例全过、tsc 通过。
+## 2026-12-12 (340)
+
+- fix(tub): TM 面板去重与排版精简——统一 AI 清理入口、行内操作悬停显示（Issue #714）
+  - 用户反馈可点击控件太多、两个 AI 入口（库「AI 一键清理」与编辑器「AI 一键筛选」）作用重复。
+  - 统一 AI 清理：保留库头部「AI 清理」（AiCleanModal，多 tub 批量清理，#373）作为唯一入口；移除编辑器「AI 一键筛选」按钮及其扫描/确认/高亮流程（#402）——`TubEditor.tsx` 删除 handleAiCleanScan/Confirm/Close、aiClean* 状态与图表高亮，删除 `TubEditorAiCleanModal.tsx` 与 `TubEditor.aiclean.test.tsx`/`TubEditorAiCleanModal.test.tsx`；`TubEditor.test.tsx` 跨 tub 只读断言改验撤销按钮禁用（AI 清理删除的软删帧仍可在编辑器按范围恢复）。
+  - `TubLibrary.tsx`：录制行内操作图标（未置顶行的置顶/下载/删除）与未勾选行的多选框 ≥lg 悬停或聚焦行才显示（group-hover/group-focus-within），已勾选与已置顶状态常显；移动端保持常显。
+  - 验证：vitest（TubLibrary/TubEditor/playhead）56 passed；tsc + `npm run build` 通过。Playwright 实测：TM 区 AI 按钮仅 1 个（AI Clean）、编辑器工具行无 AI Filter、行内图标默认 opacity 0 悬停后 1、单屏布局保持（1440×900 视频 268 + 图表 220、无横向滚动）。
+
+## 2026-12-12 (339)
+
+- refactor(webui): 顶栏删除「⋯」溢出菜单，Find-DKC 直接进主导航（布局调整，直接处理）
+  - `web_ui/frontend/src/components/Layout.tsx`：桌面导航移除 MoreHorizontal「⋯」菜单与 `moreMenuOpen` 状态；`FindCarEntryLink` 直接放入导航行（样式与流程锚点一致）。
+  - `web_ui/frontend/src/components/EnterButtons.tsx`：`FindCarEntryLink` 新增可选 `className`（默认仍为面板样式，导航行传行内样式）。
+  - `web_ui/frontend/src/i18n/messages/common.ts`：删除不再使用的 `common.nav.more`。
+  - 注意：lg 档（1024–1279px）原本收在「⋯」里的 Donkey / Drifter Console 入口随之消失（≥1280px 仍在导航行，手机端汉堡菜单不受影响）。
+  - 验证：前端全量 538 passed；`tsc --noEmit` 通过。
+
+## 2026-12-12 (338)
+
+- refactor(webui): 驾驶目标切换保存后自动重启驾驶——移除「已保存，需重启驾驶生效」与手动重启按钮（交互重构，直接处理）
+  - `web_ui/frontend/src/components/drive/DriveTargetCard.tsx`：保存成功（目标切换 / 点选模拟器 IP / 手动输入 / 改预览模式）后经 600ms 防抖自动调用 `restartDriving()`（连续保存合并为一次重启），无需手动点「重启驾驶生效」；重启中显示「正在重启驾驶…」，成功后显示「驾驶进程已重启，等待车端上线…」，失败仍给 /donkey 降级链接。
+  - `web_ui/frontend/src/i18n/messages/drive.ts`：新增 `drive.targetAutoRestarting`；删除 `drive.targetSavedNeedRestart` 与 `drive.targetRestartButton`。
+  - 测试：`DriveTargetCard.test.tsx` 断言改为「保存后自动调用 restartDriving、无手动重启按钮」。
+  - 验证：前端全量 538 passed；`tsc --noEmit` 通过。
+
+## 2026-12-11 (337)
+
+- feat(webui): 驾驶目标选择器新增第三项「第三视角漂移」——选中显示漂移卡
+  - `web_ui/frontend/src/components/drive/DriveTargetCard.tsx`：分段选择器由「真车 | 模拟器」扩为「真车 | 模拟器 | 第三视角漂移」；新增 `backendTarget` prop 区分后端实际目标与 drift 视图。已是真车目标时选漂移仅切换 UI 显示漂移卡（不改配置、无需重启）；模拟器目标下选漂移按真车保存（DONKEY_GYM=false）并待重启。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：`manualTarget` 支持 `drift`；漂移卡改为仅 drift 选项显示（此前真车目标下常显）；撤销 #332 的并排布局，恢复目标工具条整行 + 卡片整行的上下结构。
+  - `web_ui/frontend/src/i18n/messages/drive.ts`：新增 `drive.targetDrift`（第三视角漂移 / Overhead Drift）；副标题改为「真车 / 模拟器 / 第三视角漂移」。
+  - 测试：`DriveTargetCard.test.tsx` 新增 3 例（三项渲染 / 真车下选漂移不保存不重启 / 模拟器下选漂移按真车保存待重启）。
+  - 验证：前端全量 536 passed；`tsc --noEmit` 通过；GitHub CI 全绿；Linux 验证（--commit）34 failed 均为既有失败（Keras 3 / gym is_connected / tubplot 环境项），零新增。
+
+## 2026-12-11 (336)
+
+- fix(webui): Drive 页摄像头区域适配屏幕高度——画面高度随视口走、最多占屏高 70%（Issue #708）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：非全屏 `maxHeight: 70vh`——画面高度不再随列宽无限放大（此前 906 宽 → 680 高超屏）；高度受限时 DrivePage 改传 `objectFit: contain`，内容完整显示、不裁切不变形；全屏分支不变。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：VideoStream objectFit 非全屏 contain、全屏 cover。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：新增 70vh 钳制断言。
+  - 验证：前端 67 files / 534 tests 全绿；tsc 与生产构建通过；浏览器实测（1200×756 视口）画面高 529px = 屏高 70%、objectFit contain、曲线浮层仍叠加画面内。
+
+## 2026-12-11 (335)
+
+- feat(trainer): 局域网主机用户名输入框改为条件显示——一键获取「无法自动获取用户名」时才出现（Issue #707）
+  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：minimal 卡片默认仍只显示「密码 + 一键获取 + 目标摘要」；新增 `showUserInput` 状态，一键获取走「无法自动获取用户名」分支时显示用户名输入框（手填后可再点一键获取验证，或直接开始训练经环境检测记住）；每次一键获取开头重置为隐藏。
+  - `web_ui/frontend/src/i18n/messages/trainer.ts`：`autoFillNoUser` 文案衔接输入框（「请在下方用户名框手填……」）。
+  - 测试：`RemoteConfigForm.test.tsx` 默认无用户名框断言 + 「获取失败出现输入框可编辑」+「命中连接记忆不出现」3 例重写；前端全量 67 文件 534 例全过。
+
+## 2026-12-11 (335)
+
+- fix(webui): Drive 页画面左右拉满与下方区域对齐 + 曲线保持叠加画面上（Issue #703）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：再次去掉 640 宽度上限（宽度随容器拉伸，fullscreen 分支撑满调用方容器不变）；比例跟随流固有宽高比。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：画面包装层去掉 `max-w-[640px]` 恢复 `w-full`，曲线浮层随画面铺满视频列；曲线恒叠加（#690 行为）保持不变。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：宽度断言改为随容器拉伸。
+  - 验证：前端 67 files / 533 tests 全绿；tsc 与生产构建通过；浏览器实测（1200px 视口）画面 906px 铺满视频列、左缘与 Tub Manager 对齐，曲线浮层 882px 叠加在画面内、无下置面板。
+
+## 2026-12-11 (337)
+
+- fix(tub): TM 融合面板精简与视频加高——去重复控件、摄像头画面按视口比例加高（Issue #709）
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：删除播放器帧拖动条（与 Tub 编辑器时间轴重复，编辑器时间轴双向联动可拖帧）；删除播放行 Refresh 图标（与库头部 Refresh 重复）与 Delete 按钮（与列表行删除图标重复），播放行只剩 首/上一帧/播放/下一帧/尾 五键；视频区 ≥lg 由弹性改为固定视口比例高度 `clamp(200px,30vh,400px)`（用户反馈画面太矮），编辑器图表吃剩余高度；库头部/内容 padding 收敛为 p-4；列表高度与视频区同高。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：工具行与内容 padding 收敛（px-4/pt-3、CardContent p-4），让出高度给图表。
+  - 验证：vitest 5 件套 61 passed；tsc + `npm run build` 通过。Playwright（系统 Chrome + 演示数据 3 场×150 帧）：1440×900 视频 268px + 图表 220px（原 215/166），1366×768 视频 228px + 图表 128px（原 149/76），两档单屏装下、无横向滚动；库区 range 控件为 0、播放行 5 键；编辑器时间轴拖到 80 帧 → 库联动到 Frame 81。
+
+## 2026-12-11 (336)
+
+- fix(tub): TM 录制库与 Tub 编辑器上下融合为同一面板、高度随视口自适应——单屏完整可见（Issue #678）
+  - 用户反馈：上一版（PR #683）左右分栏不符合需求（要上下排列），且只部署了 Mac 本机、漏了车端入口；本版改为上下融合并两端部署。
+  - `web_ui/frontend/src/pages/TubManagerPage.tsx`：两张卡片合并为一个共享 `Card`，≥lg 高度 `calc(100vh-11rem)`——上为录制库（列表+播放器）、下为 Tub 编辑器，两区弹性分配、内部滚动；<lg 自然高度堆叠。
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：去掉独立 Card 外壳融入共享面板；视频区 ≥lg 吃剩余高度、按帧比例反推宽度；统计/进度/播放控制 ≥lg 合并为一行（统计块 60→44px）；列表高度由面板分配、内部滚动。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：去掉独立 Card 外壳；标题与工具合并为一行（与录制库以分隔线相隔）；图表 ≥lg `min-h-0` 弹性、<lg 保持 40vh。
+  - 验证：vitest 5 件套 61 passed；tsc + `npm run build` 通过。Playwright（系统 Chrome + 演示数据 3 场×150 帧）实测：1440×900 / 1366×768 / 1280×800 下 TM 整段底部 ≤ 视口、上下排列、无横向滚动、视频帧与曲线正常渲染；390px 手机端无横向溢出。
+
+## 2026-12-11 (334)
+
+- feat(trainer): 局域网主机可见卡片加回用户名输入框——自动获取失败时可直接手填（Issue #701）
+  - 背景：设备名推导不出用户名（如 Mac 改名成「MacBook Pro (2)」）时一键获取无法验证，用户手填用户名却要展开「高级选项」很不顺。
+  - `web_ui/frontend/src/components/trainer/RemoteConfigForm.tsx`：minimal 形态（局域网主机可见卡片）在目标摘要下方渲染用户名输入框（始终可编辑）；主机 IP 仍为只读摘要。自动获取/连接记忆命中时仍自动填入用户名，失败时用户直接在卡片上手填，随后「开始训练」经环境检测验证并记住（#692 含密码与设备身份）。
+  - 测试：`RemoteConfigForm.test.tsx` 更新 minimal 断言（1 个文本输入 = 用户名）并新增「编辑触发 onUserChange」用例；前端全量 67 文件 533 例全过、tsc 通过。
+
+## 2026-12-10 (333)
+
+- fix(trainer): 车载电脑训练「Exit code: 1」——训练子进程被 editable 劫持加载旧代码 + Keras 3 无 `input_names` 崩溃（Issue #696）
+  - **根因①（editable 劫持）**：8000 后端跑在 `hostip-wifi-deploy` worktree，但 `run_local` 起的子进程 `import donkeycar` 被 `.venv` 的 editable install 解析到 TONY007 **主 checkout**（实测 `donkeycar.__file__` 即主 checkout，旧代码且带他人未提交改动）。
+  - **根因②（Keras 3 不兼容）**：TONY007 venv 是 Keras 3，`Functional` 无 `input_names`——实测 `KerasLinear()` 构造即抛 `AttributeError`，训练子进程 exit 1。
+  - **修复①**：`web_ui/backend/trainer_engine.py` 新增 `_training_subprocess_env()`——训练/转换子进程显式把后端代码树的 repo 根前置到 `PYTHONPATH`（与 Linux 验证门禁同款口径），`run_local` / `run_aimo_convert` 两处 `create_subprocess_exec` 均传入；后端与子进程从此跑同一份代码。
+  - **修复②**：`donkeycar/parts/interpreter.py` 新增 `_model_input_names` / `_model_output_names`（Keras 2 用 `input_names`/`output_names`，Keras 3 回退 `inputs`/`outputs` 的 KerasTensor `.name`，无名用序号兜底），`KerasInterpreter.set_model` 与 TensorRT 加载路径改走兼容 helper。
+  - 测试：新增 `donkeycar/tests/test_interpreter_keras3_compat.py`（6 例，fake Keras 3/2 模型两种形态）与 `web_ui/backend/tests/test_trainer_subprocess_env.py`（3 例）；后端全量 806 passed / 5 skipped；本机 Keras 2 下 test_keras 9 例回归全过；Linux 验证 staged 结果见下。
+
+## 2026-12-10 (332)
+
+- feat(trainer): 局域网主机连接记录保存密码，目标电脑换 IP 后仍自动填充（Issue #692）
+  - `web_ui/backend/mypc_history.py`：历史记录新增 `password` 与 `identity`（mDNS 反解主机名）字段，save/load 均保留；upsert 先按 host 键匹配，host 未命中时按 identity 匹配旧记录原地更新（换 IP 后密码/python_path/remote_dir_base 随身份迁移），空密码/空身份保留旧值；`mypc_known_hosts.json` 在 .gitignore 中、属凭据例外不跨机复制。
+  - `web_ui/backend/routers/trainer.py`：三个保存点（probe SSH 成功 / client-info 用户名验证通过 / 开始与续训 `_remember_mypc_host`）均带 password 与 identity 入库；`_remember_mypc_host` 转 async，反解走 `asyncio.to_thread` 不阻塞事件循环。
+  - 前端：`RemoteConfigForm` 一键获取匹配优先级改为「设备身份（主机名）> IP 精确 > 22 端口可达」，命中记录连密码一起填，含密码时显示新文案 `autoFillFromHistoryWithPassword`（旧记录无密码仍提示手填）；`TrainerPage` 打开页面时若 client-info 主机名命中记录身份，同样连密码自动填充（回环访问跳过身份匹配，回退可达记录）。
+  - 测试：`test_trainer_mypc_history.py` 将「绝不存密码」红线改写为「保存/加载密码 + 身份迁移保留密码 + 空密码保留旧值」4 例，endpoint/route 断言同步更新；`test_trainer_mypc_clientinfo.py` 更新 remember 调用断言；前端 `RemoteConfigForm.test.tsx` +2 例、`TrainerPage.test.tsx` +3 例。后端 803 过、前端 532 过；Linux 验证（staged）失败集与基线一致（零新增）。
+
+- refactor(webui): 第三视角漂移卡移到真车/模拟器选择框右边——宽屏并排（布局调整，直接处理）
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：`DriveTargetCard` 与 `DriftCard` 由上下堆叠改为宽屏（xl）2:3 分栏并排（漂移卡在右、留宽给相机接入表单），窄屏保持堆叠；模拟器目标不显示漂移卡时工具条独占整行；手柄桥卡仍为下方整行。
+  - 验证：`DriftCard`/`DriveTargetCard` 测试 35 passed；`tsc --noEmit` 通过。
+
+- fix(webui): Drive 页回退曲线叠加布局——画面恢复 640 钳制、曲线恒叠加画面上（Issue #690）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：回退 #675——恢复 `DRIVE_VIDEO_MAX_WIDTH_PX` 与「按流原生像素」宽度上限（实车 320 源显示 640，不再铺满视频列）。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：曲线恒叠加在画面上（删除宽屏下置面板分支与 `CURVE_OVERLAY_MAX_W`）；曲线浮层与全屏按钮重新锚定 640 画面包装层（`max-w-[640px] mx-auto`），不再伸进两侧黑边；图例保持视频下方。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：恢复宽度钳制断言（320~640 / 原生像素 1280）。
+- fix(webui): Trainer 本机标签全角括号改半角「本机 (Mac)」（Issue #691）
+  - `web_ui/frontend/src/i18n/messages/trainer.ts` / `ModeTabs.tsx`：`本机（{os}）` → `本机 ({os})`，注释与测试断言同步。
+- 验证：前端 67 files / 527 tests 全绿；tsc 与生产构建通过；浏览器实测（1200px 视口）画面 640×480 居中、曲线浮层 616px 锚定画面内、标签显示「This PC (Mac)」。
+
+## 2026-12-10 (330)
+
+- fix(web): 移除 DD 顶栏与 Donkey 菜单的 AI 工具入口——Kimi Code Web / ZCode / DeepSeek Harness（Issue #668）
+  - `web_ui/frontend/src/components/Layout.tsx`：桌面顶栏「⋯」溢出菜单与手机汉堡菜单移除 KimiCodeWebEntryLink / ZCodeEntryLink / DshEntryLink，仅保留 Donkey / Drifter Console / FindCar 入口；相关注释同步更新。
+  - `web_ui/frontend/src/components/EnterButtons.tsx`：删除三个入口组件、ZCode 远控链接逻辑（localStorage 凭证读写、链接归一化、行内录入表单、点击去抖）与 launcher 启动 hook；`web_ui/frontend/src/services/api.ts` 删除仅这三入口使用的 launchKimiCodeWeb / launchDsh / launchZcode / launchZcodeRemote / fetchZcodeRemoteLink 与相关类型；`i18n/messages/common.ts` 对应文案一并清理。
+  - `donkeycar/launcher/server.py`：Donkey 菜单（:8090）删除 11 号 Kimi Code Web 与 12 号 DeepSeek Harness 整项——menuItems、ddHidden 渲染守卫、selectItem 接线、页面内 launchKimiCodeWeb/launchDshWeb JS、overlay 文案与「数字键 1-12」帮助说明全部移除（编号 1-10 不递补）；6/7 号 DD 内嵌占位行逻辑保留；后端 launch 端点（/api/launch/kimi-code-web、/api/launch/dsh 等）保留不受影响。
+  - 验证：前端 66 files / 512 passed + 生产构建通过；launcher 相关 pytest 215 passed。
+
+## 2026-12-10 (331)
+
+- refactor(webui): 精简 DD / Drive / DC 页面冗余文案——长说明压成单句（文案类重构，直接处理）
+  - `web_ui/frontend/src/i18n/messages/drive.ts`：`drive.simModeHint` 删除画质/帧率档解释、实测数字与 NN 输入说明，仅保留「改选即保存，重启驾驶后生效。」；`drive.virtualJoystickSubtitle`（驾驶控制：… → 摇杆 / 键盘 / 手柄 / 陀螺仪）、`drive.simCollectHint`、`drive.bridgeConfirmToBridgeBody` 同步精简。
+  - `web_ui/frontend/src/i18n/messages/{console,driveviz,trainer,tublibrary,tubeditor,harness,aiconfig}.ts`：DEV 模式弹窗说明、SSH 环境修复指引（一键获取/终端命令）、NPU 转换提示、录制库刷新 tooltip、AI 筛选说明、Harness 更新确认、AI 配置副标题等长文案精简为短句，zh/en 同步。
+  - 测试：`VideoStream.test.tsx` / `TubLibrary.test.tsx` 两处文案断言随新文案更新。
+  - 验证：前端 67 files / 527 passed；`tsc --noEmit` 通过。
+  - DC（Drifter Console，Firmware 仓库）同批精简并升 v1.10.41。
+
+## 2026-12-10 (327)
+
+- fix(webui): Drive 页摄像头画面与遥测曲线拉伸铺满、与下方 Tub Manager 左右对齐（Issue #675）
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx`：删除 `DRIVE_VIDEO_MAX_WIDTH_PX` 与「按流原生像素」的宽度上限——画面随视频列拉伸铺满（保留 4:3/固有比例与 320px 下限），全屏仍由 fullscreen 分支撑满调用方容器。
+  - `web_ui/frontend/src/pages/DrivePage.tsx`：遥测曲线面板去掉 `max-w-[640px]` 与视频列同宽；`CURVE_OVERLAY_MAX_W` 仅作叠加/下置布局切换点（注释同步）。
+  - `web_ui/frontend/src/components/drive/VideoStream.test.tsx`：两处宽度断言改为「无上限、随容器拉伸」，比例跟随流断言保留。
+  - 实测（1280 视口 / 1024 容器）：画面与曲线由 640px 居中（两侧黑边）变为 906px 铺满视频列，左缘与 Tub Manager 齐平；右侧摇杆把手为功能控件保持原状。
+
+- fix(webui): 左侧 Loaders 抽屉收起时移除左缘 1px 白线（Issue #676）
+  - `web_ui/frontend/src/components/SidePanel.tsx`：面板内容 div 的 `border-r` 与 `shadow-float` 改为仅展开时渲染——收起（w-0）时不再由 0 宽元素画出贯穿抽屉高度的 1px 竖线（深色主题 rgba(255,255,255,0.07)、浅色主题 line-soft），只保留文件夹触发按钮。
+
+- fix(webui): Trainer 目标标签改名——车载 Linux 电脑 / 本机（OS 动态显示）（Issue #677）
+  - `web_ui/frontend/src/i18n/messages/trainer.ts`：`trainer.tabLocal` 车载电脑 → 车载 Linux 电脑（en: Car Linux Computer）；`trainer.tabMyPc` 局域网主机 → 本机（{os}）/ This PC ({os})，按浏览器所在系统动态显示 Mac/Windows/Linux；新增无法识别系统时的回退键 `tabMyPcNoOs`（本机 / This PC）。
+  - `web_ui/frontend/src/components/trainer/ModeTabs.tsx`：mypc 标签按本机系统插值渲染；新增 `web_ui/frontend/src/lib/os.ts` 的 `detectLocalOs()`（platform/userAgent/userAgentData 三源探测）。
+  - `ModeTabs.test.tsx`：断言更新 + 新增 MacIntel 平台用例。
+  - 验证：前端 66 files / 537 passed；tsc 与生产构建通过；浏览器实测（Mac）mypc 标签显示「This PC (Mac)」、深/浅主题收起态均无残留竖线。
+
+## 2026-12-10 (328)
+
+- fix(tub): TM 录制库与 Tub 编辑器并排融合——单屏完整可见、免纵向滚动（Issue #678）
+  - 现象：录制库（列表+播放器+播放控制）与编辑器（数据曲线图）上下堆叠合计约 1100px，笔记本屏（≤900px 视口）必须上下滚动才能完成「看视频 → 图上框选/删除」连续操作。
+  - `web_ui/frontend/src/pages/TubManagerPage.tsx`：`space-y-6` 纵向堆叠改为 `grid grid-cols-1 xl:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]`——宽屏（≥1280px）录制库在左、编辑器在右并排；窄屏保持堆叠与各自内部滚动。
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：录制列表高度上限由固定 `max-h-[520px]` 改为 `xl:max-h-[min(520px,44vh)]`——并排布局下随视口收束。
+  - `web_ui/frontend/src/components/TubEditor.tsx`：图表卡片最小高度 `clamp(20rem,48vh,34rem)` → `clamp(16rem,59vh,34rem)`——单屏内图表尽量高（1440×900 实测约 299px，保留框选操作空间）又不溢出视口。
+  - 验证：TubLibrary/TubEditor/playhead/aiclean/AiCleanModal 5 件套 61 passed；`npm run build`（tsc + vite）通过。浏览器实测（演示数据 3 场 ×150 帧）：1440×900 / 1366×768 / 1280×800 下 TM 整段底部 ≤ 视口、无横向滚动；1024 宽正常降为堆叠。
+
+## 2026-12-10 (326)
+
+- fix(auth): DC → DD 跳转被 401 拦截——跨端口 Referer 判跨站 + 副网卡 IP 不被认作本机（Issue #669）
+  - 症状：DC 页（Drifter Console）点「DonkeyDrifter」→ launcher `/launch/drive` 跳转页 → `http://<host>:8000/?token=…#/drive` 302 种 Cookie 后，浏览器跟随 302 到 `/#/drive` 被 401「需要访问令牌」页拦截；DC 内嵌终端（:8090）正常。
+  - 根因一：`_origin_clean()` 比较 netloc 时带端口——launcher 跳转页（:8090）与 DD（:8000）同主机不同端口，浏览器顶级导航/302 跟随携带 `Referer: http://<host>:8090/` 被判跨站，仅凭 Cookie 的通行路径被拒。
+  - 根因二：`_local_ips()` 只枚举到主网卡 IP（detect_lan_ip/gethostbyname/UDP 各自只返回一个 IP）——Tony 双网卡（有线 192.168.3.53 + WiFi 192.168.3.62）实测仅返回 `.53`；mDNS `tony007.local` 同时广播两个 IP，浏览器解析到 `.62` 时 `_host_is_self` 误判外站（防 DNS rebinding 的 Host 钳制误杀本机 IP）。
+  - `web_ui/backend/auth.py` / `donkeycar/launcher/auth.py`（同款策略）：新增 `_strip_netloc_port()`（含 `[v6]:port`）——`_origin_clean` 改按主机名判同源、端口不敏感；新增 `_interface_ips()` 用 `psutil.net_if_addrs()`（setup.cfg 既有依赖）枚举全部 IPv4 网卡地址，`_local_ips()` 优先并入、旧三种探测兜底。
+  - `donkeycar/launcher/server.py`：`LAUNCH_DRIVE_HTML` 加 `<meta name="referrer" content="no-referrer">`——跳转握手不再携带跨端口 Referer（与源判定放宽互为纵深防御）。
+  - 测试：`web_ui/backend/tests/test_api_auth.py` 新增 `TestOriginPortInsensitivity`（同主机跨端口判干净 / IPv6 剥端口 / 跨端口 Referer 凭 Cookie 放行 / 异主机同端口仍拒）与 `TestLocalIps`（多网卡全量枚举、副网卡 IP 进缓存）；`tests/test_launcher_auth.py` 新增镜像用例；`tests/test_launcher_drive_launch.py` 新增 `TestLaunchDriveHtml`（no-referrer 声明与 localhost 换 hostname 契约）。
+  - 验证：auth 相关三件套 105 passed；`test_tui_drive` + `test_drive_api_bridge_token` + `test_launcher_language_autodetect` + `test_launcher_terminal` 47 passed。实车 E2E（Tony 部署 + 浏览器全链路）见当天工程日志。
+
+## 2026-12-10 (325)
+
+- fix(tests): 测试套件环境隔离——本机存在 drive_api.token 或无裸 python 时不再挂（Issue #661/#662）
+  - `donkeycar/tests/test_tui_drive.py`：`test_drive_command_reusing_live_instance_opens_browser` 与 `test_drive_command_uses_lan_ip_for_remote_terminal` 两个"无令牌"用例显式 monkeypatch `tui._drive_api_token` 返回空——此前任何真实跑过 drive 的开发机（`~/.donkeycar/drive_api.token` 存在）都会在 URL 里拼出 `?token=` 导致断言失败（CI 干净机器碰巧通过）；新增 `test_drive_command_appends_token_before_hash` 正向锁定 `?token=` 放 `#` 之前的行为。
+  - `donkeycar/tests/test_scripts.py`：`test_drivesim` 的 drive 子进程命令从裸 `python` 改为 `sys.executable`——macOS 默认 PATH 无 `python`，此前 FileNotFoundError。
+  - 验证：`test_tui_drive.py` 29 passed（含新正向用例）；`test_drivesim` 1 passed（真实拉起 drive 子进程，18.5s）。
+
+## 2026-12-10 (324)
+
+- fix(controller): PS4Joystick 按键表 0x13a/0x13b 重复定义——L3/R3 改映射 0x13d/0x13e（Issue #636）
+  - `donkeycar/parts/controller.py`：`PS4Joystick.button_names` 曾把 0x13a/0x13b 同时给 L3/R3 与 share/options，字典后写覆盖前写使 L3/R3 永远取不到；按 Linux input event codes 修正：share=0x13a(BTN_SELECT)、options=0x13b(BTN_START)、L3=0x13d(BTN_THUMBL)、R3=0x13e(BTN_THUMBR)，删除误绑 0x13d 的 'pad'（无消费方）。
+  - `donkeycar/tests/test_controller.py`：新增回归测试 `test_ps4_joystick_button_map_no_duplicates`（断言按键码无重复且 L3/R3/share/options 映射正确）。
+  - 验证：`pytest donkeycar/tests/test_controller.py` 3 passed。
+  - 同轮排查的 #637–#643 核实已在 Tony 既有提交修复（#513、#586、核心包/脚本批量审计），本轮关闭；#644–#646 位于未合并分支 `feat/rl-m4` 的 RL 代码，待该分支合入或用户指定修复位置后再修。
+
+## 2026-12-06 (323)
+
+- fix(webrtc): 模拟器 Drive 预览解除画质/帧率人为上限——显示达到源分辨率与源帧率（Issue #631）
+  - `donkeycar/parts/webrtc_encoder.py`：`TunedVp8Encoder` 覆写 `target_bitrate` 属性，解除上游 aiortc [250kbps, 1.5Mbps] 硬钳——**配置码率即上限**，REMB 估算只允许在 [`DRIVE_WEBRTC_BITRATE_FLOOR`, 配置码率] 内下调（实测 aiortc 回环探针在 120fps 下 REMB 虚高到 50M+，不收缩上限会把码率顶满并拖慢帧率），`DRIVE_WEBRTC_MAX_BITRATE`（默认 50Mbps）仅作配置护栏；速度/质量档 `cpu-used` 可配（`DRIVE_WEBRTC_VP8_CPU_USED`，默认 15 保持实车行为）；新增 `tuned_encoder_stats()` 供 stats 上报实际码率与速度档。
+  - `donkeycar/parts/drive_api_bridge.py`：预览编码分辨率上限默认 640×480 → 1920×1440（实车 320×240 恒低于上限不受影响）；构造参数新增 `webrtc_vp8_cpu_used/max_bitrate/bitrate_floor`；`DRIVE_GIL_SWITCH_MS` 构造期补读（模板 import 之后注入也生效）；stats 增报 `frame_width/frame_height/declared_fps/encoder`；新增诊断开关 `DRIVE_PREVIEW_DUMP=<png路径>`（每秒落盘一帧「缩放前」预览帧，定位画质损失在哪一段）。
+  - `donkeycar/templates/cfg_simulator.py` / `simulator.py` / `myconfig.py`：新增 `SIM_FPS`（默认 120，单一来源驱动 `DRIVE_LOOP_HZ`/`DRIVE_VIDEO_FPS`/`GYM_CONF["fps"]`）与 `SIM_PREVIEW_W/H`（默认 1280×960，4:3 与 NN 输入同比例不变形）；`DRIVE_WEBRTC_PREVIEW_MAX_*` 默认 1920×1440、`DRIVE_WEBRTC_VIDEO_BITRATE` 16Mbps、`DRIVE_WEBRTC_VP8_CPU_USED` "8"；`dgym.py` 过时注释（缺省 1080p）修正为 640×480。 `simulator.py` 模板在构造桥接前默认注入 `DRIVE_GIL_SWITCH_MS=1`（用户显式设置时不覆盖），降低 120fps 下事件循环被车辆循环/采集线程饿死的调度时延。
+  - `web_ui/backend/routers/config.py`：`save_simulator` 支持画质/帧率档位键与 `GYM_CONF` 字典键（fps/render_img_w/h）按行改写，供已有车目录一键应用档位。
+  - `web_ui/backend/routers/drive.py`：webrtc_stats 白名单与响应新增 `frame_width/frame_height/declared_fps/encoder`。
+  - `web_ui/frontend/src/components/drive/VideoStream.tsx` / `pages/DrivePage.tsx`：显示宽度上限改为 `max(640, videoWidth/devicePixelRatio)`（HiDPI 屏按原生像素 1:1 呈现，不再 2 倍放大）、画面比例跟随视频固有宽高比（未知前回退 4:3）、全屏铺满；FPS 徽标在内容帧率与呈现帧率不一致时加 C 标记并在悬停提示中给出内容帧率（区分补帧重复帧）。
+  - `web_ui/frontend/src/components/drive/DriveTargetCard.tsx`：模拟器目标下新增「预览模式」下拉选择框——**画质优先**（1920×1440，帧率随机器能力，本机实测约 85fps）/ **帧率优先**（1280×960@120，本机实测 119fps），改选即写入 myconfig 并提示重启生效。
+  - `scripts/e2e_video_test.py` / `scripts/synthetic_car_video.py`：新增 `pipeline-960p120` / `pipeline-1440p120` 闭环场景（场景自带档位环境变量；门禁 fps 110 / 80、e2e p95 ≤60ms；印章缺失门限按场景可配）；合成源帧生成改 uint8 环绕运算 + 坐标平面缓存，1440p 生成从 ~15ms/帧 降到 ~2ms，120fps 场景能真实喂帧。
+  - 验证：车端目标组单测 **95 passed**、全量 pytest **1363 passed**（另 3 个失败为既有环境依赖，与本改动无关，见工程日志）；后端 config **7 passed**；前端 **66 files / 536 passed** + 生产构建通过；e2e 合成源闭环（本机回环、安静机器）：320p60 60.05fps/p95 5.01ms ✓、480p60 60.05fps/p95 4.39ms ✓、**960p120 119.24fps/p95 12.99ms ✓**、**1440p120 85.7fps/p95 29.28ms ✓**。实车 320×240@60 路径行为不变（默认码率/速度档/轨道节拍保持原值）。
+  - 模拟器侧配套修复已完成（sdsandbox 崩溃/画质/后台渲染 + gym-donkeycar 动作契约/JSON 分帧吞吐，用户 2026-12-06 授权）：sdsandbox PR #1 与 gym-donkeycar PR #1、#2 均已合并；本机 1280×960@120 实测 **stamp_fps 110.2 / link_fps 113.0 / e2e p95 10.7ms**（此前 0.14fps），1920×1440 实测 **stamp_fps 76.6 / e2e p95 23.0ms**（帧率受模拟器渲染上限约束）；已有 mycar 目录经 Drive 页档位选择器或手动改 myconfig 应用。
+
+## 2026-12-04 (322)
+
+- fix(tub): 修复 #627 后旧模拟器录制从视频库消失（Issue #629）
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：`configPath` 存在时仍查询项目 `data`；缺失时同时查询当前 Tub 家族与项目 `data`，按复合键去重，多响应时按时间排序，单个响应保持后端顺序；单路径失败不影响其余路径，全部失败才报错。
+  - `web_ui/frontend/src/components/TubLibrary.test.tsx`：新增旧路径合并项目数据、单路径失败降级、同会话去重三条回归；修复前旧 `data_sim_tune_c` 不可见/请求重复，修复后通过。
+  - 验证：前端 **66 files / 529 passed**，TypeScript 与生产构建通过。
+
+## 2026-12-04 (321)
+
+- fix(tub): 视频库按项目 `data` 发现新录制，旧 Tub 路径不再遮蔽滚动子 Tub（Issue #627）
+  - `web_ui/frontend/src/components/TubLibrary.tsx`：会话发现从当前工作 Tub 的家族扩展为 `configPath` 对应项目的 `data`，保留既有会话选择、播放、编辑和训练路径；未配置项目时维持原路径回退。
+  - `web_ui/frontend/src/components/TubLibrary.test.tsx`：新增恢复旧 `data_sim_tune_c` 后发现 `data/tub_2_26-12-04` 的回归；修复前请求旧路径失败，修复后新录制可见。
+  - 验证：前端 **66 files / 526 passed**，TypeScript 与生产构建通过；在 8023 隔离预览中模拟旧 `tubPath`，`tub_1`/`tub_2` 与旧录制同时显示，Refresh 后仍正常。
+
+## 2026-12-04 (320)
+
+- feat(launcher): HOSTIP over WiFi——通过局域网扫描发现 ESP32 并上报本机当前 IP（Issue #625）
+  - `donkeycar/launcher/server.py`：新增 WiFi HOSTIP 上报链路——`_scan_for_esp32()` 先做 80 端口快速探测、再对开放主机请求 `/api/status`，以 `mdns_host="tony-esp"`（或 MUS4 固件状态特征）识别本车 ESP32；`_report_hostip_over_wifi()` POST `http://<esp32>/api/hostip?ip=<本机IP>&key=donkey-hostip`；结果缓存 5 分钟，ESP32 IP 变化时清缓存重扫。串口 `HOSTIP|` 上报保留为兜底（无网络/老固件）。
+  - `donkeycar/tests/test_launcher_hostip.py`：新增环境变量覆盖、POST URL/请求头、失败清缓存、WiFi 成功跳过串口、WiFi 失败回退串口、局域网扫描命中、缓存优先等 7 项回归；串口单测隔离 WiFi 路径。
+  - 背景：用户不再接 Serial2/USB；ESP32 通过 WiFi 获知主机当前 IP，DC 的 DonkeyDrifter 按钮在主机 DHCP 地址变化后 30 秒内自动跟随。
+
 ## 2026-12-03 (319)
 
 - fix(mypc): 局域网主机训练支持 Windows 原生 SSH，全链路在 GitHub Windows runner 实测（Issue #375）

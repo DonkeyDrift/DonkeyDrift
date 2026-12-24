@@ -94,6 +94,16 @@ class MyPcInstallRequest(BaseModel):
     key_path: str = ""
 
 
+class MyPcSelfInstallRequest(BaseModel):
+    """训练环境自动修复（#724）：建共享 venv + 装 PyPI donkeydrifter[pc]。"""
+    host: str
+    user: str
+    password: str = ""
+    port: int = 22
+    remote_dir_base: str = "~/projects"
+    key_path: str = ""
+
+
 class AimoConvertRequest(BaseModel):
     """AIMO 云端 NPU 转换请求（.onnx/.tflite/.pb/.pt/.pth/saved_model → .aidem）。
 
@@ -117,11 +127,14 @@ class StopRequest(BaseModel):
 
 
 class MyPcClientInfoRequest(BaseModel):
-    """一键获取本机信息：密码仅用于 SSH 验证候选用户名。
+    """一键获取本机信息：密码仅用于 SSH 验证用户名。
 
     走 POST body 而非 GET query——query 会进访问日志，密码绝不能落日志。
+    用户手填的 username 可选：提供时直接用该用户名验证，
+    不再用主机名推导候选。
     """
     password: str = ""
+    username: str = ""
 
 
 # ------------------------------------------------------------------
@@ -199,10 +212,11 @@ async def probe_mypc(request: MyPcProbeRequest):
     )
     try:
         # SSH answered — remember this computer so the UI can pre-fill it.
-        # 安全约束：只记 host/user/python_path/remote_dir_base，绝不记密码。
         if any(c.name == "ssh" and c.status == "ok" for c in result.checks):
+            identity = await asyncio.to_thread(_reverse_resolve, request.host)
             save_known_host(request.host, request.user, result.python_path,
-                            request.remote_dir_base)
+                            request.remote_dir_base,
+                            password=request.password, identity=identity)
     except Exception:
         pass
     return {
@@ -242,6 +256,25 @@ async def install_mypc(request: MyPcInstallRequest):
             repo_path=request.repo_path,
             gym_path=request.gym_path,
             python_path=request.python_path,
+            port=request.port,
+            key_path=request.key_path,
+        )
+    )
+
+    return {"job_id": job.id, "status": job.status}
+
+
+@router.post("/mypc/self-install")
+async def self_install_mypc(request: MyPcSelfInstallRequest):
+    """训练环境自动修复：在目标电脑建共享 venv 并安装 PyPI 训练依赖。"""
+    job = job_manager.create_job("mypc_install")
+    asyncio.create_task(
+        job_manager.run_self_install(
+            job,
+            host=request.host,
+            user=request.user,
+            password=request.password,
+            remote_dir_base=request.remote_dir_base,
             port=request.port,
             key_path=request.key_path,
         )
@@ -405,12 +438,16 @@ def _reverse_resolve(ip: str) -> str:
 
 
 def _guess_username(hostname: str) -> str:
-    """Guess a login username from a hostname like 'Daniels-MacBook-Pro'."""
+    """Guess a login username from a hostname like 'Daniels-MacBook-Pro'.
+
+    Pure-digit tokens (e.g. the '(2)' suffix macOS appends on mDNS name
+    conflicts) can never be a login username and are skipped.
+    """
     name = hostname.lower()
     if name.endswith(".local"):
         name = name[:-len(".local")]
     for token in re.split(r"[^a-z0-9]+", name):
-        if not token or token in _DEVICE_WORDS:
+        if not token or token in _DEVICE_WORDS or token.isdigit():
             continue
         if token.endswith("s") and len(token) > 3:
             # macOS default naming uses the possessive ('Daniels-MacBook-Pro')
@@ -425,14 +462,15 @@ def _username_candidates(hostname: str, guess: str) -> List[str]:
     `guess` (the possessive-stripped _guess_username result) comes first;
     `raw` is the first non-device token of the hostname (lowercased,
     split on non-alphanumerics, .local stripped) without possessive
-    stripping. Empty entries are dropped.
+    stripping. Pure-digit tokens are never usernames and are skipped.
+    Empty entries are dropped.
     """
     raw = ""
     name = hostname.lower()
     if name.endswith(".local"):
         name = name[:-len(".local")]
     for token in re.split(r"[^a-z0-9]+", name):
-        if token and token not in _DEVICE_WORDS:
+        if token and token not in _DEVICE_WORDS and not token.isdigit():
             raw = token
             break
     candidates: List[str] = []
@@ -490,9 +528,13 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
     loopback), candidate usernames are verified by real SSH login:
     `verified` is True only on success (username then comes from remote
     `whoami`), and `ssh` reports 'ok' / 'auth_failed' / 'unreachable'
-    ('' when not attempted).
+    ('' when not attempted). A user-provided `username` takes precedence
+    over hostname-derived candidates, and a successful verification is
+    remembered via save_known_host so later one-click fills hit the
+    connection memory.
     """
     password = body.password
+    provided_username = body.username.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         ip = forwarded.split(",")[0].strip()
@@ -516,7 +558,10 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
     verified = False
     ssh = ""
 
-    candidates = _username_candidates(hostname, username) if hostname else []
+    if provided_username:
+        candidates = [provided_username]
+    else:
+        candidates = _username_candidates(hostname, username) if hostname else []
     if password and ip and not is_loopback and candidates:
         try:
             verified_name, ssh = await asyncio.wait_for(
@@ -526,6 +571,10 @@ async def get_mypc_client_info(request: Request, body: MyPcClientInfoRequest):
             if ssh == "ok" and verified_name:
                 username = verified_name
                 verified = True
+                # 验证通过即记住这台电脑（含密码与主机名身份），
+                # 之后一键获取/换 IP 后直接命中连接记忆自动填充。
+                save_known_host(ip, verified_name, password=password,
+                                identity=hostname)
         except Exception:
             verified = False
             ssh = ""
@@ -712,6 +761,11 @@ async def list_models(working_dir: Optional[str] = None):
         dpath = os.path.join(models_dir, dname)
         if os.path.isdir(dpath) and not dname.lower().endswith(".savedmodel"):
             _add_subdir_aidem(dpath, dname)
+
+    # 最新修改的排最上（Issue #744）：按文件名字母序会让新训练的
+    # pilot_…/2026.12.14-… 沉在旧模型下面，列表稍长就被截在可视区外，
+    # 用户误以为训练产物丢失
+    items.sort(key=lambda item: item["modified"], reverse=True)
     return {"models": items}
 
 
@@ -1073,12 +1127,14 @@ async def start_online_train(request: OnlineTrainRequest):
     return {"job_id": job.id, "status": job.status}
 
 
-def _remember_mypc_host(request: MyPcTrainRequest) -> None:
+async def _remember_mypc_host(request: MyPcTrainRequest) -> None:
     """开始/续训成功后记住这台电脑，供前端下次自动填充。
 
     python_path / remote_dir_base 从 conf 读（与 get_trainer_config 同一路径
-    解析方式）；安全约束：只记 host/user/python_path/remote_dir_base，
-    绝不记密码。任何失败都吞掉，绝不影响训练主流程。
+    解析方式）；password 与 identity（mDNS 反解主机名）一并入库——密码用于
+    下次自动填充（用户要求），identity 用于目标电脑换 IP 后仍能匹配旧记录。
+    mypc_known_hosts.json 在 .gitignore 中、不跨机复制。任何失败都吞掉，
+    绝不影响训练主流程。
     """
     try:
         if not request.ssh or not request.ssh.host:
@@ -1092,11 +1148,14 @@ def _remember_mypc_host(request: MyPcTrainRequest) -> None:
             if "Remote" in conf.sections():
                 python_path = conf["Remote"].get("python_path", "")
                 remote_dir_base = conf["Remote"].get("remote_dir_base", "")
+        identity = await asyncio.to_thread(_reverse_resolve, request.ssh.host)
         save_known_host(
             request.ssh.host,
             request.ssh.user or "",
             python_path,
             remote_dir_base,
+            password=request.ssh.password or "",
+            identity=identity,
         )
     except Exception:
         pass
@@ -1115,7 +1174,7 @@ async def start_mypc_train(request: MyPcTrainRequest):
             tub=request.tub,
         )
     )
-    _remember_mypc_host(request)
+    await _remember_mypc_host(request)
     return {"job_id": job.id, "status": job.status}
 
 
@@ -1136,7 +1195,7 @@ async def start_mypc_resume_train(request: MyPcTrainRequest):
             tub=request.tub,
         )
     )
-    _remember_mypc_host(request)
+    await _remember_mypc_host(request)
     return {"job_id": job.id, "status": job.status}
 
 

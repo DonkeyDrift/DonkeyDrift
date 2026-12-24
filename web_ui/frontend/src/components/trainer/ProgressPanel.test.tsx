@@ -79,4 +79,76 @@ describe('ProgressPanel', () => {
 
     expect(screen.getByText(/Initializing training environment/)).toBeInTheDocument();
   });
+
+  it('completed 状态强制显示 100%，即便后端进度停在中间值（Issue #740）', () => {
+    const job: TrainingJob = {
+      id: 'test-3',
+      mode: 'local',
+      status: 'completed',
+      progress: {
+        currentEpoch: 22,
+        totalEpochs: 100,
+        currentStep: 97,
+        totalSteps: 437,
+        loss: 0.12,
+        globalPercent: 22.3,
+      },
+      logs: [],
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+    };
+
+    renderPanel(job);
+
+    expect(screen.getByText('100.0%')).toBeInTheDocument();
+    const bar = document.querySelector('.h-2 .h-full') as HTMLElement;
+    expect(bar.style.width).toBe('100%');
+  });
+
+  it('进度为 0 时条宽为 0，不再垫 2% 最小宽度（Issue #740）', () => {
+    const job: TrainingJob = {
+      id: 'test-4',
+      mode: 'local',
+      status: 'running',
+      progress: {
+        currentEpoch: 1,
+        totalEpochs: 100,
+        currentStep: 0,
+        totalSteps: 437,
+        loss: null,
+        globalPercent: 0,
+      },
+      logs: [],
+      startedAt: new Date().toISOString(),
+    };
+
+    renderPanel(job);
+
+    const bar = document.querySelector('.h-2 .h-full') as HTMLElement;
+    expect(bar.style.width).toBe('0%');
+  });
+
+  it('小于 0.1% 的进度按真实宽度显示（两位小数标签）', () => {
+    const job: TrainingJob = {
+      id: 'test-5',
+      mode: 'local',
+      status: 'running',
+      progress: {
+        currentEpoch: 1,
+        totalEpochs: 100,
+        currentStep: 1,
+        totalSteps: 437,
+        loss: 0.3,
+        globalPercent: 0.0229,
+      },
+      logs: [],
+      startedAt: new Date().toISOString(),
+    };
+
+    renderPanel(job);
+
+    expect(screen.getByText('0.02%')).toBeInTheDocument();
+    const bar = document.querySelector('.h-2 .h-full') as HTMLElement;
+    expect(bar.style.width).toBe('0.0229%');
+  });
 });

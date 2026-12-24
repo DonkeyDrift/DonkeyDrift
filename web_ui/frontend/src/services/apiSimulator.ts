@@ -20,7 +20,7 @@ export const discoverSimulator = async (carPath?: string) => {
 
 export const saveSimulatorConfig = async (payload: {
   path: string;
-  config: Record<string, string | number | boolean>;
+  config: Record<string, string | number | boolean | Record<string, string | number | boolean>>;
 }) => {
   const response = await api.post('/config/save_simulator', payload);
   return response.data as { status: boolean; message: string };

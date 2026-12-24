@@ -5,6 +5,7 @@
 仅依赖标准库，无需 Flask/FastAPI 等第三方框架。
 """
 
+import concurrent.futures
 import http.server
 import json
 import os
@@ -21,6 +22,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+import urllib.request
 from urllib.parse import urlparse, quote, parse_qs, parse_qsl, urlencode
 
 from donkeycar._version import __version__
@@ -898,7 +900,12 @@ def _next_train_model():
     return {"status": "ok", "model": f"./models/pilot_{max_idx + 1}"}
 
 
-# ── HOSTIP 串口报告（让 ESP32 /api/status 输出 host_ip） ──────────────
+# ── HOSTIP 上报（让 ESP32 /api/status 输出 host_ip） ──────────────────
+#
+# 首选 WiFi：Linux 主机不需要串口/USB 线。launcher 扫描本机 /24 网段找到
+# 本车 ESP32（/api/status 里 mdns_host="tony-esp"），POST 本机当前 IP；
+# 主机 DHCP 地址变化时 30s 内自动刷新，DC 的 DonkeyDrifter 按钮随动。
+# 串口 HOSTIP| 帧保留为兜底（老固件/无网络时）。
 
 # ESP32 配网串口（Serial2）候选设备：车上上位机经 UART 直连为 /dev/ttyS6，
 # 其余为 USB 线直连 ESP32 时的常见设备名
@@ -906,6 +913,19 @@ _HOSTIP_SERIAL_PORTS = ("/dev/ttyS6", "/dev/ttyACM0", "/dev/ttyACM1",
                         "/dev/ttyUSB0")
 # 与固件 Serial2 波特率（BAUD_RATE_1）一致
 _HOSTIP_SERIAL_BAUD = 115200
+
+# WiFi HOSTIP 发现参数
+_HOSTIP_WIFI_PATH = "/api/hostip"
+_HOSTIP_WIFI_TIMEOUT_SECONDS = 3.0
+_HOSTIP_SCAN_TIMEOUT_SECONDS = 3.0
+_HOSTIP_PORT_TIMEOUT_SECONDS = 1.0
+_HOSTIP_SCAN_WORKERS = 32
+_HOSTIP_SCAN_CACHE_SECONDS = 300.0
+_HOSTIP_SCAN_RETRY_SECONDS = 60.0
+_HOSTIP_ESP32_ENV = "DONKEY_ESP32_HOST"
+
+_hostip_wifi_cache = {"ip": "", "at": 0.0}
+_hostip_scan_attempt_at = 0.0
 
 try:
     import termios
@@ -922,7 +942,157 @@ def _get_local_ip():
         return None
 
 
-def _report_hostip_to_esp32():
+def _esp32_status_matches(text):
+    """判断 /api/status 文本是否为本车 ESP32（mdns_host 或固件状态特征）。"""
+    if 'mdns_host="tony-esp"' in text:
+        return True
+    return (
+        "version=v1." in text
+        and "wifi_frames=" in text
+        and "sta_ip=" in text
+        and "ota_window=" in text
+    )
+
+
+def _port_open(host):
+    """快速探测主机 80 端口是否开放；开放返回 host，否则 None。"""
+    try:
+        with socket.create_connection(
+            (host, 80), timeout=_HOSTIP_PORT_TIMEOUT_SECONDS
+        ):
+            return host
+    except OSError:
+        return None
+
+
+def _probe_esp32(host):
+    """探测单个主机是否为 ESP32 Web Console。"""
+    try:
+        url = f"http://{host}/api/status"
+        with urllib.request.urlopen(
+            url, timeout=_HOSTIP_SCAN_TIMEOUT_SECONDS
+        ) as response:
+            if response.status != 200:
+                return False
+            text = response.read(4096).decode("utf-8", "replace")
+    except Exception:
+        return False
+    return _esp32_status_matches(text)
+
+
+def _scan_for_esp32():
+    """扫描本机 /24 网段，找到本车 ESP32 的当前 IP。
+
+    仅在本机 IP 为 IPv4 时执行；扫描失败静默返回 None。扫描结果缓存
+    5 分钟，避免 reporter 每 30s 重复扫全网段。
+    """
+    global _hostip_scan_attempt_at
+    now = time.monotonic()
+    if now - _hostip_scan_attempt_at < _HOSTIP_SCAN_RETRY_SECONDS:
+        return None
+    _hostip_scan_attempt_at = now
+    local_ip = _get_local_ip()
+    if not local_ip:
+        return None
+    parts = local_ip.split(".")
+    if len(parts) != 4:
+        return None
+    prefix = ".".join(parts[:3])
+    hosts = [
+        f"{prefix}.{index}"
+        for index in range(1, 255)
+        if f"{prefix}.{index}" != local_ip
+    ]
+    # 先做 80 端口快速探测，只对开放端口的主机请求 /api/status：
+    # ESP32 的 HTTP 响应在部分主机上可达 2s+，直接对 254 个地址做 HTTP
+    # 探测会拖慢扫描；TCP 握手则快得多。
+    port_pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=_HOSTIP_SCAN_WORKERS
+    )
+    candidates = []
+    try:
+        port_futures = {
+            port_pool.submit(_port_open, host): host for host in hosts
+        }
+        for future in concurrent.futures.as_completed(port_futures):
+            try:
+                host = future.result()
+            except Exception:
+                continue
+            if host:
+                candidates.append(host)
+    finally:
+        port_pool.shutdown(wait=False, cancel_futures=True)
+    if not candidates:
+        return None
+
+    probe_pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=_HOSTIP_SCAN_WORKERS
+    )
+    try:
+        probe_futures = {
+            probe_pool.submit(_probe_esp32, host): host
+            for host in candidates
+        }
+        for future in concurrent.futures.as_completed(probe_futures):
+            try:
+                matched = future.result()
+            except Exception:
+                continue
+            if matched:
+                found = probe_futures[future]
+                _hostip_wifi_cache["ip"] = found
+                _hostip_wifi_cache["at"] = time.monotonic()
+                return found
+    finally:
+        probe_pool.shutdown(wait=False, cancel_futures=True)
+    return None
+
+
+def _resolve_esp32_host():
+    """解析 ESP32 地址：环境变量 > 缓存 > 局域网扫描。"""
+    override = os.environ.get(_HOSTIP_ESP32_ENV, "").strip()
+    if override:
+        return override
+    cached = _hostip_wifi_cache["ip"]
+    if (
+        cached
+        and time.monotonic() - _hostip_wifi_cache["at"]
+        < _HOSTIP_SCAN_CACHE_SECONDS
+    ):
+        return cached
+    return _scan_for_esp32()
+
+
+def _report_hostip_over_wifi(local_ip):
+    """通过 WiFi 向 ESP32 上报本机当前 IP（POST /api/hostip?ip=...）。"""
+    host = _resolve_esp32_host()
+    if not host:
+        return False
+    url = f"http://{host}{_HOSTIP_WIFI_PATH}?{urlencode({'ip': local_ip, 'key': 'donkey-hostip'})}"
+    request = urllib.request.Request(
+        url,
+        data=b"",
+        method="POST",
+        headers={"X-Donkey-Hostip": "1"},
+    )
+    try:
+        with urllib.request.urlopen(
+            request, timeout=_HOSTIP_WIFI_TIMEOUT_SECONDS
+        ) as response:
+            ok = response.status == 200
+    except Exception:
+        ok = False
+    if not ok:
+        # 主机（ESP32）IP 可能已变化：清缓存并允许下一轮立即重扫。
+        global _hostip_scan_attempt_at
+        _hostip_wifi_cache["ip"] = ""
+        _hostip_wifi_cache["at"] = 0.0
+        _hostip_scan_attempt_at = 0.0
+    return ok
+
+
+def _report_hostip_over_serial(local_ip):
     """通过串口向 ESP32 报告本机 IP（HOSTIP|<ipv4> 帧）。
 
     每次发送都重新打开端口并显式 tcsetattr 波特率：ModemManager 等外部
@@ -930,9 +1100,6 @@ def _report_hostip_to_esp32():
     进程启动时只配置一次，被篡改后发出的帧对固件而言全是乱码；每次发送
     前重设可在下一个周期自愈。
     """
-    local_ip = _get_local_ip()
-    if not local_ip:
-        return
     frame = f"HOSTIP|{local_ip}\n".encode("ascii")
     for port in _HOSTIP_SERIAL_PORTS:
         try:
@@ -962,6 +1129,16 @@ def _report_hostip_to_esp32():
                 pass
 
 
+def _report_hostip_to_esp32():
+    """向 ESP32 报告本机 IP：优先 WiFi，失败回退串口。"""
+    local_ip = _get_local_ip()
+    if not local_ip:
+        return
+    if _report_hostip_over_wifi(local_ip):
+        return
+    _report_hostip_over_serial(local_ip)
+
+
 def _hostip_reporter_loop():
     """后台线程：定期向 ESP32 报告本机 IP。"""
     while True:
@@ -980,7 +1157,7 @@ def _start_hostip_reporter():
 
 # ── Find DKC 主机心跳（findcar）────────────────────────────────────
 # 主机（type=dd）上报挂在常驻 launcher 上：只要开机、本服务在跑，Find DKC
-# （https://find-dkc.pages.dev/）就能找到本机——不再依赖按需启动的 DD Web。
+# （https://lyt259.github.io/find-donkeycar/）就能找到本机——不再依赖按需启动的 DD Web。
 # 上报端口动态取值：DD Web 实例存活时报其实际端口（点 IP 直达 DD 控制台），
 # 否则报 launcher 自身端口（点 IP 落到本菜单页，可一键「打开 DonkeyDrifter」）。
 
@@ -1221,6 +1398,9 @@ class LauncherHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         """处理 POST 请求。"""
         parsed = urlparse(self.path)
+        if parsed.path == "/api/findcar/relay/report":
+            self._handle_findcar_relay()
+            return
         if not self._authorize(parsed, is_get=False):
             return
         path = parsed.path
@@ -1334,6 +1514,33 @@ class LauncherHandler(http.server.BaseHTTPRequestHandler):
             return None, ({"status": "error",
                            "error": "请求体必须是 JSON 对象"},)
         return body, None
+
+    def _handle_findcar_relay(self):
+        """接收 ESP32 的局域网 HTTP 上报并转发到 Find DKC API。"""
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            self._serve_json({"error": "invalid Content-Length"}, code=400)
+            return
+        if content_length > 4096:
+            self._serve_json({"error": "request body too large"}, code=413)
+            return
+        body, err = self._read_json_body()
+        if err is not None:
+            self._serve_json(err[0], code=400)
+            return
+        if (body.get("type") != "esp32"
+                or not isinstance(body.get("device_id"), str) or not body["device_id"]
+                or not isinstance(body.get("lan_ip"), str) or not body["lan_ip"]):
+            self._serve_json({"error": "expected ESP32 device_id and lan_ip"}, code=400)
+            return
+        cfg = findcar.load_config()
+        if not findcar.is_configured(cfg):
+            self._serve_json({"ok": False, "error": "relay not configured"}, code=503)
+            return
+        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        ok = findcar.forward_report(cfg, payload)
+        self._serve_json({"ok": bool(ok)}, code=200 if ok else 502)
 
     def _handle_launch_kimi_code_web(self):
         """POST /api/launch/kimi-code-web：启动/复用 kimi web，回 URL。
@@ -1823,6 +2030,7 @@ LAUNCH_DRIVE_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="mask-icon" href="/favicon.svg" color="#5cc8ff">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -2136,7 +2344,7 @@ MENU_HTML = r"""<!DOCTYPE html>
         <section class="helpSection">
             <h3 data-i18n="help.groupKeys">键盘操作</h3>
             <ul class="helpList">
-                <li data-i18n="help.keyNumbers">数字键 1-12：选择对应菜单项</li>
+                <li data-i18n="help.keyNumbers">数字键 1-10：选择对应菜单项</li>
             </ul>
         </section>
     </div>
@@ -2168,12 +2376,10 @@ MENU_HTML = r"""<!DOCTYPE html>
                 'help.title': '帮助',
                 'help.close': '关闭帮助',
                 'help.groupKeys': '键盘操作',
-                'help.keyNumbers': '数字键 1-12：选择对应菜单项',
+                'help.keyNumbers': '数字键 1-10：选择对应菜单项',
                 'overlay.findingDc': '正在查找 Drifter Console...',
                 'overlay.dcNotFound': '未找到 Drifter Console（请确认车辆已开机并联网）',
                 'overlay.starting': '正在启动 DonkeyDrifter...',
-                'overlay.startingKimiWeb': '正在启动 Kimi Code Web（kimi 启动较慢，请耐心等待）...',
-                'overlay.startingDshWeb': '正在启动 DeepSeek Harness...',
                 'overlay.failed': '启动失败',
                 'overlay.success': '启动成功！正在跳转...',
                 'overlay.slow': '前端服务启动较慢，正在跳转...',
@@ -2205,12 +2411,10 @@ MENU_HTML = r"""<!DOCTYPE html>
                 'help.title': 'Help',
                 'help.close': 'Close help',
                 'help.groupKeys': 'Keyboard',
-                'help.keyNumbers': 'Number keys 1-12: select the corresponding menu item',
+                'help.keyNumbers': 'Number keys 1-10: select the corresponding menu item',
                 'overlay.findingDc': 'Locating Drifter Console...',
                 'overlay.dcNotFound': 'Drifter Console not found (make sure the car is powered on and connected)',
                 'overlay.starting': 'Starting DonkeyDrifter...',
-                'overlay.startingKimiWeb': 'Starting Kimi Code Web (kimi starts slowly, please wait)...',
-                'overlay.startingDshWeb': 'Starting DeepSeek Harness...',
                 'overlay.failed': 'Launch failed',
                 'overlay.success': 'Started! Redirecting...',
                 'overlay.slow': 'Frontend is slow to start, redirecting...',
@@ -2252,7 +2456,7 @@ MENU_HTML = r"""<!DOCTYPE html>
             return null;
         }
         // 内嵌在 DonkeyDrifter（:8000）时父页会经 iframe src 的 ?embedded=1
-        // 传入标记；仅内嵌模式下 7/11/12 才显示为“已并入顶栏”的占位行，
+        // 传入标记；仅内嵌模式下 6/7 才显示为“已并入顶栏”的占位行，
         // 单独打开 Donkey（:8090）时仍保留完整可点击入口。
         function readEmbedded() {
             try {
@@ -2391,9 +2595,8 @@ MENU_HTML = r"""<!DOCTYPE html>
         }
 
         // 菜单项数据（条目与 tui.py 保持一致，desc/catLabel 双语；
-        // issue #164：新增 12 号 DeepSeek Harness（常用）；
         // 用户指示：原 0 号「Drifter Console」移到 7 号、删掉 0 号位；
-        // 6 号改名 DonkeyDrifter（小字「打开 DonkeyDrifter」），编号 1-12
+        // 6 号改名 DonkeyDrifter（小字「打开 DonkeyDrifter」），编号 1-10
         const menuItems = [
             {no: 1,  cat: "manage", name: "Create Car",   descZh: "创建新的 DonkeyCar 项目",                descEn: "Create a new DonkeyCar project",                 favorite: false},
             {no: 2,  cat: "manage", name: "Open",         descZh: "打开已有 DonkeyCar 项目",                descEn: "Open an existing DonkeyCar project",             favorite: false},
@@ -2405,8 +2608,6 @@ MENU_HTML = r"""<!DOCTYPE html>
             {no: 8,  cat: "filter", name: "Donkey UI",    descZh: "启动数据筛选工具（Windows下需要WSL来运行）", descEn: "Start the data filtering tool (requires WSL on Windows)", favorite: true},
             {no: 9,  cat: "train",  name: "Train Local",  descZh: "本地训练",                               descEn: "Train locally",                                favorite: true},
             {no: 10, cat: "train",  name: "Train Online", descZh: "云端训练（train_online.conf）",          descEn: "Cloud training (train_online.conf)",             favorite: true},
-            {no: 11, cat: "manage", name: "Kimi Code Web", descZh: "打开 Kimi Code Web",                     descEn: "Open Kimi Code Web",                            favorite: true,  ddHidden: true},
-            {no: 12, cat: "manage", name: "DeepSeek Harness", descZh: "打开 DeepSeek Harness（DSH）",        descEn: "Open DeepSeek Harness (DSH)",                   favorite: true,  ddHidden: true},
         ];
         const catLabels = {
             manage: {zh: "管理", en: "Manage"},
@@ -2424,18 +2625,13 @@ MENU_HTML = r"""<!DOCTYPE html>
             const grid = document.getElementById('menu-grid');
             grid.innerHTML = '';
             menuItems.forEach(item => {
-                if (isEmbedded && item.ddHidden) {
-                    // DD 内嵌时 11/12 号彻底删除：整行（含序号）都不渲染；
-                    // 单独打开 Donkey 时仍为完整入口。
-                    return;
-                }
                 const div = document.createElement('div');
                 const isPlaceholder = item.placeholder || (isEmbedded && item.ddTopbarOnly);
                 div.className = isPlaceholder
                     ? 'menuItem placeholder' : 'menuItem';
                 div.dataset.no = item.no;
                 if (isPlaceholder) {
-                    // 占位行：DD 内嵌时与顶栏重复（7/11/12）或自身即 DD（6）的
+                    // 占位行：DD 内嵌时与顶栏重复（6/7）或自身即 DD（6）的
                     // 入口不再出现在 Donkey 菜单，不可点击、无分类 pill、无常用标、
                     // 样式置灰；仅在 ?embedded=1 时生效，单独打开 Donkey 时完整显示。
                     div.onclick = null;
@@ -2479,16 +2675,12 @@ MENU_HTML = r"""<!DOCTYPE html>
         }
 
         // 选择菜单项（issue #126：全部菜单项已接线）。6/7 在内嵌于
-        // DonkeyDrifter（?embedded=1）时为占位行（数字键/点击只给轻提示），
-        // 11/12 在内嵌时彻底删除（数字键无响应）；单独打开 Donkey 时
-        // 6/7/11/12 均恢复为完整入口（DonkeyDrifter / Drifter Console /
-        // Kimi Code Web / DeepSeek Harness）。
+        // DonkeyDrifter（?embedded=1）时为占位行（数字键/点击只给轻提示）；
+        // 单独打开 Donkey 时 6/7 恢复为完整入口（DonkeyDrifter /
+        // Drifter Console）。
         function selectItem(no) {
             const item = menuItems.find(m => m.no === no);
             if (!item) return;
-            if (isEmbedded && item.ddHidden) {
-                return;
-            }
             if (item.placeholder || (isEmbedded && item.ddTopbarOnly)) {
                 showError(uiLang === 'en'
                     ? (item.phDescEn || 'Merged into DonkeyDrifter top bar')
@@ -2517,10 +2709,6 @@ MENU_HTML = r"""<!DOCTYPE html>
                 launchTrainLocal();
             } else if (no === 10) {
                 launchTrainOnline();
-            } else if (no === 11) {
-                launchKimiCodeWeb();
-            } else if (no === 12) {
-                launchDshWeb();
             }
         }
 
@@ -2594,89 +2782,6 @@ MENU_HTML = r"""<!DOCTYPE html>
                         }, 1000);
                     }
                 } else if (data.status === 'error') {
-                    overlayText.textContent = t('overlay.failed');
-                    overlayError.textContent =
-                        data.error || t('overlay.unknownError');
-                    setTimeout(function() {
-                        overlay.classList.remove('show');
-                    }, 3000);
-                }
-            } catch (e) {
-                overlayText.textContent = t('overlay.failed');
-                overlayError.textContent =
-                    t('overlay.networkError') + ': ' + e.message;
-                setTimeout(function() {
-                    overlay.classList.remove('show');
-                }, 3000);
-            }
-        }
-
-        // 打开 Kimi Code Web（菜单 11 号）：POST /api/launch/kimi-code-web，
-        // 不传 cwd（空 JSON 体），由服务端缺省为 Projects 工作区（Path.home()
-        // 动态推导，不硬编码本机路径；issue 要求先进入 projects 主文件夹再
-        // 执行 kimi；目录不存在服务端会报错）。kimi 冷启动可达数十秒，
-        // 服务端整体超时 120s，浏览器 fetch 默认无超时、耐心等待即可；
-        // 拿到 URL 后当前标签页跳转。
-        async function launchKimiCodeWeb() {
-            const overlay = document.getElementById('overlay');
-            const overlayText = document.getElementById('overlay-text');
-            const overlayError = document.getElementById('overlay-error');
-            overlay.classList.add('show');
-            overlayText.textContent = t('overlay.startingKimiWeb');
-            overlayError.textContent = '';
-
-            try {
-                const resp = await fetch('/api/launch/kimi-code-web', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({})
-                });
-                const data = await resp.json();
-                if (resp.ok && data.status === 'ok' && data.url) {
-                    overlayText.textContent = t('overlay.success');
-                    window.location.href = data.url;
-                } else {
-                    overlayText.textContent = t('overlay.failed');
-                    overlayError.textContent =
-                        data.error || t('overlay.unknownError');
-                    setTimeout(function() {
-                        overlay.classList.remove('show');
-                    }, 3000);
-                }
-            } catch (e) {
-                overlayText.textContent = t('overlay.failed');
-                overlayError.textContent =
-                    t('overlay.networkError') + ': ' + e.message;
-                setTimeout(function() {
-                    overlay.classList.remove('show');
-                }, 3000);
-            }
-        }
-
-        // 打开 DeepSeek Harness（菜单 12 号，issue #164）：POST
-        // /api/launch/dsh，不传 cwd（空 JSON 体），由服务端缺省为
-        // Projects 工作区（与 kimi 同目录，Path.home() 动态推导）。
-        // 服务端整体超时 60s，浏览器 fetch 默认无超时、耐心等待即可；
-        // 拿到 URL 后当前标签页跳转。
-        async function launchDshWeb() {
-            const overlay = document.getElementById('overlay');
-            const overlayText = document.getElementById('overlay-text');
-            const overlayError = document.getElementById('overlay-error');
-            overlay.classList.add('show');
-            overlayText.textContent = t('overlay.startingDshWeb');
-            overlayError.textContent = '';
-
-            try {
-                const resp = await fetch('/api/launch/dsh', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({})
-                });
-                const data = await resp.json();
-                if (resp.ok && data.status === 'ok' && data.url) {
-                    overlayText.textContent = t('overlay.success');
-                    window.location.href = data.url;
-                } else {
                     overlayText.textContent = t('overlay.failed');
                     overlayError.textContent =
                         data.error || t('overlay.unknownError');
@@ -2988,20 +3093,12 @@ MENU_HTML = r"""<!DOCTYPE html>
                 return;
             }
 
-            // Handle "10"-"12" input: press 1 first, then within 400ms press 0 to select 10, 1 to select 11, 2 to select 12
+            // Handle "10" input: press 1 first, then within 400ms press 0 to select 10
             if (pendingDigit1 !== null) {
                 clearTimeout(pendingDigit1.timer);
                 pendingDigit1 = null;
                 if (key === '0') {
                     selectItem(10);
-                    return;
-                }
-                if (key === '1') {
-                    selectItem(11);
-                    return;
-                }
-                if (key === '2') {
-                    selectItem(12);
                     return;
                 }
             }

@@ -119,28 +119,60 @@ def test_load_returns_empty_on_missing_or_corrupt_file(tmp_path):
     assert mypc_history.load_known_hosts() == []
 
 
-def test_history_never_stores_password():
-    """安全红线：写出的 JSON 永远不含 password；旧版文件残留的 password
-    字段加载时丢弃、重写时彻底清掉。"""
-    mypc_history.save_known_host("host-a", "ua", "/bin/python", "~/projects")
+def test_history_saves_and_loads_password():
+    """2026-12-10 起：密码随连接记录保存，供下次自动填充。"""
+    mypc_history.save_known_host(
+        "host-a", "ua", "/bin/python", "~/projects", password="testpass123"
+    )
 
     raw = _read_history_file()
-    assert "password" not in raw
+    assert "password" in raw
     entry = mypc_history.load_known_hosts()[0]
-    assert "password" not in entry
+    assert entry["password"] == "testpass123"
 
-    # 旧版本文件里残留的 password 字段：加载丢弃 + 任何重写都清掉
-    path = Path(mypc_history._history_path())
-    path.write_text(json.dumps([{
-        "host": "legacy-host", "user": "lu", "password": "testpass123",
-        "python_path": "/legacy/python", "last_used_at": 1,
-    }]))
-    loaded = mypc_history.load_known_hosts()
-    assert loaded[0]["host"] == "legacy-host"
-    assert "password" not in loaded[0]
 
-    mypc_history.save_known_host("host-b", "ub")
-    assert "password" not in _read_history_file()
+def test_save_keeps_old_password_when_new_is_empty():
+    mypc_history.save_known_host("host-a", "ua", password="testpass123")
+
+    # 空密码重存：保留旧密码（探测时用户没填密码不应抹掉已存密码）
+    mypc_history.save_known_host("host-a", "ua")
+    assert mypc_history.load_known_hosts()[0]["password"] == "testpass123"
+
+    # 非空密码：覆盖
+    mypc_history.save_known_host("host-a", "ua", password="newpass456")
+    assert mypc_history.load_known_hosts()[0]["password"] == "newpass456"
+
+
+def test_save_matches_identity_when_ip_changed():
+    """目标电脑换 IP：identity（mDNS 主机名）命中旧记录 → 原地更新，
+    密码/路径随身份迁移，历史里不出现重复条目。"""
+    mypc_history.save_known_host(
+        "192.0.2.10", "ua", "/bin/python", "~/projects",
+        password="testpass123", identity="tonys-mac.local",
+    )
+
+    # 换 IP 后重存（本次未传密码/路径）：按 identity 命中旧记录
+    mypc_history.save_known_host("192.0.2.77", "ua", identity="tonys-mac.local")
+
+    entries = mypc_history.load_known_hosts()
+    assert len(entries) == 1
+    assert entries[0]["host"] == "192.0.2.77"
+    assert entries[0]["password"] == "testpass123"
+    assert entries[0]["python_path"] == "/bin/python"
+    assert entries[0]["remote_dir_base"] == "~/projects"
+
+
+def test_save_identity_without_match_creates_new_entry():
+    mypc_history.save_known_host(
+        "192.0.2.10", "ua", password="testpass123", identity="mac-a.local"
+    )
+    mypc_history.save_known_host(
+        "192.0.2.11", "ub", password="otherpass", identity="mac-b.local"
+    )
+
+    entries = mypc_history.load_known_hosts()
+    assert [e["host"] for e in entries] == ["192.0.2.11", "192.0.2.10"]
+    assert entries[1]["password"] == "testpass123"
 
 
 # ----------------------------------------------------------------------
@@ -183,7 +215,8 @@ def test_known_hosts_endpoint_marks_reachability():
     assert entry["user"] == "u2"
     assert entry["python_path"] == "/py/two"
     assert entry["remote_dir_base"] == "~/projects"
-    assert "password" not in entry
+    assert entry["password"] == ""
+    assert entry["identity"] == ""
     assert entry["last_used_at"] > 0
     assert calls and all(t == 1.5 for _, t in calls)
 
@@ -213,7 +246,8 @@ def test_probe_route_saves_host_on_ssh_ok():
         )
 
     with _build_client() as client, \
-         patch("routers.trainer.probe_mypc_environment", side_effect=fake_probe):
+         patch("routers.trainer.probe_mypc_environment", side_effect=fake_probe), \
+         patch("routers.trainer._reverse_resolve", return_value="tonys-mac.local"):
         resp = client.post("/api/trainer/mypc/probe", json={
             "host": "192.0.2.10", "user": "u", "password": "testpass123",
             "remote_dir_base": "~/work",
@@ -225,7 +259,8 @@ def test_probe_route_saves_host_on_ssh_ok():
     assert entries[0]["host"] == "192.0.2.10"
     assert entries[0]["python_path"] == "/usr/bin/python3"
     assert entries[0]["remote_dir_base"] == "~/work"
-    assert "password" not in _read_history_file()
+    assert entries[0]["password"] == "testpass123"
+    assert entries[0]["identity"] == "tonys-mac.local"
 
 
 def test_probe_route_does_not_save_on_ssh_failure():
@@ -254,7 +289,8 @@ def test_start_mypc_train_saves_host():
         pass
 
     with _build_client() as client, \
-         patch("trainer_engine.job_manager.run_mypc", side_effect=fake_run_mypc):
+         patch("trainer_engine.job_manager.run_mypc", side_effect=fake_run_mypc), \
+         patch("routers.trainer._reverse_resolve", return_value="tonys-mac.local"):
         resp = client.post("/api/trainer/train/mypc", json={
             "ssh": {"host": "192.0.2.20", "user": "me", "password": "testpass123"},
         })
@@ -264,8 +300,8 @@ def test_start_mypc_train_saves_host():
     assert len(entries) == 1
     assert entries[0]["host"] == "192.0.2.20"
     assert entries[0]["user"] == "me"
-    assert "password" not in entries[0]
-    assert "password" not in _read_history_file()
+    assert entries[0]["password"] == "testpass123"
+    assert entries[0]["identity"] == "tonys-mac.local"
 
 
 def test_start_mypc_resume_saves_host():
@@ -274,7 +310,8 @@ def test_start_mypc_resume_saves_host():
         pass
 
     with _build_client() as client, \
-         patch("trainer_engine.job_manager.run_mypc_resume", side_effect=fake_run_resume):
+         patch("trainer_engine.job_manager.run_mypc_resume", side_effect=fake_run_resume), \
+         patch("routers.trainer._reverse_resolve", return_value="tonys-mac.local"):
         resp = client.post("/api/trainer/train/mypc/resume", json={
             "ssh": {"host": "192.0.2.21", "user": "me", "password": "testpass123"},
         })
@@ -283,7 +320,8 @@ def test_start_mypc_resume_saves_host():
     entries = mypc_history.load_known_hosts()
     assert len(entries) == 1
     assert entries[0]["host"] == "192.0.2.21"
-    assert "password" not in _read_history_file()
+    assert entries[0]["password"] == "testpass123"
+    assert entries[0]["identity"] == "tonys-mac.local"
 
 
 def test_start_mypc_train_without_ssh_saves_nothing():
