@@ -1,3 +1,10 @@
+## 2026-12-24 (358)
+
+- fix(deps): `setup.cfg` 为 `aiortc` 增加版本范围 `>=1.15,<1.17`，解锁被上游 1.18.0 破坏的 CI（Issue #762）
+  - 起因：`aiortc 1.18.0`（2026-12-21 发布）改变 `Vp8Encoder._packetize` 签名并移除 `target_bitrate` setter；`setup.cfg` 裸写 `aiortc`，CI `pip install ".[dev]"` 新装 1.18.0 后全量 pytest 固定出现 4 个 `test_webrtc_encoder*` 失败（`test_webrtc_encoder.py` 3 个 `TypeError` + `test_webrtc_encoder_upstream_contract.py` 1 个契约断言失败），所有 PR 的 `linux-validation` 被卡红。
+  - 修复：`install_requires` 改为 `aiortc>=1.15,<1.17`，同时覆盖 `requirements-lock.txt` 锁定的 `1.15.0` 与本地 `.venv` 实测全过的 `1.16.0`，无需重生成 lock；CI 先装 `.[dev]` 再装后端未锁版本 `aiortc` 的 requirements（无 `--upgrade`，已满足不改写），无需改 `web_ui/`。
+  - 测试：`test_project_metadata.py` 新增 `test_aiortc_requirement_pins_upper_bound_compatible_with_lock`；本地 `aiortc 1.16.0` 下 `test_webrtc_encoder.py`、`test_webrtc_encoder_upstream_contract.py`、`test_project_metadata.py` 全部通过。仅改依赖声明与元数据测试，无需 Web 部署。
+
 ## 2026-12-14 (357)
 
 - fix(trainer): 悬停 loss 曲线 fixed 预览 Portal 到 body，修正被 section 包含块整体偏移 (+92, +93) 的问题（Issue #749）
