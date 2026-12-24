@@ -83,6 +83,12 @@ USE_RC = False
 STEERING_RC_GPIO = 26
 THROTTLE_RC_GPIO = 20
 DATA_WIPER_RC_GPIO = 19
+PIGPIO_STEERING_MID = 1500         # Adjust this value if your car cannot run in a straight line
+PIGPIO_MAX_FORWARD = 2000          # Max throttle to go fowrward. The bigger the faster
+PIGPIO_STOPPED_PWM = 1500
+PIGPIO_MAX_REVERSE = 1000          # Max throttle to go reverse. The smaller the faster
+PIGPIO_INVERT = False
+PIGPIO_JITTER = 0.025              # threshold below which no signal is reported
 
 #LOGGING
 HAVE_CONSOLE_LOGGING = True

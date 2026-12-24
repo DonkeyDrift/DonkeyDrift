@@ -1,3 +1,12 @@
+## 2026-12-24 (360)
+
+- fix(cli,templates,datastore): 修复 tubhist 缺 `--config`、basic RC 误用 `RCReceiver`、TubHandler 缺目录守卫与 square 循环参数（Issue #761）
+  - `base.py` `ShowHistogram.parse_args` 补 `--config`（默认 `./config.py`，与其他命令一致）：此前 `donkey tubhist` 在 `run` 中访问未注册的 `args.config` 必抛 `AttributeError`（已实测复现）。补回归测试覆盖默认/指定配置、有效配置进入 `show_histogram`、缺配置优雅返回。
+  - `basic.py` `USE_RC` 与 `calibrate` 迁移到当前 `RCReceiver(cfg)`（`run(mode, recording)` 返回 `(steering, throttle, mode, is_action)`）：原先 6 处误传引脚号及不存在的 `invert/jitter/no_action` 参数并按 2 键 `outputs` 拆分 4 元组（把 `signals[1]` 错写到 `*_on`）；现改为单个 `RCReceiver(cfg)` 正确 4 输出接 `user/angle`/`user/throttle`/`user/mode`/`recording`，`drive` 中注册在 web `ctr` 之后避免被覆盖，并给 `tub_wiper` 加 `tub_writer` 存在保护；`cfg_basic.py` 补齐所需 6 个 `PIGPIO_*` 默认值。测试以假 `RCReceiver` 跑通 `basic.drive(USE_RC=True)` 与 `basic.calibrate`。
+  - `datastore.py` `TubHandler.get_tub_list` 在目录不存在时返回 `[]`（原 `next(os.walk(path))` 抛裸 `StopIteration` 使 `new_tub_writer` 无法为全新 `DATA_PATH` 建 tub）；补不存在目录 `get_tub_list`/`next_tub_number`/`create_tub_path`/`new_tub_writer` 实测测试。
+  - `square.py` `V.start` 改为 `rate_hz=getattr(cfg, 'DRIVE_LOOP_HZ', 50)`、`max_loop_count=getattr(cfg, 'MAX_LOOPS', None)`：原硬编码 `50`/`10000` 忽略 `cfg`，行驶 200 秒即强制停车。测试验证传入 `cfg` 指定值及 `MAX_LOOPS=None` 不被改写。
+  - 验证：本机串行目标回归全过（本批与 #760 合并后实测）；仅改 `donkeycar/` 与测试，不涉及 Web 前端或浏览器可见后端，无需部署 Web 实例。
+
 ## 2026-12-24 (359)
 
 - fix(core,templates): 修复训练器异常掩盖、路径/编码器构造、mock/ServoBlaster/Arduino 链路与增强预览（Issue #753、#755、#759）

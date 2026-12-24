@@ -482,6 +482,7 @@ class ShowHistogram(BaseCommand):
                             help='name of record to create histogram')
         parser.add_argument('--out', default=None,
                             help='path where to save histogram end with .png')
+        parser.add_argument('--config', default='./config.py', help=HELP_CONFIG)
         parsed_args = parser.parse_args(args)
         return parsed_args
 
