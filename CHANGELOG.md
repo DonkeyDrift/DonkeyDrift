@@ -1,3 +1,10 @@
+## 2026-12-24 (361)
+
+- fix(controller,script): 修复 pygame PS4 方向键索引错位/丢失与 `convert_to_tflite.py` docopt 短选项 `KeyError`（Issue #766）
+  - `scripts/convert_to_tflite.py`：`args['-o'] or args['--overwrite']` 中 `args['-o']` 在 docopt 里不是合法键（配对 `-o --overwrite` 只以长名 `'--overwrite'` 为键），导致每次运行必抛 `KeyError: '-o'`：改为 `overwrite = args['--overwrite']`。测试用真实 `runpy` + `docopt` 覆盖默认跳过已存在 `.tflite`、`-o`/`--overwrite` 均执行转换。
+  - `donkeycar/parts/controller.py`：`PyGameJoystick.poll` 方向键槽位从 `get_numbuttons()` 起算，但 `PyGamePS4Joystick.button_names` 把方向键写死 `14..17`，且未识别索引时 `continue` 跳过了循环末尾的 `iBtn += 1` 导致同一索引反复检查（实测 `numbuttons=16` 按 LEFT 报 `dpad_down`、UP/DOWN 丢失；`numbuttons=18` 四向全丢）。改为 `enumerate` 计算 `iBtn = hat_base + offset` 消除 `continue` 跳增量问题；`PyGamePS4Joystick.button_names` 移除写死 `14..17` 键，改为按实际 `get_numbuttons()`/`get_numhats()` 把首帽 4 个虚拟槽位映射到 `dpad_left/right/down/up`（键名不变，`button_states` 长度 `numbuttons + numhats*4` 恰好覆盖）。参数化测试覆盖 `numbuttons ∈ {14,16,18}` 的按下/松开/换向以及不与物理按钮槽位冲突。
+  - 仅改 `donkeycar/parts/controller.py`、`scripts/convert_to_tflite.py`、测试与本文件，不涉及 `web_ui/` 或浏览器可见后端，无需部署 Web 实例。
+
 ## 2026-12-24 (360)
 
 - fix(cli,templates,datastore): 修复 tubhist 缺 `--config`、basic RC 误用 `RCReceiver`、TubHandler 缺目录守卫与 square 循环参数（Issue #761）

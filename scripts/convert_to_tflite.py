@@ -20,7 +20,7 @@ from os.path import splitext, exists
 if __name__ == '__main__':
     args = docopt(__doc__)
     model_path_list = args['<model.h5>']
-    overwrite = args['-o'] or args['--overwrite']
+    overwrite = args['--overwrite']
     print(f"Found {len(model_path_list)} models to process.")
     print(f"Overwrite set to: {overwrite}.")
     count = 0
