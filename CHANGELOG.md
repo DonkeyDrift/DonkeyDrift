@@ -1,3 +1,23 @@
+## 2026-12-24 (359)
+
+- fix(core,templates): 修复训练器异常掩盖、路径/编码器构造、mock/ServoBlaster/Arduino 链路与增强预览（Issue #753、#755、#759）
+  - `train_online.py` `OnlineTrainer.run` 异常分支 `RuntimeError(reason)` 使用未定义变量（ruff F821），改抛 `NameError` 掩盖原始错误：改为 `raise RuntimeError(str(e)) from e`，保留原始异常与 `__cause__`。
+  - `path.py` `RosPath.__init__` `super().__init__(self, min_dist)` 多传参数导致实例化必 `TypeError`：改为 `super().__init__(min_dist)`，`save`/`load` 用 `with` 管理文件句柄。
+  - `encoder.py` `AStarSpeed` 调用无参 `TeensyRCin(0)` 必 `TypeError`：改为 `TeensyRCin()`；并修复 `teensy.py` `TeensyRCin.__init__` 直接访问未导入的 `dk.parts.actuator`（Issue #759，全新进程单独使用必 `AttributeError`）改为局部显式 `from donkeycar.parts.actuator import Teensy`。
+  - `path_follow.py` `Sombrero` 导入从不存在的 `donkeydrifter.utils` 改为 `donkeydrifter.parts.sombrero`。
+  - `CONTROLLER_TYPE == 'mock'` 链路：`parts/controller.py` 新增用户输入 `MockController`（固定 `steering`/`throttle`，`run_threaded`/`run` 输出 `(steering, throttle, mode or 'user', bool(recording))`，含空 `update`/`shutdown`，不继承 `JoystickController`）；`complete.py` 外层控制器条件纳入 `CONTROLLER_TYPE == 'mock'`，`MOCK_JOYSTICK_*` 用 `getattr` 兜底，`frame_buffer` 访问加 `hasattr` 保护；`cfg_complete.py` 补 `MOCK_JOYSTICK_STEERING`/`MOCK_JOYSTICK_THROTTLE` 默认值与 `mock` 注释。
+  - `SERVO_HBRIDGE_PWM` 分支移除对已删 `Mini_HBridge_DC_Motor_PWM` 的引用，电机改用 `L298N_HBridge_2pin(pins.pwm_pin_by_id(...))`（int 引脚按 `RPI_GPIO.BOARD.<n>` 解析并兼容字符串 pin id）；`cfg_complete.py` 该段独立为 `SERVO_HBRIDGE_PWM` dict（ServoBlaster 引脚 `STEERING_PIN=12`、100~200 量程脉宽 200/100），不再覆盖全局 `STEERING_CHANNEL` 的 1，代码对旧平铺键保留 `getattr` 回退。
+  - `arduino_drive` / `calibrate --arduino` 迁移到 ESP32 串口 `Arduino(cfg)` 链路：`Arduino` 新增 `set_pulse(channel, pulse)`（0 转向/1 油门，钳制 [-100,100]，在 `ard_lock` 下按固件 `throttle:steering\n` 格式写串口）；`calibrate --arduino` 先校验 `--channel` 再加载配置/开串口，循环调用 `set_pulse`，退出（`q`/Ctrl+C/异常）`finally` 写中性 `0:0\n` 并关闭本次串口；`arduino_drive.py` 改用 `get_js_controller` + `Arduino`/`ArdPWMSteering`/`ArdPWMThrottle` + ×100 缩放与 `complete.py` 一致的 `V.add` 接线，`cfg_arduino_drive.py` 同步串口与 `-100..100` 量程默认键。
+  - `scripts/preview_augumentations.py` 移除已删 `Augmentations.crop/trapezoidal_mask` 引用，按当前 `ImageAugmentation`（`BRIGHTNESS`/`BLUR`）重写，模块 import 无副作用，支持 `--config`/`--camera`/`--image`，资源释放放入 `finally`。
+  - 测试：更新 `tests/test_template_management_audit.py` 旧 Arduino 断言为新契约；新增 `donkeycar/tests/test_encoder.py`、`tests/test_template_runtime_fixes.py`，扩充 `test_actuator.py`、`test_controller.py`、`test_path.py`、`test_online_trainer_training_exit.py`。相关目标集 99 passed / 2 skipped 与 5 passed / 1 skipped 全部通过；修改文件 ruff F821 全过（本批代码仅改 `donkeycar/`、`scripts/` 与测试，不涉及 Web 前端/浏览器可见后端，无需重启 Web 实例）。
+
+## 2026-12-24 (358)
+
+- fix(deps): `setup.cfg` 为 `aiortc` 增加版本范围 `>=1.15,<1.17`，解锁被上游 1.18.0 破坏的 CI（Issue #762）
+  - 起因：`aiortc 1.18.0`（2026-12-21 发布）改变 `Vp8Encoder._packetize` 签名并移除 `target_bitrate` setter；`setup.cfg` 裸写 `aiortc`，CI `pip install ".[dev]"` 新装 1.18.0 后全量 pytest 固定出现 4 个 `test_webrtc_encoder*` 失败（`test_webrtc_encoder.py` 3 个 `TypeError` + `test_webrtc_encoder_upstream_contract.py` 1 个契约断言失败），所有 PR 的 `linux-validation` 被卡红。
+  - 修复：`install_requires` 改为 `aiortc>=1.15,<1.17`，同时覆盖 `requirements-lock.txt` 锁定的 `1.15.0` 与本地 `.venv` 实测全过的 `1.16.0`，无需重生成 lock；CI 先装 `.[dev]` 再装后端未锁版本 `aiortc` 的 requirements（无 `--upgrade`，已满足不改写），无需改 `web_ui/`。
+  - 测试：`test_project_metadata.py` 新增 `test_aiortc_requirement_pins_upper_bound_compatible_with_lock`；本地 `aiortc 1.16.0` 下 `test_webrtc_encoder.py`、`test_webrtc_encoder_upstream_contract.py`、`test_project_metadata.py` 全部通过。仅改依赖声明与元数据测试，无需 Web 部署。
+
 ## 2026-12-14 (357)
 
 - fix(trainer): 悬停 loss 曲线 fixed 预览 Portal 到 body，修正被 section 包含块整体偏移 (+92, +93) 的问题（Issue #749）
