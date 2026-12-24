@@ -216,3 +216,24 @@ def test_pc_and_macos_extras_match_uv_training_course():
     for requirements in (pc, macos):
         assert "kivy" not in requirements
         assert "kivy-garden.matplotlib" not in requirements
+
+
+
+def test_aiortc_requirement_pins_upper_bound_compatible_with_lock():
+    parser = ConfigParser()
+    parser.read(PROJECT_ROOT / "setup.cfg", encoding="utf-8")
+
+    lines = [ln.strip() for ln in parser["options"]["install_requires"].splitlines()]
+    aiortc_specs = [ln for ln in lines if ln.startswith("aiortc")]
+    assert len(aiortc_specs) == 1
+    spec = aiortc_specs[0]
+    assert "<1.17" in spec, f"aiortc 需锁上界 <1.17（1.18 破坏 Vp8Encoder 接口）: {spec}"
+
+    lock_text = read_text(PROJECT_ROOT / "requirements-lock.txt")
+    lock_versions = [ln.split("==")[1].split()[0].rstrip(";\\")
+                     for ln in lock_text.splitlines()
+                     if ln.strip().startswith("aiortc==")]
+    assert lock_versions, "requirements-lock.txt 应锁定 aiortc 版本"
+    for ver in lock_versions:
+        nums = tuple(int(x) for x in ver.split(".")[:2])
+        assert (1, 15) <= nums < (1, 17)
