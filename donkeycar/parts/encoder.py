@@ -72,7 +72,7 @@ class AStarSpeed:
         from donkeycar.parts.teensy import TeensyRCin
         self.speed = 0
         self.linaccel = None
-        self.sensor = TeensyRCin(0)
+        self.sensor = TeensyRCin()
         self.on = True
 
     def update(self):

@@ -5,10 +5,11 @@ import time
 
 class TeensyRCin:
     def __init__(self):
+        from donkeycar.parts.actuator import Teensy
         self.inSteering = 0.0
         self.inThrottle = 0.0
 
-        self.sensor = dk.parts.actuator.Teensy(0)
+        self.sensor = Teensy(0)
 
         TeensyRCin.LEFT_ANGLE = -1.0
         TeensyRCin.RIGHT_ANGLE = 1.0

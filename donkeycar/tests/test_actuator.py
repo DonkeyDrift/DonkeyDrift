@@ -490,3 +490,54 @@ def test_ard_mode_cmd_requires_controller():
     with pytest.raises(ValueError):
         ArdModeCmd(controller=None)
 
+
+
+class _SerialStub:
+    def __init__(self):
+        self.written = []
+        self.in_waiting = 0
+        self.closed = False
+
+    def write(self, data):
+        self.written.append(bytes(data))
+        return len(data)
+
+    def read(self, n):
+        return b""
+
+    def reset_input_buffer(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+def test_arduino_init_uses_cfg_and_writes_set_pulse_frames(monkeypatch):
+    from types import SimpleNamespace
+
+    fake_serial = _SerialStub()
+    monkeypatch.setattr(Arduino, "ard_device", None)
+    monkeypatch.setattr("serial.Serial", lambda *a, **kw: fake_serial)
+
+    cfg = SimpleNamespace(
+        ARDUINO_SERIAL_PORT="/dev/ttyTEST",
+        ARDUINO_BAUDRATE=115200,
+        ARDUINO_TIMEOUT=1,
+    )
+    ctrl = Arduino(cfg)
+    assert ctrl.steeringCmd == 0
+    assert ctrl.throttleCmd == 0
+
+    ctrl.set_pulse(0, 40)     # 通道 0 = 转向 -> steering=40, throttle=0
+    ctrl.set_pulse(1, -30)    # 通道 1 = 油门 -> throttle=-30, steering=40
+    assert fake_serial.written == [b"0:40\n", b"-30:40\n"]
+
+    # 超界钳制到 [-100, 100]，符合固件 CommandParser 校验范围
+    ctrl.set_pulse(0, 250)
+    ctrl.set_pulse(1, -999)
+    assert fake_serial.written[-2:] == [b"-30:100\n", b"-100:100\n"]
+
+    with pytest.raises(ValueError):
+        ctrl.set_pulse(2, 10)
+    with pytest.raises(ValueError):
+        ctrl.set_pulse(0, "not-a-number")
