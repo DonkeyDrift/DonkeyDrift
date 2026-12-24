@@ -1217,6 +1217,32 @@ class Arduino:
             self.steeringCmd = val
         elif channel == 1:
             self.throttleCmd = val
+
+    def set_pulse(self, channel, pulse):
+        """设置单个串口控制通道（0=转向，1=油门）的校准输出值（-100..100）。
+
+        下行帧格式与固件 parsePilotCommandLine 一致：``throttle:steering\\n``，
+        两个分量均为 [-100, 100] 内的整数，超界值钳制后下发。
+        """
+        if channel not in (0, 1):
+            raise ValueError(
+                f"Arduino set_pulse 仅支持通道 0(转向)/1(油门)，收到: {channel!r}")
+        try:
+            value = int(round(float(pulse)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Arduino 校准值必须为数值，收到: {pulse!r}") from exc
+        clamped = max(-100, min(100, value))
+        if clamped != value:
+            logger.warning("Arduino 校准值 %d 超出 [-100, 100]，已钳制为 %d", value, clamped)
+        if channel == 0:
+            self.steeringCmd = clamped
+        else:
+            self.throttleCmd = clamped
+        throttle_cmd = int(getattr(self, 'throttleCmd', 0))
+        steering_cmd = int(getattr(self, 'steeringCmd', 0))
+        with Arduino.ard_lock:
+            Arduino.ard_device.write(
+                ("%d:%d\n" % (throttle_cmd, steering_cmd)).encode('ascii'))
             
         # print("Steering: %d, Throttle: %d" % (self.PWM_steering, self.PWM_throttle))
         # print("Mode: %s, Steering: %.2f, Throttle: %.2f" % (self.mode, self.steeringCmd, self.throttleCmd))

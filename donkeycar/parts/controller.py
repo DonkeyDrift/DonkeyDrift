@@ -1703,6 +1703,26 @@ class JoyStickSub(object):
         return ret
 
 
+class MockController:
+    """固定转向/油门的模拟输入控制器，用于无物理手柄时测试车辆链路。"""
+
+    def __init__(self, steering=0.0, throttle=0.0):
+        self.steering = steering
+        self.throttle = throttle
+
+    def run_threaded(self, img_arr=None, mode=None, recording=None):
+        return self.steering, self.throttle, mode or 'user', bool(recording)
+
+    def run(self, img_arr=None, mode=None, recording=None):
+        return self.run_threaded(img_arr=img_arr, mode=mode, recording=recording)
+
+    def update(self):
+        pass
+
+    def shutdown(self):
+        pass
+
+
 def get_js_controller(cfg):
     cont_class = None
     if cfg.CONTROLLER_TYPE == "ps3":
