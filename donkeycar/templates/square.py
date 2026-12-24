@@ -119,8 +119,9 @@ def drive(cfg, model_path=None):
     tub = th.new_tub_writer(inputs=inputs, types=types)
     V.add(tub, inputs=inputs, run_condition='recording')
     
-    #run the vehicle for 20 seconds
-    V.start(rate_hz=50, max_loop_count=10000)
+    # run the vehicle using configured loop rate and max loop count
+    V.start(rate_hz=getattr(cfg, 'DRIVE_LOOP_HZ', 50),
+            max_loop_count=getattr(cfg, 'MAX_LOOPS', None))
     
     
     

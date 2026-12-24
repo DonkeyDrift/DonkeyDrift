@@ -128,12 +128,7 @@ def drive(cfg, model_path=None, model_type=None):
 
     # add controller
     if cfg.USE_RC:
-        rc_steering = RCReceiver(cfg.STEERING_RC_GPIO, invert=True)
-        rc_throttle = RCReceiver(cfg.THROTTLE_RC_GPIO)
-        rc_wiper = RCReceiver(cfg.DATA_WIPER_RC_GPIO, jitter=0.05, no_action=0)
-        car.add(rc_steering, outputs=['user/angle', 'user/angle_on'])
-        car.add(rc_throttle, outputs=['user/throttle', 'user/throttle_on'])
-        car.add(rc_wiper, outputs=['user/wiper', 'user/wiper_on'])
+        rc = RCReceiver(cfg)
         ctr = make_web_controller(cfg)
         # web controller sets user mode, its angle, throttle are not used.
         controller_outputs = ['webcontroller/angle', 'webcontroller/throttle',
@@ -145,6 +140,11 @@ def drive(cfg, model_path=None, model_type=None):
         car.add(ctr, inputs=controller_inputs,
                 outputs=controller_outputs,
                 threaded=True)
+        # RCReceiver(cfg).run 返回 (steering, throttle, mode, is_action)；
+        # 注册在 web ctr 之后，沿用上游 mode/recording 并叠加 RC 通道输出。
+        car.add(rc, inputs=['user/mode', 'recording'],
+                outputs=['user/angle', 'user/throttle', 'user/mode', 'recording'],
+                threaded=False)
 
     else:
         if cfg.USE_JOYSTICK_AS_DEFAULT:
@@ -220,13 +220,14 @@ def drive(cfg, model_path=None, model_type=None):
     types = ['image_array', 'float', 'float', 'str']
 
     # do we want to store new records into own dir or append to existing
+    tub_writer = None
     if model_path is None or cfg.RECORD_DURING_AI:
         tub_path = TubHandler(path=cfg.DATA_PATH).create_tub_path() if \
             cfg.AUTO_CREATE_NEW_TUB else cfg.DATA_PATH
         tub_writer = TubWriter(base_path=tub_path, inputs=inputs, types=types)
         car.add(tub_writer, inputs=inputs, outputs=["tub/num_records"],
                 run_condition='recording')
-    if not model_path and cfg.USE_RC:
+    if tub_writer is not None and not model_path and cfg.USE_RC:
         tub_wiper = TubWiper(tub_writer.tub, num_records=cfg.DRIVE_LOOP_HZ)
         car.add(tub_wiper, inputs=['user/wiper_on'])
     # start the car
@@ -245,24 +246,19 @@ def calibrate(cfg):
     donkey_car = dk.vehicle.Vehicle()
 
     # create the RC receiver
-    rc_steering = RCReceiver(cfg.STEERING_RC_GPIO, invert=True)
-    rc_throttle = RCReceiver(cfg.THROTTLE_RC_GPIO)
-    rc_wiper = RCReceiver(cfg.DATA_WIPER_RC_GPIO, jitter=0.05, no_action=0)
-    donkey_car.add(rc_steering, outputs=['user/angle', 'user/steering_on'])
-    donkey_car.add(rc_throttle, outputs=['user/throttle', 'user/throttle_on'])
-    donkey_car.add(rc_wiper, outputs=['user/wiper', 'user/wiper_on'])
+    rc = RCReceiver(cfg)
+    donkey_car.add(rc, inputs=['user/mode', 'recording'],
+                   outputs=['user/angle', 'user/throttle', 'user/mode', 'recording'])
 
     # create plotter part for printing into the shell
     class Plotter:
-        def run(self, angle, steering_on, throttle, throttle_on, wiper, wiper_on):
-            print('angle=%+5.4f, steering_on=%1d, throttle=%+5.4f, '
-                  'throttle_on=%1d wiper=%+5.4f, wiper_on=%1d' %
-                  (angle, steering_on, throttle, throttle_on, wiper, wiper_on))
+        def run(self, angle, throttle, mode, recording):
+            print('angle=%+5.4f, throttle=%+5.4f, mode=%s, recording=%s' %
+                  (angle, throttle, mode, recording))
 
     # add plotter part
-    donkey_car.add(Plotter(), inputs=['user/angle', 'user/steering_on',
-                                      'user/throttle', 'user/throttle_on',
-                                      'user/wiper', 'user/wiper_on'])
+    donkey_car.add(Plotter(), inputs=['user/angle', 'user/throttle',
+                                     'user/mode', 'recording'])
     # run the vehicle at 5Hz to keep network traffic down
     donkey_car.start(rate_hz=10, max_loop_count=cfg.MAX_LOOPS)
 
